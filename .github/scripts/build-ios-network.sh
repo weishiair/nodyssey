@@ -8,5 +8,5 @@ esac
 command -v cargo >/dev/null || { echo 'Rust is required to build the iOS DoH/ECH transport.' >&2; exit 1; }
 cd native/ios-network
 rustup target add "$target"
-export IPHONEOS_DEPLOYMENT_TARGET=16.0
+export IPHONEOS_DEPLOYMENT_TARGET=15.0
 cargo build --locked --release --target "$target"

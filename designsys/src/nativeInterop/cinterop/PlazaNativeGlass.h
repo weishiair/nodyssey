@@ -14,6 +14,13 @@ static inline BOOL plaza_native_glass_available(void) {
     return NO;
 }
 
+static inline BOOL plaza_sheet_custom_detent_available(void) {
+    if (@available(iOS 16.0, *)) {
+        return YES;
+    }
+    return NO;
+}
+
 // Return the old base type so Kotlin never needs to name UIGlassEffect.
 static inline UIVisualEffect * _Nullable plaza_glass_effect(BOOL interactive, UIColor * _Nullable tint) {
     if (@available(iOS 26.0, *)) {

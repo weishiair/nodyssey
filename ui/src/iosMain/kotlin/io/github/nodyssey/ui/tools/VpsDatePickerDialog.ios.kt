@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import io.github.nodyssey.ui.common.topmostViewController
+import io.github.plaza.designsys.component.isSheetCustomDetentAvailable
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCAction
@@ -99,13 +100,20 @@ internal actual fun VpsDatePickerDialog(
         sheet.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
         sheet.sheetPresentationController?.apply {
             prefersGrabberVisible = true
-            detents = listOf(
-                UISheetPresentationControllerDetent.customDetentWithIdentifier(null) { context ->
-                    val maximum = requireNotNull(context).maximumDetentValue
-                    calendar.fittingHeight?.coerceAtMost(maximum) ?: maximum
-                },
-                UISheetPresentationControllerDetent.largeDetent(),
-            )
+            detents = if (isSheetCustomDetentAvailable()) {
+                listOf(
+                    UISheetPresentationControllerDetent.customDetentWithIdentifier(null) { context ->
+                        val maximum = requireNotNull(context).maximumDetentValue
+                        calendar.fittingHeight?.coerceAtMost(maximum) ?: maximum
+                    },
+                    UISheetPresentationControllerDetent.largeDetent(),
+                )
+            } else {
+                listOf(
+                    UISheetPresentationControllerDetent.mediumDetent(),
+                    UISheetPresentationControllerDetent.largeDetent(),
+                )
+            }
         }
         sheet.presentationController?.delegate = calendar
         host.presentViewController(sheet, animated = true, completion = null)
@@ -165,7 +173,9 @@ private class VpsCalendarController(
         val required = calendarTop + height + 2 * CALENDAR_PADDING
         if (fittingHeight != required) {
             fittingHeight = required
-            navigation.sheetPresentationController?.invalidateDetents()
+            if (isSheetCustomDetentAvailable()) {
+                navigation.sheetPresentationController?.invalidateDetents()
+            }
         }
     }
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
+import io.github.plaza.designsys.nativeglass.plaza_sheet_custom_detent_available
 import io.github.plaza.designsys.richtext.LocalImageLongPress
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.LocalStickerSizing
@@ -60,6 +61,8 @@ import platform.UIKit.UIViewController
 import platform.UIKit.presentationController
 import platform.UIKit.sheetPresentationController
 import platform.darwin.NSObject
+
+fun isSheetCustomDetentAvailable(): Boolean = plaza_sheet_custom_detent_available()
 
 private class SheetDismissDelegate :
     NSObject(),
@@ -189,8 +192,12 @@ actual fun AdaptiveModalSheet(
                         ) {
                             // Clear UIKit's prefersGrabberVisible bar (matches PlazaSheetDefaults.DragHandle's 22dp).
                             Box(Modifier.fillMaxSize().padding(top = NATIVE_SHEET_GRABBER_CLEARANCE)) {
-                                if (latestFitContent) {
+                                if (latestFitContent && isSheetCustomDetentAvailable()) {
                                     FitSheetToContent { latestContent() }
+                                } else if (latestFitContent) {
+                                    Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                        latestContent()
+                                    }
                                 } else {
                                     latestContent()
                                 }
