@@ -26,6 +26,4 @@ data class PostResponseDiagnostic(
     val connectionEngine: String? = null,
     /** Cookies eligible at request time when the transport does not expose its actual request header. */
     val availableCookieNames: List<String>? = null,
-    /** The page's `<title>`, captured only for pages carrying none of the site's own markers — never site content. */
-    val pageTitle: String? = null,
 )

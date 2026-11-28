@@ -535,7 +535,7 @@ private fun failureSection(title: String, record: PostResponseDiagnostic?): Chec
                 ),
                 CheckLine(
                     stringResource(Res.string.network_check_post_failure_body),
-                    "type=${record.contentType}; sample=${record.sampledBytes} B; features=${record.bodyFeatures.joinToString().ifEmpty { "—" }}; title=${record.pageTitle ?: "—"}",
+                    "type=${record.contentType}; sample=${record.sampledBytes} B; features=${record.bodyFeatures.joinToString().ifEmpty { "—" }}",
                     stacked = true,
                 ),
                 CheckLine(

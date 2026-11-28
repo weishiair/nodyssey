@@ -7,8 +7,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import io.github.nodyssey.ui.login.WebViewNetworkState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -24,18 +29,30 @@ import kotlin.coroutines.resume
  * thread because everything about a WebView has to, and the instance is destroyed there on every
  * way out — an undestroyed WebView holds its whole rendering stack.
  */
-internal class WebViewTraceReader(private val context: Context) {
+internal class WebViewTraceReader(
+    private val context: Context,
+    private val networkState: () -> StateFlow<WebViewNetworkState>,
+) {
 
     /**
-     * Reads [url] and returns the body's text, or the way the read ended. Never throws: a platform
-     * with no usable WebView answers [EgressFailure.UNAVAILABLE], which is itself a fact worth the
-     * row.
+     * Reads [url] over the same route as the in-app browser. Reapplying the proxy cancels the current
+     * read, and the wait for the new route shares the read's deadline.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun read(url: String): EgressRead =
-        withTimeoutOrNull(TIMEOUT_MILLIS) { readOnMain(url) }
-            ?: EgressRead.Failed(EgressFailure.TIMEOUT)
+        withTimeoutOrNull(TIMEOUT_MILLIS) {
+            withContext(Dispatchers.Main.immediate) {
+                networkState().transformLatest { state ->
+                    when (state) {
+                        WebViewNetworkState.Applying -> Unit
+                        WebViewNetworkState.Ready -> emit(readOnMain(url))
+                        WebViewNetworkState.Unavailable -> emit(EgressRead.Failed(EgressFailure.UNAVAILABLE))
+                    }
+                }.first()
+            }
+        } ?: EgressRead.Failed(EgressFailure.TIMEOUT)
 
-    private suspend fun readOnMain(url: String): EgressRead = withContext(Dispatchers.Main) {
+    private suspend fun readOnMain(url: String): EgressRead =
         suspendCancellableCoroutine { continuation ->
             var webView: WebView? = null
             var settled = false
@@ -70,6 +87,7 @@ internal class WebViewTraceReader(private val context: Context) {
                         }
 
                         override fun onPageFinished(view: WebView, finishedUrl: String) {
+                            if (settled) return
                             view.evaluateJavascript(BODY_READ_SCRIPT) { raw ->
                                 val text = decodeJavascriptString(raw)
                                 if (text == null) {
@@ -92,17 +110,17 @@ internal class WebViewTraceReader(private val context: Context) {
             continuation.invokeOnCancellation {
                 // Cancellation resumes on the cancelling thread, but the teardown is the WebView's
                 // own and belongs on main with everything else about it.
-                CoroutineScope(Dispatchers.Main).launch {
+                CoroutineScope(Dispatchers.Main.immediate).launch {
+                    if (settled) return@launch
+                    settled = true
                     webView?.let { view ->
                         view.stopLoading()
                         view.destroy()
                     }
                     webView = null
-                    settled = true
                 }
             }
         }
-    }
 
     private companion object {
         const val TIMEOUT_MILLIS = 15_000L

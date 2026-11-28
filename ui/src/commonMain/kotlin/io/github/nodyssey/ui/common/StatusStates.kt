@@ -182,6 +182,8 @@ fun SiteErrorState(
      * that has nowhere to go back to (a tab root) shows none rather than a button that lies.
      */
     onBack: (() -> Unit)? = null,
+    /** The readable web page when the security check blocked an API request. */
+    securityCheckPageUrl: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
@@ -383,7 +385,7 @@ fun SiteErrorState(
                     StatusAction(stringResource(Res.string.action_open_in_browser), onOpenBrowser)
                 } else {
                     StatusAction(stringResource(Res.string.action_open_in_external_browser)) {
-                        uriHandler.openUri(error.url)
+                        uriHandler.openUri(securityCheckPageUrl ?: error.url)
                     }
                 },
                 secondaryAction = retry,

@@ -25,7 +25,7 @@ class ForumResponseDiagnosticsTest {
             finalUrl = "$base/some-account-path?private-redirect=1",
             statusCode = 403,
             header = headers::get,
-            bodySample = "private-body 不支持iOS的应用内嵌浏览器",
+            bodySample = """<html><title>Blocked search: private-query</title><body>private-body 不支持iOS的应用内嵌浏览器</body></html>""",
             sampledBytes = 52,
             receivedCookieNames = ForumResponseDiagnostics.responseCookieNames("fog=secret-value; Expires=Tue, 01 Dec 2026 00:00:00 GMT, unlisted=secret"),
             connection = ForumFailureConnection(availableCookieNames = listOf("session", "cf_clearance", "unlisted")),
@@ -43,6 +43,9 @@ class ForumResponseDiagnosticsTest {
         assertEquals(listOf("fog"), record.receivedCookieNames)
         val encoded = ForumResponseDiagnostics.encode(record)
         assertFalse(listOf("private-query", "private-redirect", "private-body", "secret-value", "unlisted").any(encoded::contains))
+        assertEquals(record, ForumResponseDiagnostics.recentRecord(encoded, nowMillis = 1_234))
+        val legacy = encoded.dropLast(1) + ""","pageTitle":"private-query"}"""
+        assertNull(ForumResponseDiagnostics.recentRecord(legacy, nowMillis = 1_234))
     }
 
     @Test
@@ -72,38 +75,6 @@ class ForumResponseDiagnosticsTest {
             connection = ForumFailureConnection(),
         )
         assertNotNull(saved).bodyFeatures.let { assertTrue("site-security-check" in it) }
-    }
-
-    @Test
-    fun `the page title is captured for a non-site page and dropped for a site page`() {
-        var saved: PostResponseDiagnostic? = null
-        val recording = ForumResponseDiagnostics(NodeSeekSite.CONFIG, AppClock { 1_234 }) { _, record -> saved = record }
-        val url = "${NodeSeekSite.CONFIG.baseUrl}/post-1088216-1"
-        recording.record(
-            kind = ForumRequestKind.POST,
-            requestedUrl = url,
-            finalUrl = url,
-            statusCode = 403,
-            header = { null },
-            bodySample = "<html><head><title>Security Check</title></head><body>x</body></html>",
-            sampledBytes = 60,
-            receivedCookieNames = emptyList(),
-            connection = ForumFailureConnection(),
-        )
-        assertEquals("Security Check", saved?.pageTitle)
-
-        recording.record(
-            kind = ForumRequestKind.POST,
-            requestedUrl = url,
-            finalUrl = url,
-            statusCode = 200,
-            header = { null },
-            bodySample = "<html><head><title>私密帖子标题</title></head><body><div id=\"nsk-body\">x</div></body></html>",
-            sampledBytes = 60,
-            receivedCookieNames = emptyList(),
-            connection = ForumFailureConnection(),
-        )
-        assertNull(saved?.pageTitle)
     }
 
     @Test

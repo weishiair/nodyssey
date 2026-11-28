@@ -102,4 +102,4 @@ fun isEdgeBlock(
  * test to the one serving measured today.
  */
 fun isSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
-    markers.usablePage.none(body::contains) && markers.siteSecurityCheck.any(body::contains)
+    isHtmlAnswer(body) && markers.usablePage.none(body::contains) && markers.siteSecurityCheck.any(body::contains)

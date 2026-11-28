@@ -56,6 +56,22 @@ class NodeSeekJsonClientTest {
     }
 
     @Test
+    fun `a message mentioning a security check still loads`() = runTest {
+        val body = """{"success":true,"data":[{"content":"Security Check"}]}"""
+
+        assertEquals(body, client(httpResponse(body)).getJson(NodeSeekJsonClient.messageThreadPath(42)))
+    }
+
+    @Test
+    fun `the site's HTML check on a JSON endpoint asks to open the browser`() = runTest {
+        val error = errorFrom(
+            httpResponse(body = "<html><head><title>Security Check</title></head></html>", code = 403),
+        )
+
+        assertEquals(SiteError.SecurityCheck(NodeSeekSite.BASE_URL + PATH), error.error)
+    }
+
+    @Test
     fun `the tagged header is a challenge`() = runTest {
         val error = errorFrom(
             httpResponse(

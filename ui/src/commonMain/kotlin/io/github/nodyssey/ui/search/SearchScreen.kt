@@ -109,7 +109,6 @@ import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.labelRes
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.searchOrigin
-import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_back
@@ -175,6 +174,7 @@ fun SearchRoute(
     onUserClick: (Long) -> Unit,
     onBack: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -201,7 +201,7 @@ fun SearchRoute(
         onBack = onBack,
         onRetry = viewModel::retryUsers,
         onSignIn = onSignIn,
-        // The address comes off the failure now, not from a rebuilt search URL.
+        onOpenBrowser = onOpenBrowser,
         onVerify = onVerify,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
@@ -236,6 +236,7 @@ fun SearchScreen(
     onUserClick: (Long) -> Unit,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
@@ -401,6 +402,7 @@ fun SearchScreen(
                             postResults = postResults,
                             onRetry = onRetry,
                             onSignIn = onSignIn,
+                            onOpenBrowser = onOpenBrowser,
                             onVerify = onVerify,
                         )
                     }
@@ -739,6 +741,7 @@ private fun SearchResults(
     postResults: LazyPagingItems<FeedPost>?,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
 ) {
     // NodeSeek searches only for a signed-in account, so there is nothing to ask for signed out:
@@ -756,14 +759,17 @@ private fun SearchResults(
             SearchLoadState.Loading,
             -> LoadingState()
 
-            is SearchLoadState.Error ->
+            is SearchLoadState.Error -> {
+                val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.userSearchPath(state.submittedQuery.orEmpty())
                 SiteErrorState(
                     error = loadState.error,
                     onRetry = onRetry,
-                    onOpenBrowser = { onVerify(loadState.error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                    onOpenBrowser = { onOpenBrowser(searchUrl) },
                     onSignIn = onSignIn,
                     onVerify = onVerify,
+                    securityCheckPageUrl = searchUrl,
                 )
+            }
 
             SearchLoadState.Success -> {
                 if (state.userResults.isEmpty()) {
@@ -796,16 +802,16 @@ private fun SearchResults(
         LoadState.Loading -> LoadingState()
 
         is LoadState.Error -> {
-            val error = refresh.error.toSiteError()
-            val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
-                query = state.submittedQuery.orEmpty(),
-                categorySlug = state.selectedBoard,
-                sort = state.sort,
-            )
+            val searchUrl =
+                NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
+                    query = state.submittedQuery.orEmpty(),
+                    categorySlug = state.selectedBoard,
+                    sort = state.sort,
+                )
             SiteErrorState(
-                error = error,
+                error = refresh.error.toSiteError(),
                 onRetry = posts::retry,
-                onOpenBrowser = { onVerify(error.webViewUrl(searchUrl)) },
+                onOpenBrowser = { onOpenBrowser(searchUrl) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
             )
@@ -1260,6 +1266,7 @@ private fun SearchPreview() {
             onUserClick = {},
             onRetry = {},
             onSignIn = {},
+            onOpenBrowser = {},
             onVerify = {},
         )
     }

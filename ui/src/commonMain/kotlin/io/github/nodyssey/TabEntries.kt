@@ -104,6 +104,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             onUserClick = openSpace,
             onBack = { backStack.closeList(key) },
             onSignIn = { backStack.add(SignInKey) },
+            onOpenBrowser = openWebUrl,
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
             // No `onNavigationBarHiddenChanged`: 搜索 is not a tab root any more, so on a phone the
             // bar is already gone while it is open and there is nothing for the scroll to hide.

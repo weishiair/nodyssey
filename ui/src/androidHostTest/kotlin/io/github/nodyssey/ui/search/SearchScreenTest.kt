@@ -89,7 +89,7 @@ class SearchScreenTest {
         initial: SearchUiState,
         onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
         refresh: LoadState = LoadState.NotLoading(false),
-        onVerify: (String) -> Unit = {},
+        onOpenBrowser: (String) -> Unit = {},
     ): () -> Unit {
         var state by mutableStateOf(initial)
         composeRule.setContent {
@@ -117,7 +117,8 @@ class SearchScreenTest {
                     onUserClick = {},
                     onRetry = {},
                     onSignIn = {},
-                    onVerify = onVerify,
+                    onOpenBrowser = onOpenBrowser,
+                    onVerify = {},
                     onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
                 )
             }
@@ -143,13 +144,33 @@ class SearchScreenTest {
         setScreen(
             initial = searchedState().copy(selectedBoard = "tech", sort = FeedSort.POST_TIME),
             refresh = LoadState.Error(SiteException(SiteError.Http(403))),
-            onVerify = opened::add,
+            onOpenBrowser = opened::add,
         )
 
         composeRule.onNodeWithText("在网页中打开").performClick()
 
         composeRule.runOnIdle {
             assertEquals(listOf("${NodeSeekSite.BASE_URL}/search?q=%E8%BD%BB%E9%87%8F&category=tech&sortBy=postTime"), opened)
+        }
+    }
+
+    @Test
+    fun `web fallback after a user search security check opens the member results page`() {
+        val opened = mutableListOf<String>()
+        setScreen(
+            initial = searchedState().copy(
+                target = SearchTarget.USERS,
+                userLoadState = SearchLoadState.Error(
+                    SiteError.SecurityCheck(NodeSeekSite.BASE_URL + NodeSeekSite.userSearchApiPath("轻量")),
+                ),
+            ),
+            onOpenBrowser = opened::add,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(listOf("${NodeSeekSite.BASE_URL}/member?q=%E8%BD%BB%E9%87%8F"), opened)
         }
     }
 

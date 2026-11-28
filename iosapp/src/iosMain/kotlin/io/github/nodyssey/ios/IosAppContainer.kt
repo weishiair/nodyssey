@@ -283,6 +283,8 @@ class IosAppContainer(
         )
     }
 
+    private val cookieScrubbingTransport by lazy { CookieScrubbingTransport(encryptedTransport, sessionCookies) }
+
     internal suspend fun fetchForumImage(url: String, maxBytes: Long = 32L * 1024 * 1024): AppleEchResponse? =
         runCatchingExceptCancellation {
             encryptedTransport.executeBytes(HttpRequest(url), maxBytes = maxBytes.coerceIn(0, 32L * 1024 * 1024).toInt())
@@ -328,7 +330,7 @@ class IosAppContainer(
         accountRequests.guard(
             RetryingTransport(
                 DynamicSignTransport(
-                    CookieScrubbingTransport(encryptedTransport, sessionCookies),
+                    cookieScrubbingTransport,
                     userAgent.value,
                 ),
             ),
@@ -414,12 +416,12 @@ class IosAppContainer(
         )
     }
 
-    private val forumFailureStore by lazy { IosForumFailureStore(clock) }
+    private val forumFailureStore by lazy { IosForumFailureStore(ActiveSite.current, clock) }
 
     /** The probes follow the same transport and proxy settings as forum and update reads. */
     override val networkDiagnostics: NetworkDiagnostics by lazy {
         IosNetworkDiagnostics(
-            forum = encryptedTransport,
+            forum = cookieScrubbingTransport,
             updates = NSUrlSessionTransport { imageHostSession.current },
             userAgent = userAgent,
             updatesUrl = UPDATE_MANIFEST_BASE_URL + IosUpdateManifestSource.MANIFEST,

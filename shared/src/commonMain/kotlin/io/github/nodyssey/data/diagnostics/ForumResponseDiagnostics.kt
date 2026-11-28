@@ -3,7 +3,6 @@ package io.github.nodyssey.data.diagnostics
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteConfig
 import io.github.plaza.core.net.WebUrl
-import io.github.plaza.core.net.htmlTitle
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.serialization.json.Json
 
@@ -64,20 +63,9 @@ class ForumResponseDiagnostics(
                     cfOriginMillis = header("Server-Timing")?.let { CF_ORIGIN.find(it) }?.groupValues?.get(1)?.toIntOrNull(),
                     connectionEngine = connection.engine,
                     availableCookieNames = connection.availableCookieNames?.let(::knownCookieNames),
-                    pageTitle = diagnosticTitle(bodySample),
                 ),
             )
         }
-    }
-
-    /**
-     * The `<title>` of a page that is none of the site's, which is the only time it says anything —
-     * on a site page the title is content, and this record is not allowed to carry content. Control
-     * characters stripped, so the share text stays one line.
-     */
-    private fun diagnosticTitle(body: String): String? {
-        if (config.markers.usablePage.any(body::contains)) return null
-        return htmlTitle(body)?.filter { it >= ' ' }?.ifBlank { null }
     }
 
     private fun bodyFeatures(body: String): List<String> = buildList {

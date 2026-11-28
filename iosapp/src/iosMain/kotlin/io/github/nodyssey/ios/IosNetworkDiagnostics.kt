@@ -3,6 +3,7 @@
 package io.github.nodyssey.ios
 
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.Site
 import io.github.nodyssey.data.diagnostics.CLOUDFLARE_TRACE_PATH
 import io.github.nodyssey.data.diagnostics.DeviceIdentity
 import io.github.nodyssey.data.diagnostics.EgressComparison
@@ -315,7 +316,7 @@ private class IosTraceWebViewHolder(
     }
 }
 
-internal class IosForumFailureStore(private val clock: AppClock) {
+internal class IosForumFailureStore(private val site: Site, private val clock: AppClock) {
     private val defaults = NSUserDefaults.standardUserDefaults
     private val lock = NSLock()
 
@@ -335,7 +336,7 @@ internal class IosForumFailureStore(private val clock: AppClock) {
 
     fun clear(kind: ForumRequestKind) = locked { defaults.removeObjectForKey(key(kind)) }
 
-    private fun key(kind: ForumRequestKind) = "forum-response-diagnostics-${kind.name.lowercase()}"
+    private fun key(kind: ForumRequestKind) = "forum-response-diagnostics-${site.storedValue}-${kind.name.lowercase()}"
 
     private inline fun <T> locked(block: () -> T): T {
         lock.lock()

@@ -146,6 +146,7 @@ import io.github.nodyssey.platform.defaultBrowser
 import io.github.nodyssey.platform.deviceIdentity
 import io.github.nodyssey.platform.networkSnapshot
 import io.github.nodyssey.platform.webViewProvider
+import io.github.nodyssey.ui.login.WebViewNetworkState
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.AppVersion
@@ -178,6 +179,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -224,6 +226,7 @@ class DefaultAppContainer(
     override val dispatchers: AppDispatchers = AppDispatchers(),
     override val clock: AppClock = AppClock.System,
     private val databases: AndroidSiteDatabases = AndroidSiteDatabases(context),
+    private val webViewNetworkState: (() -> StateFlow<WebViewNetworkState>)? = null,
 ) : AndroidAppContainer {
     private val appContext = context.applicationContext
     val site: Site = ActiveSite.current
@@ -490,7 +493,7 @@ class DefaultAppContainer(
             },
             dispatchers = dispatchers,
             postResponses = postResponseStore,
-            webViewTrace = WebViewTraceReader(appContext),
+            webViewTrace = webViewNetworkState?.let { WebViewTraceReader(appContext, it) },
         )
     }
 
