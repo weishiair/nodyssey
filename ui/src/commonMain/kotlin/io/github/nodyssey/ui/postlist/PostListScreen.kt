@@ -57,6 +57,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -128,6 +129,7 @@ import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
@@ -452,6 +454,14 @@ fun PostListScreen(
      * the list had just restored. A tap that happened before the thread was opened is not a request
      * to scroll after returning from it.
      */
+    // Signals a board's `BoardFeed` that chrome outside the pager asked for a refresh-to-top, so
+    // `LazyColumn` drops its key anchor when the refreshed snapshot arrives — even if `scrollToTop`
+    // finished its animation before the network returned.
+    val refreshToTopTokens = remember { mutableStateMapOf<String?, Int>() }
+    fun markRefreshScrollToTop(slug: String?) {
+        refreshToTopTokens[slug] = (refreshToTopTokens[slug] ?: 0) + 1
+    }
+
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -461,6 +471,7 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
         }
@@ -523,6 +534,7 @@ fun PostListScreen(
         if (resetToFirstPage) {
             onGoToPage(FIRST_PAGE)
         } else {
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
         }
         scope.launch { scrollToTop() }
@@ -567,7 +579,10 @@ fun PostListScreen(
                 error = error,
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
-                onRetry = posts::refresh,
+                onRetry = {
+                    markRefreshScrollToTop(state.categorySlug)
+                    posts.refresh()
+                },
             )
         }
     LaunchedEffect(staleRefreshMessage) {
@@ -788,6 +803,7 @@ fun PostListScreen(
                     board = board,
                     posts = postsFor(board.slug),
                     listState = feedStates.listState(board.slug, state.sort),
+                    refreshToTopRequest = refreshToTopTokens[board.slug] ?: 0,
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
@@ -875,6 +891,7 @@ private fun BoardFeed(
     board: Board,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
+    refreshToTopRequest: Int,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
@@ -885,6 +902,12 @@ private fun BoardFeed(
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            externalRefreshRequest = refreshToTopRequest,
+        )
     val refreshState = posts.loadState.refresh
     val appendState = posts.loadState.append
     val showSkeleton = posts.itemCount == 0 && refreshState is LoadState.Loading
@@ -902,7 +925,7 @@ private fun BoardFeed(
             val error = refreshState.error.toSiteError()
             SiteErrorState(
                 error = error,
-                onRetry = posts::refresh,
+                onRetry = refreshPosts,
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //
@@ -939,7 +962,7 @@ private fun BoardFeed(
                 isRefreshing = refreshState is LoadState.Loading,
                 onRefresh = {
                     pressHaptics.refreshTriggered()
-                    posts.refresh()
+                    refreshPosts()
                 },
             ) {
                 LazyColumn(

@@ -107,6 +107,7 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.TabPager
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.labelRes
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.searchOrigin
 import io.github.nodyssey.ui.common.webViewUrl
@@ -831,6 +832,7 @@ private fun PostResults(
     avatarSize: Dp?,
 ) {
     val listState = rememberLazyListState()
+    val refreshPosts = rememberPagingRefreshScrollToTop(posts = posts, listState = listState)
     if (avatarSize != null) {
         // The same warm-up the feed does: one page hands over fifty addresses, not fifty pictures.
         PrefetchAvatars(
@@ -845,7 +847,7 @@ private fun PostResults(
         isRefreshing = posts.loadState.refresh is LoadState.Loading,
         onRefresh = {
             pressHaptics.refreshTriggered()
-            posts.refresh()
+            refreshPosts()
         },
     ) {
         LazyColumn(
