@@ -76,10 +76,14 @@ fun siteErrorRecovery(
         SiteError.QueryTooShort,
         -> null
 
+        // The security check's door is a full browser, which a snackbar button cannot open for you —
+        // retrying is the one action this surface can actually perform. The full-screen state carries
+        // the browser half.
         SiteError.Network,
         SiteError.Unparsable,
         SiteError.RateLimited,
         is SiteError.Http,
+        is SiteError.SecurityCheck,
         SiteError.Unknown,
         -> onRetry?.let { StatusAction(retry, it) }
     }

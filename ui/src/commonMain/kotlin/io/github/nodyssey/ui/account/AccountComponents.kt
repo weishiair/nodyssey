@@ -24,6 +24,7 @@ import io.github.nodyssey.ui.resources.status_not_wired_title
 import io.github.nodyssey.ui.resources.status_private_post_title
 import io.github.nodyssey.ui.resources.status_query_too_short_title
 import io.github.nodyssey.ui.resources.status_rate_limited_title
+import io.github.nodyssey.ui.resources.status_security_check_title
 import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.status_sign_in_title
 import io.github.nodyssey.ui.resources.status_unknown_title
@@ -125,6 +126,8 @@ private fun SiteError.messageRes(): StringResource =
 
         // Nothing on this screen searches; the branch exists because the `when` is exhaustive.
         SiteError.QueryTooShort -> Res.string.status_query_too_short_title
+
+        is SiteError.SecurityCheck -> Res.string.status_security_check_title
 
         is SiteError.Http, SiteError.Unknown -> Res.string.status_unknown_title
     }

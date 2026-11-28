@@ -103,6 +103,7 @@ object NodeSeekSite {
                 levelRequired = Selectors.LEVEL_REQUIRED_MARKERS,
                 privatePost = Selectors.PRIVATE_POST_MARKERS,
                 rateLimit = Selectors.RATE_LIMIT_MARKERS,
+                siteSecurityCheck = Selectors.SITE_SECURITY_CHECK_MARKERS,
             ),
         )
 

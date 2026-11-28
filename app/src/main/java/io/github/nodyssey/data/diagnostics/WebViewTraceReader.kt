@@ -1,0 +1,160 @@
+package io.github.nodyssey.data.diagnostics
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/**
+ * The web-view half of 出口对比 — the forum's `/cdn-cgi/trace` read inside a real [WebView], so the
+ * answer describes the same Chromium the app's escape hatch passes its checks with.
+ *
+ * An off-screen WebView rather than the sign-in screen's: nothing here is interactive, and drawing
+ * it would only put a blank page in front of the diagnostics screen. Everything happens on the main
+ * thread because everything about a WebView has to, and the instance is destroyed there on every
+ * way out — an undestroyed WebView holds its whole rendering stack.
+ */
+internal class WebViewTraceReader(private val context: Context) {
+
+    /**
+     * Reads [url] and returns the body's text, or the way the read ended. Never throws: a platform
+     * with no usable WebView answers [EgressFailure.UNAVAILABLE], which is itself a fact worth the
+     * row.
+     */
+    suspend fun read(url: String): EgressRead =
+        withTimeoutOrNull(TIMEOUT_MILLIS) { readOnMain(url) }
+            ?: EgressRead.Failed(EgressFailure.TIMEOUT)
+
+    private suspend fun readOnMain(url: String): EgressRead = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { continuation ->
+            var webView: WebView? = null
+            var settled = false
+
+            fun finish(result: EgressRead) {
+                if (settled) return
+                settled = true
+                webView?.let { view ->
+                    view.stopLoading()
+                    view.destroy()
+                }
+                webView = null
+                if (continuation.isActive) continuation.resume(result)
+            }
+
+            webView = try {
+                @SuppressLint("SetJavaScriptEnabled")
+                WebView(context.applicationContext).apply {
+                    settings.javaScriptEnabled = true
+                    // A trace served out of a cache describes nothing about the network it never
+                    // touched — same rule the probes force.
+                    settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                    webViewClient = object : WebViewClient() {
+                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                            if (request.isForMainFrame) {
+                                finish(EgressRead.Failed(EgressFailure.HTTP, errorResponse.statusCode))
+                            }
+                        }
+
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                            if (request.isForMainFrame) finish(EgressRead.Failed(EgressFailure.NETWORK))
+                        }
+
+                        override fun onPageFinished(view: WebView, finishedUrl: String) {
+                            view.evaluateJavascript(BODY_READ_SCRIPT) { raw ->
+                                val text = decodeJavascriptString(raw)
+                                if (text == null) {
+                                    finish(EgressRead.Failed(EgressFailure.UNREADABLE))
+                                } else {
+                                    finish(EgressRead.Body(text))
+                                }
+                            }
+                        }
+                    }
+                    loadUrl(url)
+                }
+            } catch (exception: Exception) {
+                // A device with no usable WebView at all — the read cannot happen here, which is a
+                // different answer from the read failing.
+                finish(EgressRead.Failed(EgressFailure.UNAVAILABLE))
+                null
+            }
+
+            continuation.invokeOnCancellation {
+                // Cancellation resumes on the cancelling thread, but the teardown is the WebView's
+                // own and belongs on main with everything else about it.
+                CoroutineScope(Dispatchers.Main).launch {
+                    webView?.let { view ->
+                        view.stopLoading()
+                        view.destroy()
+                    }
+                    webView = null
+                    settled = true
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val TIMEOUT_MILLIS = 15_000L
+        const val BODY_READ_SCRIPT = "document.body ? document.body.innerText : ''"
+    }
+}
+
+/**
+ * Decodes the JSON string literal `evaluateJavascript` hands back.
+ *
+ * The callback's argument is the result *as a JavaScript literal* — the text wrapped in quotes with
+ * every control character escaped — so what arrives is not the body but an encoding of it. `"null"`
+ * is what a missing result comes back as.
+ */
+internal fun decodeJavascriptString(raw: String?): String? {
+    if (raw == null || raw == "null") return null
+    if (raw.length < 2 || raw.first() != '"' || raw.last() != '"') return raw
+    val out = StringBuilder()
+    var index = 1
+    val end = raw.length - 1
+    while (index < end) {
+        val char = raw[index]
+        if (char != '\\') {
+            out.append(char)
+            index++
+            continue
+        }
+        if (index + 1 >= end) return null
+        when (val escaped = raw[index + 1]) {
+            'n' -> out.append('\n')
+
+            'r' -> out.append('\r')
+
+            't' -> out.append('\t')
+
+            'b' -> out.append('\b')
+
+            'f' -> out.append('\u000C')
+
+            '"', '\\', '/' -> out.append(escaped)
+
+            'u' -> {
+                if (index + 5 >= end + 1) return null
+                val hex = raw.substring(index + 2, (index + 6).coerceAtMost(raw.length))
+                val code = hex.toIntOrNull(16) ?: return null
+                out.append(code.toChar())
+                index += 4
+            }
+
+            else -> out.append(escaped)
+        }
+        index += 2
+    }
+    return out.toString()
+}

@@ -57,6 +57,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
+import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.WebKit.WKNavigation
@@ -366,6 +367,11 @@ private fun newWebView(
     val webView = WKWebView(frame = platform.CoreGraphics.CGRectZero.readValue(), configuration = configuration)
     if (!userAgent.isWebViewDefault) {
         webView.customUserAgent = userAgent.value
+    }
+    // iOS 16.4+ only, which is why the selector guard is mandatory rather than a version check:
+    // this app still supports 15.x, where the property does not exist at all.
+    if (WebViewInspection.enabled.value && webView.respondsToSelector(NSSelectorFromString("setInspectable:"))) {
+        webView.inspectable = true
     }
     webView.navigationDelegate = delegate
     webView.UIDelegate = delegate

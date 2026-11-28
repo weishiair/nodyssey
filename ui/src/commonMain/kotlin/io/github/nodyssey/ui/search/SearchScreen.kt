@@ -795,14 +795,21 @@ private fun SearchResults(
     when (val refresh = posts.loadState.refresh) {
         LoadState.Loading -> LoadingState()
 
-        is LoadState.Error ->
+        is LoadState.Error -> {
+            val error = refresh.error.toSiteError()
+            val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
+                query = state.submittedQuery.orEmpty(),
+                categorySlug = state.selectedBoard,
+                sort = state.sort,
+            )
             SiteErrorState(
-                error = refresh.error.toSiteError(),
+                error = error,
                 onRetry = posts::retry,
-                onOpenBrowser = { onVerify(refresh.error.toSiteError().webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onVerify(error.webViewUrl(searchUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
             )
+        }
 
         is LoadState.NotLoading -> {
             if (posts.itemCount == 0) {

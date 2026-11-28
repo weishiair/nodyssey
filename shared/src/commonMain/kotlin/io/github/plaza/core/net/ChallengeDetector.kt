@@ -46,6 +46,12 @@ class ChallengeDetector(private val markers: PageMarkers) {
         // explicit challenge signal counts — and real content always wins over a false positive.
         if (markers.usablePage.any { html.contains(it) }) return null
 
+        // Before the Cloudflare checks, not after: the page is the site's own rather than the
+        // edge's, and it can embed a Turnstile script of its own, which the challenge markers below
+        // would read as a wall there is no pass for. No status requirement — the edge serves it as
+        // a bare 403, but the sentences are the site's and classify it wherever they arrive.
+        if (isSiteSecurityCheck(html, markers)) return SiteError.SecurityCheck(url)
+
         val normalized = headers.mapKeys { it.key.lowercase() }
         if (normalized["cf-mitigated"]?.lowercase() == "challenge") return SiteError.Cloudflare(url)
         if (markers.challenge.any { html.contains(it) }) return SiteError.Cloudflare(url)
@@ -86,3 +92,14 @@ fun isEdgeBlock(
     body: String,
     markers: PageMarkers,
 ): Boolean = statusCode == 403 && markers.edgeBlock.any(body::contains)
+
+/**
+ * Whether the body is the site's own browser security check — see [PageMarkers.siteSecurityCheck].
+ *
+ * Real content still wins: a page carrying the site's own frame is the site talking, whatever its
+ * text discusses. Not checked against a status code — the check page is edge-served as a 403 but
+ * the sentences classify it wherever they arrive, and requiring the status would only narrow the
+ * test to the one serving measured today.
+ */
+fun isSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
+    markers.usablePage.none(body::contains) && markers.siteSecurityCheck.any(body::contains)

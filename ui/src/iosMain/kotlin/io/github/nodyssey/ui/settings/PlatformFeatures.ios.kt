@@ -10,3 +10,5 @@ internal actual val platformHasPredictiveBack: Boolean = false
 
 @Composable
 internal actual fun rememberPadLayoutOptionAvailable(): Boolean = LocalIosPad.current
+
+internal actual val embeddedWebViewPassesSiteSecurityCheck: Boolean = false

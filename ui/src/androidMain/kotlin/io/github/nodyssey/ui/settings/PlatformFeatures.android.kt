@@ -13,3 +13,5 @@ private const val TABLET_SMALLEST_WIDTH_DP = 600
 @Composable
 internal actual fun rememberPadLayoutOptionAvailable(): Boolean =
     LocalConfiguration.current.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP
+
+internal actual val embeddedWebViewPassesSiteSecurityCheck: Boolean = true

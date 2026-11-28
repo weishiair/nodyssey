@@ -73,10 +73,15 @@ internal class OkHttpNetworkDiagnostics(
     private val session: () -> SessionSummary,
     private val dispatchers: AppDispatchers,
     private val postResponses: PostResponseDiagnosticStore? = null,
+    private val webViewTrace: WebViewTraceReader? = null,
 ) : NetworkDiagnostics {
     override suspend fun recentPostFailure(): PostResponseDiagnostic? = withContext(dispatchers.io) { postResponses?.read() }
 
     override suspend fun clearPostFailure() = withContext(dispatchers.io) { postResponses?.clear() ?: Unit }
+
+    override suspend fun recentSearchFailure(): PostResponseDiagnostic? = withContext(dispatchers.io) { postResponses?.read(ForumRequestKind.SEARCH) }
+
+    override suspend fun clearSearchFailure() = withContext(dispatchers.io) { postResponses?.clear(ForumRequestKind.SEARCH) ?: Unit }
 
     override suspend fun environment(): NetworkEnvironment {
         val proxy = proxyConfig.first()
@@ -152,6 +157,47 @@ internal class OkHttpNetworkDiagnostics(
             }
         }
 
+    /**
+     * The two reads one after another, native first — concurrent reads would measure each other's
+     * contention, and the comparison is only worth the difference it exposes.
+     */
+    override suspend fun egressComparison(): EgressComparison? {
+        val reader = webViewTrace ?: return null
+        val native = withContext(dispatchers.io) { nativeTraceRead() }
+        val webView = reader.read(NodeSeekSite.BASE_URL + CLOUDFLARE_TRACE_PATH)
+        return compareEgress(native, webView)
+    }
+
+    private fun nativeTraceRead(): EgressRead {
+        val client =
+            forumClient()
+                .newBuilder()
+                .connectionPool(probeConnectionPool())
+                .callTimeout(TRACE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(NodeSeekSite.BASE_URL + CLOUDFLARE_TRACE_PATH)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .build()
+        return runCatchingExceptCancellation {
+            client.newCall(request).execute().use { response ->
+                if (response.code !in 200..299) {
+                    EgressRead.Failed(EgressFailure.HTTP, response.code)
+                } else {
+                    EgressRead.Body(response.body.string())
+                }
+            }
+        }.getOrElse { failure ->
+            if (failure is IOException) {
+                EgressRead.Failed(EgressFailure.NETWORK)
+            } else {
+                EgressRead.Failed(EgressFailure.UNAVAILABLE)
+            }
+        }
+    }
+
     private fun checkEchControl(client: OkHttpClient): String {
         val routeEchBytes = AtomicInteger()
         return runCatchingExceptCancellation {
@@ -200,6 +246,8 @@ internal class OkHttpNetworkDiagnostics(
          * mid-request on. A diagnostic must not degrade the thing it is diagnosing.
          */
         fun probeConnectionPool() = ConnectionPool(0, 1, TimeUnit.NANOSECONDS)
+
+        const val TRACE_TIMEOUT_MILLIS = 15_000L
 
         /**
          * Loopback by inspection rather than by [InetAddress.isLoopbackAddress], which resolves a

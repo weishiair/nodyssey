@@ -1,0 +1,74 @@
+package io.github.nodyssey.data.diagnostics
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class EgressComparisonTest {
+    private fun trace(ip: String, colo: String = "HKG", loc: String = "HK", http: String = "http/2", tls: String = "TLSv1.3") =
+        "fl=abc\nh=www.nodeseek.com\nip=$ip\nts=123\nvisit_scheme=https\nuag=x\ncolo=$colo\nhttp=$http\nloc=$loc\ntls=$tls\nsni=plaintext\nwarp=off\n"
+
+    @Test
+    fun `a v4 trace parses with its fields`() {
+        val comparison = compareEgress(EgressRead.Body(trace("203.0.113.7")), EgressRead.Body(trace("198.51.100.2")))
+        val answered = comparison.native as EgressSide.Answered
+        assertEquals(IpFamily.V4, answered.trace.ipFamily)
+        assertEquals("HKG", answered.trace.colo)
+        assertEquals("HK", answered.trace.country)
+        assertEquals("http/2", answered.trace.httpVersion)
+        assertEquals("TLSv1.3", answered.trace.tlsVersion)
+    }
+
+    @Test
+    fun `a v6 trace parses its family`() {
+        val comparison = compareEgress(EgressRead.Body(trace("2001:db8::1")), EgressRead.Body(trace("2001:db8::1")))
+        assertEquals(IpFamily.V6, (comparison.native as EgressSide.Answered).trace.ipFamily)
+    }
+
+    @Test
+    fun `invalid field values are dropped rather than carried`() {
+        val comparison =
+            compareEgress(
+                EgressRead.Body(trace("203.0.113.7", colo = "hk1", loc = "HKG", http = "bogus", tls = "TLSv9.9")),
+                EgressRead.Body(trace("203.0.113.7")),
+            )
+        val answered = comparison.native as EgressSide.Answered
+        assertNull(answered.trace.colo)
+        assertNull(answered.trace.country)
+        assertNull(answered.trace.httpVersion)
+        assertNull(answered.trace.tlsVersion)
+    }
+
+    @Test
+    fun `same address is true when the raw ips match`() {
+        val comparison = compareEgress(EgressRead.Body(trace("203.0.113.7")), EgressRead.Body(trace("203.0.113.7")))
+        assertTrue(comparison.sameAddress == true)
+    }
+
+    @Test
+    fun `same address is false when they differ`() {
+        val comparison = compareEgress(EgressRead.Body(trace("203.0.113.7")), EgressRead.Body(trace("198.51.100.2")))
+        assertEquals(false, comparison.sameAddress)
+    }
+
+    @Test
+    fun `same address is null unless both sides parsed`() {
+        val comparison = compareEgress(EgressRead.Failed(EgressFailure.TIMEOUT), EgressRead.Body(trace("203.0.113.7")))
+        assertNull(comparison.sameAddress)
+    }
+
+    @Test
+    fun `failures pass through with their status`() {
+        val comparison = compareEgress(EgressRead.Failed(EgressFailure.HTTP, 403), EgressRead.Failed(EgressFailure.NETWORK))
+        assertEquals(EgressSide.Failed(EgressFailure.HTTP, 403), comparison.native)
+        assertEquals(EgressSide.Failed(EgressFailure.NETWORK), comparison.webView)
+    }
+
+    @Test
+    fun `a body without a valid ip is unreadable`() {
+        val comparison = compareEgress(EgressRead.Body("<html>Security Check</html>"), EgressRead.Body("ip=not-an-ip\n"))
+        assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.native)
+        assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.webView)
+    }
+}

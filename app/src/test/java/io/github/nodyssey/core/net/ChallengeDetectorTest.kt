@@ -210,4 +210,64 @@ class ChallengeDetectorTest {
             """.trimIndent()
         assertNull(detector.detect(html, 200, emptyMap(), URL))
     }
+
+    /**
+     * The site's own security check, Chinese variant — the edge serves it as a bare 403 with no
+     * `cf-mitigated` and nothing of Cloudflare's challenge markup in it.
+     */
+    @Test
+    fun `the site's chinese security check page is its own state`() {
+        val html =
+            """
+            <html><head><title>安全检查</title></head>
+            <body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p>
+            <p>不支持iOS的应用内嵌浏览器</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.SecurityCheck(URL),
+            detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL),
+        )
+    }
+
+    /** The English duck variant — "Security Check / Please wait a moment...". */
+    @Test
+    fun `the site's english security check page is its own state`() {
+        val html =
+            """
+            <html><head><title>Security Check</title></head>
+            <body><h1>Security Check</h1><p>Please wait a moment...</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.SecurityCheck(URL),
+            detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL),
+        )
+    }
+
+    /**
+     * Real content wins even when it quotes the check page's title — the same rule the Cloudflare
+     * markers already live by.
+     */
+    @Test
+    fun `a real page discussing the security check is not one`() {
+        val html =
+            """
+            <html><body><div id="nsk-body"><div class="post-content">
+            今天遇到了 Security Check 页面
+            </div></div></body></html>
+            """.trimIndent()
+        assertNull(detector.detect(html, 200, emptyMap(), URL))
+    }
+
+    /** Cloudflare's own interstitial still classifies as Cloudflare, not the site's check. */
+    @Test
+    fun `cloudflare's just a moment page is still a cloudflare challenge`() {
+        val html =
+            """
+            <html><head><title>Just a moment...</title></head>
+            <body><div class="cf-browser-verification"></div>
+            <script src="/cdn-cgi/challenge-platform/h/orchestrate.js"></script></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
 }

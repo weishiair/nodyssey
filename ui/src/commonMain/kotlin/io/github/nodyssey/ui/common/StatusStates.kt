@@ -19,12 +19,14 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.tooling.preview.Preview
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.ui.common.siteName
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_open_in_browser
+import io.github.nodyssey.ui.resources.action_open_in_external_browser
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_sign_in
 import io.github.nodyssey.ui.resources.action_sign_out
@@ -63,6 +65,9 @@ import io.github.nodyssey.ui.resources.status_rate_limited_body
 import io.github.nodyssey.ui.resources.status_rate_limited_title
 import io.github.nodyssey.ui.resources.status_search_sign_in_body
 import io.github.nodyssey.ui.resources.status_search_sign_in_title
+import io.github.nodyssey.ui.resources.status_security_check_body_external
+import io.github.nodyssey.ui.resources.status_security_check_body_webview
+import io.github.nodyssey.ui.resources.status_security_check_title
 import io.github.nodyssey.ui.resources.status_session_stale_body
 import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.status_sign_in_body
@@ -76,6 +81,7 @@ import io.github.nodyssey.ui.resources.status_signed_out_title
 import io.github.nodyssey.ui.resources.status_unknown_title
 import io.github.nodyssey.ui.resources.status_unparsable_body
 import io.github.nodyssey.ui.resources.status_unparsable_title
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaIcons
@@ -123,6 +129,8 @@ fun SiteError.shortMessage(): String =
         SiteError.Unparsable -> stringResource(Res.string.status_unparsable_title)
 
         SiteError.RateLimited -> stringResource(Res.string.status_rate_limited_title)
+
+        is SiteError.SecurityCheck -> stringResource(Res.string.status_security_check_title)
 
         is SiteError.Http -> stringResource(Res.string.status_http_title, statusCode)
 
@@ -178,6 +186,7 @@ fun SiteErrorState(
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
     val retry = StatusAction(stringResource(Res.string.action_retry), Icons.Default.Refresh, onRetry)
+    val uriHandler = LocalUriHandler.current
 
     when (error) {
         is SiteError.Cloudflare ->
@@ -344,6 +353,40 @@ fun SiteErrorState(
                 primaryAction = retry,
                 secondaryAction =
                 StatusAction(stringResource(Res.string.action_open_in_browser), onOpenBrowser),
+                modifier = modifier,
+            )
+
+        // The site's own check, not Cloudflare's — so no verify button: opening the page in the
+        // app's web view does not close it again the way a cf_clearance arrival does, so a web view
+        // that sits open after the page turns is no recovery, only a reading lamp. What the browser
+        // button opens differs by platform because the check page itself does: Android's WebView
+        // passes it and can read in place, iOS's is the one the page refuses, so the only honest
+        // door is the external browser.
+        is SiteError.SecurityCheck ->
+            StatusView(
+                icon = Icons.Default.Warning,
+                shape = StatusShapes.NetworkError,
+                containerColor = extra.warningContainer,
+                iconColor = extra.onWarningContainer,
+                title = stringResource(Res.string.status_security_check_title),
+                description =
+                stringResource(
+                    if (embeddedWebViewPassesSiteSecurityCheck) {
+                        Res.string.status_security_check_body_webview
+                    } else {
+                        Res.string.status_security_check_body_external
+                    },
+                    siteName,
+                ),
+                primaryAction =
+                if (embeddedWebViewPassesSiteSecurityCheck) {
+                    StatusAction(stringResource(Res.string.action_open_in_browser), onOpenBrowser)
+                } else {
+                    StatusAction(stringResource(Res.string.action_open_in_external_browser)) {
+                        uriHandler.openUri(error.url)
+                    }
+                },
+                secondaryAction = retry,
                 modifier = modifier,
             )
 

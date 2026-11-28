@@ -85,11 +85,13 @@ import io.github.nodyssey.data.composer.ImageUploader
 import io.github.nodyssey.data.composer.PostComposerRepository
 import io.github.nodyssey.data.composer.PostEditor
 import io.github.nodyssey.data.diagnostics.BrowserIdentities
+import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
 import io.github.nodyssey.data.diagnostics.NetworkDiagnostics
 import io.github.nodyssey.data.diagnostics.OkHttpNetworkDiagnostics
 import io.github.nodyssey.data.diagnostics.PostResponseDiagnosticStore
 import io.github.nodyssey.data.diagnostics.PostResponseDiagnosticsInterceptor
 import io.github.nodyssey.data.diagnostics.SessionSummary
+import io.github.nodyssey.data.diagnostics.WebViewTraceReader
 import io.github.nodyssey.data.dns.DataStoreDohSettings
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohConfig
@@ -451,7 +453,7 @@ class DefaultAppContainer(
     }
 
     private val postResponseDiagnostics by lazy {
-        PostResponseDiagnosticsInterceptor(siteConfig, clock, postResponseStore::save)
+        PostResponseDiagnosticsInterceptor(ForumResponseDiagnostics(siteConfig, clock) { kind, record -> postResponseStore.save(record, kind) })
     }
 
     /**
@@ -488,6 +490,7 @@ class DefaultAppContainer(
             },
             dispatchers = dispatchers,
             postResponses = postResponseStore,
+            webViewTrace = WebViewTraceReader(appContext),
         )
     }
 
