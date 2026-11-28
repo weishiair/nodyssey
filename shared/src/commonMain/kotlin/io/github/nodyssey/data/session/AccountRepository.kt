@@ -28,6 +28,7 @@ data class AccountsState(
     val activeUid: Long? = null,
     val adding: Boolean = false,
     val busy: Boolean = false,
+    val switchingUid: Long? = null,
     /** Recreates navigation and its ViewModels only when the account changes. */
     val revision: Long = 0,
     val failure: AccountFailure? = null,
@@ -376,7 +377,7 @@ class AccountRepository(
             transition(targetUid = null, adding = true)
         }
     }
-    fun switch(uid: Long) = launchAction {
+    fun switch(uid: Long) = launchAction(switchingUid = uid) {
         if (uid != vault.activeUid) transition(targetUid = uid, adding = false)
     }
     fun cancelAdd() = launchAction {
@@ -449,14 +450,16 @@ class AccountRepository(
         }
     }
 
-    private fun launchAction(block: suspend () -> Unit) {
+    private fun launchAction(switchingUid: Long? = null, block: suspend () -> Unit) {
         scope.launch {
             if (!userAction.tryLock()) return@launch
+            mutableState.value = state.value.copy(switchingUid = switchingUid)
             try {
                 refreshJob?.cancel()
                 awaitReady()
                 mutex.withLock { runAccountAction(block) }
             } finally {
+                mutableState.value = state.value.copy(switchingUid = null)
                 userAction.unlock()
             }
         }
@@ -577,11 +580,12 @@ class AccountRepository(
     }
 
     private fun publish(revision: Long = mutableState.value.revision, failure: AccountFailure? = null) {
-        mutableState.value = AccountsState(
+        mutableState.value = state.value.copy(
             ready = true,
             accounts = vault.accounts.map { it.account },
             activeUid = vault.activeUid,
             adding = vault.pending != null,
+            busy = false,
             revision = revision,
             failure = failure,
             navigationKey = vault.navigationKey,

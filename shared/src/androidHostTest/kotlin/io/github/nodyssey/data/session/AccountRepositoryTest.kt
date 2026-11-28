@@ -127,11 +127,13 @@ class AccountRepositoryTest {
         fixture.accounts.switch(1)
         runCurrent()
         assertEquals(2L, fixture.accounts.state.value.activeUid)
+        assertEquals(1L, fixture.accounts.state.value.switchingUid)
         release.complete(Unit)
         saving.await()
         fixture.accounts.state.first { !it.busy && it.activeUid == 1L }
 
         assertEquals(1L, fixture.vault.read().activeUid)
+        assertNull(fixture.accounts.state.value.switchingUid)
         assertEquals("updated-2", fixture.vault.read().accounts.single { it.account.uid == 2L }.account.name)
     }
 

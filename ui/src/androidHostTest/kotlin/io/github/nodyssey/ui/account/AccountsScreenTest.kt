@@ -28,7 +28,7 @@ class AccountsScreenTest {
     @get:Rule val rule = createComposeRule()
 
     @Test
-    fun `only the other account can switch and failure permits retry`() {
+    fun `a switch can be retried if it is dropped or fails`() {
         var state by mutableStateOf(
             AccountsState(activeUid = 1, accounts = listOf(SavedAccount(1, "First", ""), SavedAccount(2, "Second", ""))),
         )
@@ -44,15 +44,21 @@ class AccountsScreenTest {
         val target = rule.onNodeWithText("Second")
         target.performClick()
         val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        rule.onNode(progress, useUnmergedTree = true).assertDoesNotExist()
+        target.performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(2L, 2L), switches)
+            state = state.copy(switchingUid = 2)
+        }
         rule.onNode(progress, useUnmergedTree = true).assertExists()
         target.performClick()
         rule.runOnIdle {
-            assertEquals(listOf(2L), switches)
+            assertEquals(listOf(2L, 2L), switches)
             state = state.copy(busy = true)
         }
-        rule.runOnIdle { state = state.copy(busy = false, failure = AccountFailure.NETWORK) }
+        rule.runOnIdle { state = state.copy(busy = false, switchingUid = null, failure = AccountFailure.NETWORK) }
         rule.onNode(progress, useUnmergedTree = true).assertDoesNotExist()
         target.performClick()
-        rule.runOnIdle { assertEquals(listOf(2L, 2L), switches) }
+        rule.runOnIdle { assertEquals(listOf(2L, 2L, 2L), switches) }
     }
 }

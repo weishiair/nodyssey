@@ -119,11 +119,7 @@ fun AccountsScreen(
     val snackbar = remember { SnackbarHostState() }
     var confirmation by remember { mutableStateOf<AccountAction?>(null) }
     val pressHaptics = rememberPlatformHaptics()
-    var switchingUid by remember { mutableStateOf<Long?>(null) }
-    val actionsEnabled = !state.busy && switchingUid == null
-    LaunchedEffect(state.busy, state.activeUid, state.failure) {
-        if (!state.busy && (state.activeUid == switchingUid || state.failure != null)) switchingUid = null
-    }
+    val actionsEnabled = !state.busy && state.switchingUid == null
     val failure = state.failure?.let {
         stringResource(
             when (it) {
@@ -150,14 +146,13 @@ fun AccountsScreen(
             account == null || account.needsSignIn -> onAdd()
 
             else -> {
-                switchingUid = account.uid
                 pressHaptics.toggle()
                 onSwitch(account.uid)
             }
         }
     }
     val request: (AccountAction) -> Unit = { action ->
-        if (!state.busy && switchingUid == null) {
+        if (actionsEnabled) {
             if (action.remove || hasOfflineDownloads) confirmation = action else perform(action)
         }
     }
@@ -192,7 +187,7 @@ fun AccountsScreen(
             }
             items(state.accounts, key = { it.uid }) { account ->
                 val current = account.uid == state.activeUid
-                val switching = switchingUid == account.uid
+                val switching = state.switchingUid == account.uid
                 val attendance = attendanceStates[account.uid]
                 val status = if (account.attendance.enabled && attendance != null) {
                     when {
@@ -275,7 +270,7 @@ fun AccountsScreen(
             confirmLabel = title,
             onConfirm = {
                 confirmation = null
-                if (!state.busy && switchingUid == null) perform(action)
+                if (actionsEnabled) perform(action)
             },
             onDismiss = { confirmation = null },
             dismissLabel = stringResource(Res.string.action_cancel),
