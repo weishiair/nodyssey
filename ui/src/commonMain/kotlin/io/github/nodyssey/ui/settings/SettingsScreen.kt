@@ -106,6 +106,8 @@ import io.github.nodyssey.ui.resources.settings_read_mark_unread_block
 import io.github.nodyssey.ui.resources.settings_refresh_rate
 import io.github.nodyssey.ui.resources.settings_refresh_rate_hint
 import io.github.nodyssey.ui.resources.settings_refresh_rate_value
+import io.github.nodyssey.ui.resources.settings_reply_actions_spread
+import io.github.nodyssey.ui.resources.settings_reply_actions_spread_hint
 import io.github.nodyssey.ui.resources.settings_report_format
 import io.github.nodyssey.ui.resources.settings_report_format_adapted
 import io.github.nodyssey.ui.resources.settings_report_format_source
@@ -194,6 +196,7 @@ fun SettingsRoute(
         onOneHandModeChange = viewModel::setOneHandMode,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
+        onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
         onSearchHistoryLimitChange = viewModel::setSearchHistoryLimit,
@@ -267,6 +270,7 @@ fun SettingsScreen(
     onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
+    onReplyActionsSpreadChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
     onSearchHistoryLimitChange: (Int) -> Unit = {},
@@ -426,6 +430,16 @@ fun SettingsScreen(
             ),
         )
         add(postReplyStyleChoice(settings.postReplyStyle, onPostReplyStyleChange))
+        add(
+            SettingsItem.Toggle(
+                key = "reply-actions-spread",
+                title = stringResource(Res.string.settings_reply_actions_spread),
+                description = stringResource(Res.string.settings_reply_actions_spread_hint),
+                icon = PlazaIcons.SwapHoriz,
+                checked = settings.replyActionsSpread,
+                onCheckedChange = onReplyActionsSpreadChange,
+            ),
+        )
         add(
             SettingsItem.Toggle(
                 key = "author-account-info",

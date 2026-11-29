@@ -304,6 +304,13 @@ class PostDetailScreenRenderTest {
     }
 
     @Test
+    fun `a short thread in light with spread reply actions`() {
+        composeRule.setContent { Screen(darkTheme = false, state = SHORT_STATE.copy(replyActionsSpread = true)) }
+
+        composeRule.onRoot().captureRender("post-detail-short-light-spread-actions")
+    }
+
+    @Test
     fun `a short thread in dark`() {
         composeRule.setContent { Screen(darkTheme = true, state = SHORT_STATE) }
 

@@ -1659,6 +1659,7 @@ private fun ThreadList(
                         voteContent = voteContent,
                         stardustContent = stardustContent,
                         highlighted = highlighted,
+                        spreadActions = state.replyActionsSpread,
                     )
                 }
             } else {
@@ -1683,6 +1684,7 @@ private fun ThreadList(
                             onAuthorClick = onAuthorClick,
                             voteContent = voteContent,
                             stardustContent = stardustContent,
+                            spreadActions = state.replyActionsSpread,
                         )
                     }
                 }
@@ -2431,6 +2433,7 @@ private fun CommentRow(
     onAuthorClick: (Long) -> Unit,
     voteContent: @Composable (Long) -> Unit,
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
+    spreadActions: Boolean = false,
 ) {
     FloorRow(modifier = Modifier.floorLongPressSemantics(onMore), bottomPadding = 0.dp, showDivider = showDivider) {
         Row(
@@ -2496,6 +2499,7 @@ private fun CommentRow(
             onReply = onReply,
             onEdit = onEdit,
             onMore = onMore,
+            spreadActions = spreadActions,
             modifier = Modifier.floorLongPress(onMore),
         )
     }
@@ -2529,6 +2533,7 @@ private fun OriginalCommentRow(
     voteContent: @Composable (Long) -> Unit,
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     highlighted: Boolean,
+    spreadActions: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -2607,6 +2612,7 @@ private fun OriginalCommentRow(
                     onReply = onReply,
                     onEdit = onEdit,
                     onMore = onMore,
+                    spreadActions = spreadActions,
                     modifier = Modifier.floorLongPress(onMore),
                 )
             }
@@ -2616,9 +2622,10 @@ private fun OriginalCommentRow(
 }
 
 /**
- * The official floor's foot: 点赞 and 投喂 with their tallies on the left, 回复 — 编辑 on this
- * account's own floor — and the ⋯ on the right. It is a step shorter than the 1.3.4 foot, which is
- * what keeps the official floor's rows as tight as the pre-fork build's; 引用 stays in the ⋯ panel.
+ * The official floor's foot: right-aligned by default to keep one-way upvotes out of the lower-left
+ * scroll corridor, or spread across both edges when [spreadActions] is enabled. It is a step shorter
+ * than the 1.3.4 foot, which is what keeps the official floor's rows as tight as the pre-fork
+ * build's; 引用 stays in the ⋯ panel.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -2630,13 +2637,14 @@ private fun OriginalCommentFoot(
     onEdit: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    spreadActions: Boolean = false,
 ) {
     // The official row is 30dp tall; Material's 48dp minimum touch target would put the gap back
     // between the body and the divider that this style is meant to remove.
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         FlowRow(
             modifier = modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            horizontalArrangement = if (spreadActions) Arrangement.spacedBy(Spacing.xs) else Arrangement.spacedBy(Spacing.xs, Alignment.End),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
@@ -2650,7 +2658,7 @@ private fun OriginalCommentFoot(
                     compact = true,
                 )
             }
-            Spacer(Modifier.weight(1f))
+            if (spreadActions) Spacer(Modifier.weight(1f))
             when {
                 onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit, compact = true)
                 onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply, compact = true)
@@ -2949,7 +2957,12 @@ private fun ReactionButton(
     )
 }
 
-/** Wrap complete buttons at large text sizes, keeping every action reachable. */
+/**
+ * Wrap complete buttons at large text sizes, keeping every action reachable.
+ *
+ * Right-aligned by default so the lower-left scrolling corridor stays clear of one-way upvotes;
+ * [spreadActions] restores the split layout with reactions on the leading edge.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommentFoot(
@@ -2960,16 +2973,17 @@ private fun CommentFoot(
     onEdit: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    spreadActions: Boolean = false,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        horizontalArrangement = if (spreadActions) Arrangement.spacedBy(Spacing.xs) else Arrangement.spacedBy(Spacing.xs, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         ReactionButton(ReactionAction.Upvote, reactions, pending, onReact)
         ReactionButton(ReactionAction.ChickenLeg, reactions, pending, onReact)
-        Spacer(Modifier.weight(1f))
+        if (spreadActions) Spacer(Modifier.weight(1f))
         when {
             onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit)
             onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply)

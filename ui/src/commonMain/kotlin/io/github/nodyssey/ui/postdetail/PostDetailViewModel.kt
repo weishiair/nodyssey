@@ -132,9 +132,15 @@ class PostDetailViewModel(
 
     init {
         settings
-            .distinctUntilChangedBy { it.postReplyStyle to it.showAuthorAccountInfo }
+            .distinctUntilChangedBy { Triple(it.postReplyStyle, it.showAuthorAccountInfo, it.replyActionsSpread) }
             .onEach { values ->
-                updateState { it.copy(postReplyStyle = values.postReplyStyle, showAuthorAccountInfo = values.showAuthorAccountInfo) }
+                updateState {
+                    it.copy(
+                        postReplyStyle = values.postReplyStyle,
+                        replyActionsSpread = values.replyActionsSpread,
+                        showAuthorAccountInfo = values.showAuthorAccountInfo,
+                    )
+                }
                 accountSettingsReady.complete(Unit)
                 if (values.showAuthorAccountInfo) {
                     loadAuthorProfileIfNeeded(sourceState.value.body?.authorUid)
@@ -1104,6 +1110,7 @@ data class PostDetailUiState(
     val loadingAuthorUids: Set<Long> = emptySet(),
     val showAuthorAccountInfo: Boolean = true,
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    val replyActionsSpread: Boolean = false,
     val replyCount: Int? = null,
     /** Original thread floor extent, retained when only-author replaces the reply count. */
     val lastFloor: Int? = null,

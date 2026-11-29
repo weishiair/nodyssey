@@ -1741,6 +1741,8 @@
     <string name="settings_post_reply_style_flat">通欄</string>
     <string name="settings_post_reply_style_cards">輕卡片</string>
     <string name="settings_post_reply_style_original">原版</string>
+    <string name="settings_reply_actions_spread">回覆操作列兩端展開</string>
+    <string name="settings_reply_actions_spread_hint">關閉時按讚與操作按鈕統一靠右，減少左手滑動誤觸</string>
     <string name="settings_show_author_account_info">顯示作者註冊天數</string>
     <string name="settings_show_author_account_info_hint">在主文和回覆中顯示作者等級與註冊天數</string>
     <string name="settings_account_badge_style">等級徽章顏色</string>

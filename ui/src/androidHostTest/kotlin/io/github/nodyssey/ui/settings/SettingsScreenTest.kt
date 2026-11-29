@@ -212,10 +212,24 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("签到状态").performScrollTo().assertHasNoClickAction()
     }
 
+    @Test
+    fun `reply actions spread switch defaults to off and forwards toggles`() {
+        var toggled: Boolean? = null
+        showSettings(
+            state = { SettingsUiState() },
+            onReplyActionsSpreadChange = { toggled = it },
+        )
+
+        composeRule.onNodeWithText("回复操作栏两端铺开").performScrollTo().performClick()
+
+        composeRule.runOnIdle { assertEquals(true, toggled) }
+    }
+
     private fun showSettings(
         state: () -> SettingsUiState,
         attendanceConfig: AutoAttendanceConfig = AutoAttendanceConfig(),
         onReadMarkStyleChange: (ReadMarkStyle) -> Unit = {},
+        onReplyActionsSpreadChange: (Boolean) -> Unit = {},
         onReportFormatChange: (ReportFormat) -> Unit = {},
         onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
         onClearCache: () -> Unit = {},
@@ -242,6 +256,7 @@ class SettingsScreenTest {
                     onUpdateCheckOnLaunchChange = {},
                     onUpdateDevChannelChange = {},
                     onPadLayoutModeChange = onPadLayoutModeChange,
+                    onReplyActionsSpreadChange = onReplyActionsSpreadChange,
                     onClearCache = onClearCache,
                 )
             }

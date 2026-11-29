@@ -1855,6 +1855,22 @@ class PostDetailViewModelTest {
         assertEquals(4, vm.uiState.value.replyAuthors[5]?.level)
     }
 
+    @Test
+    fun `reply actions spread setting flows into post detail state`() = runTest(dispatcher) {
+        val settings = MutableStateFlow(UserSettings())
+        val vm = viewModel(settings = settings)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.replyActionsSpread)
+
+        settings.value = settings.value.copy(replyActionsSpread = true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.replyActionsSpread)
+
+        settings.value = settings.value.copy(replyActionsSpread = false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.replyActionsSpread)
+    }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

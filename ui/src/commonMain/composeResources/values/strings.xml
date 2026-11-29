@@ -2038,6 +2038,9 @@
     <string name="settings_post_reply_style_flat">通栏</string>
     <string name="settings_post_reply_style_cards">轻卡片</string>
     <string name="settings_post_reply_style_original">原版</string>
+    <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
+    <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
+    <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>
     <string name="settings_show_author_account_info_hint">在主帖和回复中显示作者等级与注册天数</string>
     <string name="settings_account_badge_style">等级徽章颜色</string>

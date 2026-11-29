@@ -111,6 +111,7 @@ class SettingsRepository(
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
                     ?: PostReplyStyle.CARDS,
+                replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
                     ?.let { runCatching { AccountBadgeStyle.valueOf(it) }.getOrNull() },
@@ -448,6 +449,9 @@ class SettingsRepository(
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
 
+    /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
+    suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
+
     suspend fun setShowAuthorAccountInfo(enabled: Boolean) = edit { it[KEY_SHOW_AUTHOR_ACCOUNT_INFO] = enabled }
 
     /** 等级徽章颜色; see [UserSettings.accountBadgeStyle]. */
@@ -760,6 +764,7 @@ class SettingsRepository(
         private val KEY_BOTTOM_BAR_POSITION = stringPreferencesKey("bottom_bar_position")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
+        private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
@@ -993,6 +998,13 @@ data class UserSettings(
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    /**
+     * 回复操作栏两端铺开 — whether reply floor actions place reactions at the leading edge and
+     * reply/more at the trailing edge instead of right-aligning every action like the opening post.
+     *
+     * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
+     */
+    val replyActionsSpread: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
     val showAuthorAccountInfo: Boolean = true,
     /**

@@ -1749,6 +1749,8 @@
     <string name="settings_post_reply_style_flat">Full width</string>
     <string name="settings_post_reply_style_cards">Light cards</string>
     <string name="settings_post_reply_style_original">Original</string>
+    <string name="settings_reply_actions_spread">Spread reply actions</string>
+    <string name="settings_reply_actions_spread_hint">When off, actions align right to reduce accidental taps while scrolling</string>
     <string name="settings_show_author_account_info">Show account age</string>
     <string name="settings_show_author_account_info_hint">Show author levels and account age on posts and replies</string>
     <string name="settings_account_badge_style">Level badge colour</string>
