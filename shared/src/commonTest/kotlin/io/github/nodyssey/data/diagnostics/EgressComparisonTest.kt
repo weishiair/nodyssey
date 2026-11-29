@@ -71,4 +71,56 @@ class EgressComparisonTest {
         assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.native)
         assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.webView)
     }
+
+    @Test
+    fun `malformed addresses are unreadable rather than compared`() {
+        val garbage =
+            listOf(
+                "999.1.1.1",
+                "1.2.3",
+                "1.2.3.4.5",
+                "256.0.0.1",
+                "not:an:ip",
+                ":::",
+                "1::2::3",
+                "1:2:3:4:5:6:7:8:9",
+                "12345::1",
+                "fe80::1%eth0",
+                "[2001:db8::1]",
+                "2001:db8:",
+            )
+        garbage.forEach { ip ->
+            val comparison = compareEgress(EgressRead.Body(trace(ip)), EgressRead.Body(trace("203.0.113.7")))
+            assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.native)
+            assertNull(comparison.sameAddress)
+        }
+    }
+
+    @Test
+    fun `valid v6 forms are recognised`() {
+        listOf("2001:db8::1", "::1", "::", "::ffff:1.2.3.4", "1:2:3:4:5:6:7:8").forEach { ip ->
+            val comparison = compareEgress(EgressRead.Body(trace(ip)), EgressRead.Body(trace("203.0.113.7")))
+            assertEquals(IpFamily.V6, (comparison.native as EgressSide.Answered).trace.ipFamily)
+        }
+    }
+
+    @Test
+    fun `the v4 extremes are valid`() {
+        listOf("0.0.0.0", "255.255.255.255").forEach { ip ->
+            val comparison = compareEgress(EgressRead.Body(trace(ip)), EgressRead.Body(trace("203.0.113.7")))
+            assertEquals(IpFamily.V4, (comparison.native as EgressSide.Answered).trace.ipFamily)
+        }
+    }
+
+    @Test
+    fun `the same v6 address in different case compares same`() {
+        val comparison = compareEgress(EgressRead.Body(trace("2001:DB8::1")), EgressRead.Body(trace("2001:db8::1")))
+        assertEquals(true, comparison.sameAddress)
+    }
+
+    @Test
+    fun `an invalid ip on one side leaves the comparison null`() {
+        val comparison = compareEgress(EgressRead.Body(trace("999.1.1.1")), EgressRead.Body(trace("203.0.113.7")))
+        assertNull(comparison.sameAddress)
+    }
 }

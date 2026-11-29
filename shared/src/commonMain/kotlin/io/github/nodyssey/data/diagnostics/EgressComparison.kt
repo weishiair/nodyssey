@@ -110,17 +110,79 @@ private fun parseSide(read: EgressRead): ParseOutcome =
         is EgressRead.Body -> parseTrace(read.text)
     }
 
+/**
+ * Whether [raw] is a real IP address, and which family — validation only, no platform API.
+ *
+ * The edge's trace endpoint is under somebody else's control, and `sameAddress` is only as honest
+ * as the values compared: a garbage `ip=` line compared equal to itself would print 相同 for two
+ * stacks that never answered at all.
+ */
+private fun ipFamilyOf(raw: String): IpFamily? =
+    when {
+        isIpv4(raw) -> IpFamily.V4
+        isIpv6(raw) -> IpFamily.V6
+        else -> null
+    }
+
+/** Exactly four decimal octets of 0..255 — leading zeros are tolerated, out-of-range octets are not. */
+private fun isIpv4(raw: String): Boolean {
+    val octets = raw.split('.')
+    if (octets.size != 4) return false
+    return octets.all { octet ->
+        octet.length in 1..3 && octet.all(Char::isDigit) && octet.toInt() <= 255
+    }
+}
+
+/**
+ * A full or compressed v6, optionally ending in an embedded v4 (which counts as two groups).
+ *
+ * No zone identifiers and no brackets: neither is part of the address the edge reports, and both
+ * are how a malformed value would otherwise smuggle extra characters past the group check.
+ */
+private fun isIpv6(raw: String): Boolean {
+    if (raw.contains('%') || raw.contains('[') || raw.contains(']')) return false
+    // `:::` reads as overlapping compressions; without this it would slip past the count below.
+    if (raw.contains(":::")) return false
+    val compressed = raw.contains("::")
+    if (raw.length - raw.replace("::", "").length > 2) return false
+    // Apart from the compression itself, a single leading or trailing colon is malformed.
+    if (!compressed && (raw.startsWith(":") || raw.endsWith(":"))) return false
+    if (compressed) {
+        if (raw.substringBefore("::").startsWith(":")) return false
+        if (raw.substringAfter("::").endsWith(":")) return false
+    }
+    val groups = raw.split(":").filter { it.isNotEmpty() }
+    // `::` alone is the unspecified address.
+    if (groups.isEmpty()) return compressed
+    if (groups.dropLast(1).any { !isHexGroup(it) }) return false
+    val last = groups.last()
+    val explicit = if (last.contains('.')) {
+        // An embedded v4 in the final group, which counts as two v6 groups.
+        if (!isIpv4(last)) return false
+        groups.size - 1 + 2
+    } else {
+        if (!isHexGroup(last)) return false
+        groups.size
+    }
+    return if (compressed) explicit <= 7 else explicit == 8
+}
+
+private fun isHexGroup(group: String): Boolean =
+    group.length in 1..4 && group.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
 private fun parseTrace(body: String): ParseOutcome {
     val fields =
         body.lineSequence()
             .map { it.trim() }
             .filter { it.contains('=') }
             .associate { it.substringBefore('=') to it.substringAfter('=') }
-    val ip = fields["ip"]?.takeIf { IPV4.matches(it) || it.contains(':') }
-        ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
-    val family = if (ip.contains(':')) IpFamily.V6 else IpFamily.V4
+    val rawIp = fields["ip"] ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
+    val family = ipFamilyOf(rawIp) ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
     return ParsedTrace(
-        ip,
+        // Lowercased so the comparison is case-insensitive — the same v6 address written
+        // `2001:DB8::1` and `2001:db8::1` is the same door. No `::` expansion: the trace endpoint's
+        // own output is canonical already.
+        rawIp.lowercase(),
         EgressSide.Answered(
             EgressTrace(
                 ipFamily = family,
@@ -133,7 +195,6 @@ private fun parseTrace(body: String): ParseOutcome {
     )
 }
 
-private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
 private val COLO = Regex("[A-Z]{3}")
 private val LOC = Regex("[A-Z]{2}")
 private val HTTP_VERSION = Regex("http/[0-9.]+")
