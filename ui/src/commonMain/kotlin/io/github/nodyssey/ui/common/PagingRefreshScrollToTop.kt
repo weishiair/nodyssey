@@ -31,26 +31,25 @@ import kotlinx.coroutines.flow.collectLatest
  *
  * Calling `scrollToItem(0)` inside `onRefresh` does not help because the reload is asynchronous:
  * the next measure pass on the stale list writes the old key straight back before the replacement
- * page lands. Equally, waiting solely for `itemSnapshotList !== snapshotBefore` has two subtle
- * hazards with Room + `RemoteMediator`:
+ * page lands. Conversely, with Room + `RemoteMediator` + `enablePlaceholders = true`:
  *
- * 1. A local cache write (shared `posts` table update, read mark, or pre-mediator `source.refresh`)
- *    can publish a new snapshot before `mediator.refresh` finishes and before Room's
- *    `InvalidationTracker` emits the freshly fetched page, clearing the guard too early.
- * 2. `LazyPagingItems.itemSnapshotList` uses `structuralEqualityPolicy()`, so a refresh whose
- *    content is identical never swaps the snapshot reference; a guard waiting indefinitely for a
- *    new reference would leak into the next `APPEND` and yank pagination back to row 0.
- *
- * The three-phase state machine below (`AWAITING_START` → `LOADING` → `SETTLING_MEDIATOR`) tracks
- * mediator vs. source refresh states explicitly, snaps via [LazyListState.requestScrollToItem] in
- * a [SideEffect] before `LazyColumn` measures that frame, ignores/cancels on append loads, and
- * bounds post-mediator settling so identical refreshes always clear cleanly.
+ * 1. Local cache writes or pre-mediator `source.refresh` can arrive before `mediator.refresh`
+ *    finishes, and Paging can immediately resume `append`/`prepend` as soon as `mediator.refresh`
+ *    returns `Success` — before Room's `InvalidationTracker` emits the refreshed rows. Resumed
+ *    pagination loading must therefore not cancel an active refresh guard.
+ * 2. `LazyPagingItems.itemSnapshotList` uses `structuralEqualityPolicy()`, so an identical-content
+ *    refresh keeps the old snapshot reference; fast pagination (placeholder materialization at the
+ *    same total size, forward window shifts where `placeholdersBefore > 0`, or tail appends that
+ *    also update metadata on leading rows via `upsertPosts`) must be recognized by [itemKey] and
+ *    placeholder geometry rather than treated as a refresh head change.
  */
 @Composable
-internal fun rememberPagingRefreshScrollToTop(
-    posts: LazyPagingItems<*>,
+internal fun <T : Any> rememberPagingRefreshScrollToTop(
+    posts: LazyPagingItems<T>,
     listState: LazyListState,
+    itemKey: (T) -> Any,
     externalRefreshRequest: Int = 0,
+    cancelRefreshRequest: Int = 0,
 ): () -> Unit {
     val refreshState = posts.loadState
     val currentSnapshot = posts.itemSnapshotList
@@ -58,7 +57,9 @@ internal fun rememberPagingRefreshScrollToTop(
         remember(posts, listState) {
             PagingRefreshTopCoordinator(
                 initialSnapshot = currentSnapshot,
+                itemKey = itemKey,
                 initialExternalRequest = externalRefreshRequest,
+                initialCancelRequest = cancelRefreshRequest,
             )
         }
     var userDragging by remember(listState) { mutableStateOf(false) }
@@ -94,7 +95,7 @@ internal fun rememberPagingRefreshScrollToTop(
 
     // Bounds both the pre-loading grace period and the post-mediator Room invalidation window so
     // an identical-content refresh (whose ItemSnapshotList stays structurally equal) or a no-op
-    // refresh can never linger and hijack a later pagination append.
+    // refresh can never linger indefinitely.
     LaunchedEffect(coordinator) {
         coordinator.timeoutRequests.collectLatest { request ->
             if (request == null) return@collectLatest
@@ -111,6 +112,10 @@ internal fun rememberPagingRefreshScrollToTop(
                 errorBeforeRefresh = refreshState.refreshError,
                 hasMediator = refreshState.mediator != null,
             )
+        }
+        if (cancelRefreshRequest != coordinator.handledCancelRequest) {
+            coordinator.handledCancelRequest = cancelRefreshRequest
+            coordinator.cancel()
         }
         coordinator.onCompositionApplied(
             currentSnapshot = currentSnapshot,
@@ -139,15 +144,18 @@ internal data class PendingRefreshTimeout(
     val delayMillis: Long,
 )
 
-internal class PagingRefreshTopCoordinator(
-    initialSnapshot: ItemSnapshotList<*>,
+internal class PagingRefreshTopCoordinator<T : Any>(
+    initialSnapshot: ItemSnapshotList<T>,
+    private val itemKey: (T) -> Any,
     initialExternalRequest: Int = 0,
+    initialCancelRequest: Int = 0,
 ) {
-    var lastObservedSnapshot: ItemSnapshotList<*> = initialSnapshot
+    var lastObservedSnapshot: ItemSnapshotList<T> = initialSnapshot
         private set
     var handledExternalRequest: Int = initialExternalRequest
+    var handledCancelRequest: Int = initialCancelRequest
     private var nextToken: Int = 0
-    private var pending: PendingRefresh? = null
+    private var pending: PendingRefresh<T>? = null
     private val _timeoutRequests = MutableStateFlow<PendingRefreshTimeout?>(null)
     val timeoutRequests: StateFlow<PendingRefreshTimeout?> = _timeoutRequests.asStateFlow()
 
@@ -155,7 +163,7 @@ internal class PagingRefreshTopCoordinator(
         get() = pending != null
 
     fun arm(
-        snapshotBefore: ItemSnapshotList<*>,
+        snapshotBefore: ItemSnapshotList<T>,
         errorBeforeRefresh: Throwable?,
         hasMediator: Boolean,
     ) {
@@ -181,7 +189,7 @@ internal class PagingRefreshTopCoordinator(
     }
 
     fun onCompositionApplied(
-        currentSnapshot: ItemSnapshotList<*>,
+        currentSnapshot: ItemSnapshotList<T>,
         loadStates: CombinedLoadStates,
         scrolledAwayByUser: Boolean,
         onSnapToTop: () -> Unit,
@@ -208,8 +216,8 @@ internal class PagingRefreshTopCoordinator(
     }
 
     private fun advancePending(
-        active: PendingRefresh,
-        currentSnapshot: ItemSnapshotList<*>,
+        active: PendingRefresh<T>,
+        currentSnapshot: ItemSnapshotList<T>,
         loadStates: CombinedLoadStates,
         onSnapToTop: () -> Unit,
     ) {
@@ -220,21 +228,24 @@ internal class PagingRefreshTopCoordinator(
                         active.phase = RefreshPhase.LOADING
                         active.sawMediatorLoading = active.sawMediatorLoading || loadStates.isMediatorRefreshLoading
                         _timeoutRequests.value = null
-                        snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = false, onSnapToTop)
+                        snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                     }
-
-                    loadStates.isAppendOrPrependLoading -> clearPending()
 
                     !active.hasMediator && loadStates.isRefreshIdle && currentSnapshot !== active.snapshotBefore -> {
                         // Fast synchronous source-only refresh completed within a single frame.
-                        snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = true, onSnapToTop)
-                        clearPending()
+                        // Ignore an unrelated pagination snapshot that happened to land first.
+                        val snapped = snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
+                        if (snapped) {
+                            clearPending()
+                        } else {
+                            active.snapshotBefore = currentSnapshot
+                        }
                     }
 
                     active.hasMediator && currentSnapshot !== active.lastSnappedSnapshot -> {
                         // Local cache updated before `mediator.refresh` entered Loading. Keep the
                         // guard armed for the actual mediator refresh instead of clearing early.
-                        snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = true, onSnapToTop)
+                        snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                     }
                 }
             }
@@ -244,7 +255,7 @@ internal class PagingRefreshTopCoordinator(
                     active.sawMediatorLoading = true
                 }
                 if (currentSnapshot !== active.lastSnappedSnapshot) {
-                    snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = false, onSnapToTop)
+                    snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                 }
                 if (loadStates.isRefreshIdle) {
                     when {
@@ -263,9 +274,9 @@ internal class PagingRefreshTopCoordinator(
                         else -> {
                             // `mediator.refresh` completed; hold briefly so Room's asynchronous
                             // `InvalidationTracker` reload can still snap even if an unrelated
-                            // cache write had already changed the snapshot during Loading.
+                            // cache write had already changed the snapshot during Loading, or if
+                            // Paging immediately resumed `append`/`prepend` on completion.
                             active.phase = RefreshPhase.SETTLING_MEDIATOR
-                            active.snapshotAtMediatorIdle = currentSnapshot
                             active.sawSourceLoadingInSettling = false
                             _timeoutRequests.value = PendingRefreshTimeout(active.token, MEDIATOR_SETTLE_TIMEOUT_MILLIS)
                         }
@@ -275,8 +286,6 @@ internal class PagingRefreshTopCoordinator(
 
             RefreshPhase.SETTLING_MEDIATOR -> {
                 when {
-                    loadStates.isAppendOrPrependLoading -> clearPending()
-
                     loadStates.isMediatorRefreshLoading -> {
                         active.phase = RefreshPhase.LOADING
                         active.sawMediatorLoading = true
@@ -286,13 +295,18 @@ internal class PagingRefreshTopCoordinator(
                     loadStates.isSourceRefreshLoading -> {
                         active.sawSourceLoadingInSettling = true
                         _timeoutRequests.value = null
-                        snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = false, onSnapToTop)
+                        snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                     }
 
                     loadStates.isRefreshIdle -> {
-                        if (currentSnapshot !== active.snapshotAtMediatorIdle) {
-                            snapIfSnapshotChanged(active, currentSnapshot, ignoreTailAppend = true, onSnapToTop)
-                            clearPending()
+                        if (currentSnapshot !== active.lastSnappedSnapshot) {
+                            val snapped = snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
+                            if (snapped) {
+                                // Post-mediator refreshed head rows have landed; done.
+                                clearPending()
+                            } else if (active.sawSourceLoadingInSettling) {
+                                clearPending()
+                            }
                         } else if (active.sawSourceLoadingInSettling) {
                             // Post-mediator `source.refresh` ran and returned structurally equal
                             // rows; clear immediately without waiting on the settle timeout.
@@ -304,18 +318,24 @@ internal class PagingRefreshTopCoordinator(
         }
     }
 
-    private fun snapIfSnapshotChanged(
-        active: PendingRefresh,
-        currentSnapshot: ItemSnapshotList<*>,
-        ignoreTailAppend: Boolean,
+    /**
+     * Advances [PendingRefresh.lastSnappedSnapshot] and invokes [onSnapToTop] when [currentSnapshot]
+     * represents a refreshed head rather than pagination (tail append, placeholder materialization,
+     * or window shift). Returns true when [onSnapToTop] was invoked.
+     */
+    private fun snapIfRefreshSnapshot(
+        active: PendingRefresh<T>,
+        currentSnapshot: ItemSnapshotList<T>,
         onSnapToTop: () -> Unit,
-    ) {
+    ): Boolean {
         val previous = active.lastSnappedSnapshot
-        if (currentSnapshot === previous) return
+        if (currentSnapshot === previous) return false
         active.lastSnappedSnapshot = currentSnapshot
-        if (!ignoreTailAppend || !isTailAppendSnapshot(previous, currentSnapshot)) {
-            onSnapToTop()
+        if (isPaginationSnapshot(previous, currentSnapshot, itemKey)) {
+            return false
         }
+        onSnapToTop()
+        return true
     }
 
     private fun clearPending() {
@@ -335,31 +355,54 @@ private enum class RefreshPhase {
     SETTLING_MEDIATOR,
 }
 
-private class PendingRefresh(
+private class PendingRefresh<T : Any>(
     val token: Int,
-    val snapshotBefore: ItemSnapshotList<*>,
+    var snapshotBefore: ItemSnapshotList<T>,
     val errorBeforeRefresh: Throwable?,
     var hasMediator: Boolean,
 ) {
     var phase: RefreshPhase = RefreshPhase.AWAITING_START
-    var lastSnappedSnapshot: ItemSnapshotList<*> = snapshotBefore
-    var snapshotAtMediatorIdle: ItemSnapshotList<*>? = null
+    var lastSnappedSnapshot: ItemSnapshotList<T> = snapshotBefore
     var sawNonError: Boolean = errorBeforeRefresh == null
     var sawMediatorLoading: Boolean = false
     var sawSourceLoadingInSettling: Boolean = false
 }
 
-private fun isTailAppendSnapshot(
-    previous: ItemSnapshotList<*>,
-    current: ItemSnapshotList<*>,
+private fun <T : Any> isPaginationSnapshot(
+    previous: ItemSnapshotList<T>,
+    current: ItemSnapshotList<T>,
+    itemKey: (T) -> Any,
 ): Boolean {
-    if (previous.isEmpty() || current.size <= previous.size) return false
-    // Pagination appends preserve the head rows and grow the list at the tail, whereas a refresh
-    // that inserts new posts near the top alters at least one leading row (even behind a pinned
-    // announcement at index 0).
-    val headCheckCount = minOf(previous.size, 3)
+    if (previous.isEmpty()) return false
+    // 1. Forward window shift with placeholders enabled: index 0 became a `null` placeholder, so
+    //    Paging is now windowed deeper into the feed rather than presenting a refreshed page-1 head.
+    if (current.placeholdersBefore > 0) return true
+    // 2. Backward placeholder materialization (`PREPEND` while scrolling back toward the top):
+    //    total size is unchanged, `placeholdersBefore` shrank, and the former window-start item
+    //    remained at its exact index and key.
+    if (previous.placeholdersBefore > 0 &&
+        current.placeholdersBefore < previous.placeholdersBefore &&
+        current.size >= previous.size
+    ) {
+        val anchorIndex = previous.placeholdersBefore
+        val prevAnchor = previous[anchorIndex]
+        val currAnchor = current[anchorIndex]
+        if (prevAnchor != null && currAnchor != null && itemKey(prevAnchor) == itemKey(currAnchor)) {
+            return true
+        }
+    }
+    // 3. Tail append or tail placeholder materialization: either the total row count or the loaded
+    //    item count grew while the leading item keys at index 0..k stayed identical (tolerating
+    //    mutable metadata updates like viewCount/commentCount from `upsertPosts` during APPEND).
+    val grewAtTail =
+        current.size > previous.size ||
+            (current.size == previous.size && current.items.size > previous.items.size)
+    if (!grewAtTail) return false
+    val headCheckCount = minOf(previous.size, current.size, 3)
     for (index in 0 until headCheckCount) {
-        if (previous[index] != current[index]) return false
+        val prevItem = previous[index] ?: return false
+        val currItem = current[index] ?: return false
+        if (itemKey(prevItem) != itemKey(currItem)) return false
     }
     return true
 }
@@ -381,15 +424,6 @@ private val CombinedLoadStates.isRefreshIdle: Boolean
         refresh is LoadState.NotLoading &&
             source.refresh is LoadState.NotLoading &&
             (mediator == null || mediator?.refresh is LoadState.NotLoading)
-
-private val CombinedLoadStates.isAppendOrPrependLoading: Boolean
-    get() =
-        append is LoadState.Loading ||
-            source.append is LoadState.Loading ||
-            mediator?.append is LoadState.Loading ||
-            prepend is LoadState.Loading ||
-            source.prepend is LoadState.Loading ||
-            mediator?.prepend is LoadState.Loading
 
 private val CombinedLoadStates.refreshError: Throwable?
     get() =

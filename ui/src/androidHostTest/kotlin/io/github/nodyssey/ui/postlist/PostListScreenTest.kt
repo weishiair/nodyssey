@@ -1603,6 +1603,212 @@ class PostListScreenTest {
         }
     }
 
+    /**
+     * Regression for review P1 (second pass): when `RemoteMediator.load(REFRESH)` completes with
+     * `endOfPaginationReached = false`, Paging can immediately resume `APPEND` before Room's
+     * `InvalidationTracker` delivers the refreshed page-one rows. Resumed pagination must not
+     * cancel the pending snap-to-top guard.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `pull-to-refresh still reveals new posts when mediator append resumes before refreshed rows arrive`() {
+        val initialPosts = (200..209).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "resumed new 1", page = 1),
+                feedPost(198, "resumed new 2", page = 1),
+                feedPost(199, "resumed new 3", page = 1),
+            ) + initialPosts
+        var backingRows = initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        val refreshGate = CompletableDeferred<Unit>()
+        val appendGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var mediatorAppends = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 10, prefetchDistance = 5, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult =
+                                when (loadType) {
+                                    LoadType.REFRESH -> {
+                                        mediatorRefreshes++
+                                        refreshGate.await()
+                                        MediatorResult.Success(endOfPaginationReached = false)
+                                    }
+
+                                    LoadType.APPEND -> {
+                                        mediatorAppends++
+                                        appendGate.await()
+                                        MediatorResult.Success(endOfPaginationReached = true)
+                                    }
+
+                                    LoadType.PREPEND -> MediatorResult.Success(endOfPaginationReached = true)
+                                }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = PostListUiState(boards = boards),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Mediator refresh returns `endOfPaginationReached = false`, immediately resuming `APPEND`
+        // while Room's invalidation for the refreshed page has not yet landed.
+        refreshGate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorAppends >= 1 }
+        composeRule.waitForIdle()
+
+        // Room invalidation now delivers the refreshed page with 3 newly prepended posts.
+        composeRule.runOnIdle {
+            backingRows = refreshedPosts
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+        appendGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("resumed new 1").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2 (second pass): with `enablePlaceholders = true`, fast pagination
+     * immediately after an identical-content mediator refresh (inside the settle window) can shift
+     * the loaded window forward (`placeholdersBefore > 0`) or materialize placeholders at the same
+     * total size while updating leading metadata — none of which may yank the list back to row 0.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `fast pagination with placeholders after identical mediator refresh does not snap back to top`() {
+        val pageOne = (200..229).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val pageTwo = (230..259).map { feedPost(it.toLong(), "post $it", page = 2) }
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        var windowItems = pageOne
+        var windowBefore = 0
+        var windowAfter = 30
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 30, enablePlaceholders = true),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(
+                                    data = windowItems,
+                                    prevKey = null,
+                                    nextKey = null,
+                                    itemsBefore = windowBefore,
+                                    itemsAfter = windowAfter,
+                                )
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Complete mediator refresh with identical page-one rows; coordinator enters SETTLING_MEDIATOR.
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Rapidly jump deeper into the list without dragging and shift the placeholder window forward
+        // (`itemsBefore = 30`, index 0 is now `null`) inside the settle window.
+        list.performScrollToIndex(35)
+        composeRule.runOnIdle {
+            windowBefore = 30
+            windowItems = pageTwo
+            windowAfter = 0
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "fast placeholder window shift must not snap back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= 30,
+            )
+        }
+        composeRule.onNodeWithText("post 235").assertIsDisplayed()
+    }
+
     private companion object {
         /** A path the zone actually challenges — deliberately not the exempt home page. */
         const val REFUSED = "https://www.nodeseek.com/page-2?sortBy=replyTime"

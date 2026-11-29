@@ -832,7 +832,12 @@ private fun PostResults(
     avatarSize: Dp?,
 ) {
     val listState = rememberLazyListState()
-    val refreshPosts = rememberPagingRefreshScrollToTop(posts = posts, listState = listState)
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+        )
     if (avatarSize != null) {
         // The same warm-up the feed does: one page hands over fifty addresses, not fifty pictures.
         PrefetchAvatars(

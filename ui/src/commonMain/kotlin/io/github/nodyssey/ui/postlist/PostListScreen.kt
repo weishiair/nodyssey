@@ -456,10 +456,15 @@ fun PostListScreen(
      */
     // Signals a board's `BoardFeed` that chrome outside the pager asked for a refresh-to-top, so
     // `LazyColumn` drops its key anchor when the refreshed snapshot arrives — even if `scrollToTop`
-    // finished its animation before the network returned.
+    // finished its animation before the network returned. Conversely, explicit pagination via
+    // `goToPage` cancels any settling refresh guard on that board.
     val refreshToTopTokens = remember { mutableStateMapOf<String?, Int>() }
+    val cancelRefreshTokens = remember { mutableStateMapOf<String?, Int>() }
     fun markRefreshScrollToTop(slug: String?) {
         refreshToTopTokens[slug] = (refreshToTopTokens[slug] ?: 0) + 1
+    }
+    fun cancelRefreshScrollToTop(slug: String?) {
+        cancelRefreshTokens[slug] = (cancelRefreshTokens[slug] ?: 0) + 1
     }
 
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
@@ -647,6 +652,9 @@ fun PostListScreen(
      * Anything else — a jump, and a jump is what it gets.
      */
     fun goToPage(target: Int) {
+        if (target > FIRST_PAGE) {
+            cancelRefreshScrollToTop(state.categorySlug)
+        }
         scope.launch {
             onFindPageRow(target)?.takeIf { it < posts.itemCount }?.let { index ->
                 listState.animateScrollToItem(index)
@@ -804,6 +812,7 @@ fun PostListScreen(
                     posts = postsFor(board.slug),
                     listState = feedStates.listState(board.slug, state.sort),
                     refreshToTopRequest = refreshToTopTokens[board.slug] ?: 0,
+                    cancelRefreshRequest = cancelRefreshTokens[board.slug] ?: 0,
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
@@ -892,6 +901,7 @@ private fun BoardFeed(
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
     refreshToTopRequest: Int,
+    cancelRefreshRequest: Int,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
@@ -906,7 +916,9 @@ private fun BoardFeed(
         rememberPagingRefreshScrollToTop(
             posts = posts,
             listState = listState,
+            itemKey = { it.summary.postId },
             externalRefreshRequest = refreshToTopRequest,
+            cancelRefreshRequest = cancelRefreshRequest,
         )
     val refreshState = posts.loadState.refresh
     val appendState = posts.loadState.append
