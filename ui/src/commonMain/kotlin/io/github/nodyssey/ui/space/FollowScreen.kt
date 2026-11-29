@@ -155,21 +155,20 @@ private fun FollowPage(
         // `!loaded` as well: a neighbour dragged into view before its first load is not empty.
         (list.isLoading || !list.loaded) && list.error == null && list.items.isEmpty() -> LoadingState()
 
-        list.error != null && list.items.isEmpty() ->
+        list.error != null && list.items.isEmpty() -> {
+            val followUrl = NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS)
             SiteErrorState(
                 error = list.error,
                 onRetry = { onRetry(tab) },
                 // Named rather than reached by [SiteErrorState]'s fallback: the two are the
                 // same closure here, and a challenge arriving at a web view by fallback is how
                 // this stopped being a challenge web view on other screens.
-                onOpenBrowser = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
-                onVerify = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
+                onOpenBrowser = { onOpenBrowser(followUrl) },
+                onVerify = { onOpenBrowser(followUrl) },
                 onSignIn = onSignIn,
+                readablePageUrl = followUrl,
             )
+        }
 
         list.items.isEmpty() -> FollowEmptyState(tab)
 

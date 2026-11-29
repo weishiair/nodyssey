@@ -909,6 +909,7 @@ private fun BoardFeed(
         // rows on screen the failure is not worth losing the content over.
         posts.itemCount == 0 && refreshState is LoadState.Error -> {
             val error = refreshState.error.toSiteError()
+            val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
                 onRetry = posts::refresh,
@@ -919,10 +920,11 @@ private fun BoardFeed(
                 // is solved in the verifying web view, while a security check is only *read* in
                 // the browsing one — the two closures have not been the same thing since.
                 onOpenBrowser = {
-                    onOpenBrowser(error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)))
+                    onOpenBrowser(error.webViewUrl(boardUrl))
                 },
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
+                readablePageUrl = boardUrl,
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )

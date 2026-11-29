@@ -872,6 +872,7 @@ fun PostDetailScreen(
                                 // this used to hold is exactly the copy that goes stale.
                                 onOpenBrowser = { onOpenBrowser(postUrl) },
                                 onVerify = onVerify,
+                                readablePageUrl = postUrl,
                                 onSignIn = onSignIn,
                                 // 等级不足 has no action that clears it, so the way out is the only button —
                                 // and this screen, unlike a tab root, always has somewhere to go back to.

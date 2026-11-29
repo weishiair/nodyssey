@@ -554,14 +554,17 @@ private fun BoxScope.NotificationGroup(
     when {
         state.isLoading && isEmpty -> LoadingState()
 
-        error != null && isEmpty ->
+        error != null && isEmpty -> {
+            val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
                 error = error,
                 onRetry = onRetry,
-                onOpenBrowser = { onOpenBrowser(error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH)) },
+                onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },
                 onVerify = onVerify,
                 onSignIn = onSignIn,
+                readablePageUrl = notificationsUrl,
             )
+        }
 
         // 私信 draws its own empty state, under the 新建私信 button that is the answer to it.
         tab == NotificationTab.MESSAGES ->

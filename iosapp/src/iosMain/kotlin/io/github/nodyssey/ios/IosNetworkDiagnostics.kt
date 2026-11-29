@@ -250,6 +250,10 @@ private class IosTraceWebViewHolder(
     init {
         val configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.defaultDataStore()
+        // No page scripts — the same setting the mail reader and the SVG rasterizer use. The body
+        // read below is the app's own `evaluateJavaScript`, which is not content JavaScript and is
+        // unaffected by it.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         webView = WKWebView(frame = CGRectZero.readValue(), configuration = configuration)
         if (!userAgent.isWebViewDefault) {
             webView.customUserAgent = userAgent.value
@@ -303,12 +307,32 @@ private class IosTraceWebViewHolder(
             decidePolicyForNavigationResponse: WKNavigationResponse,
             decisionHandler: (WKNavigationResponsePolicy) -> Unit,
         ) {
-            val status = (decidePolicyForNavigationResponse.response as? NSHTTPURLResponse)?.statusCode?.toInt()
-            if (status != null && status !in 200..299) {
-                decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
-                finishWith(EgressRead.Failed(EgressFailure.HTTP, status))
-            } else {
-                decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
+            val response = decidePolicyForNavigationResponse.response
+            val status = (response as? NSHTTPURLResponse)?.statusCode?.toInt()
+            // A document never commits before this policy allows it, so refusing an HTML page here
+            // means no subresource of it is ever requested — which is the whole point, because a
+            // WKWebView has no shouldInterceptRequest. Cloudflare's /cdn-cgi/trace answers
+            // text/plain; anything dressed as a page is not a trace.
+            when {
+                !decidePolicyForNavigationResponse.forMainFrame ->
+                    decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+
+                status != null && status !in 200..299 -> {
+                    decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+                    finishWith(EgressRead.Failed(EgressFailure.HTTP, status))
+                }
+
+                !isTraceNavigation(requestedUrl, response.URL?.absoluteString ?: "") -> {
+                    decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+                    finishWith(EgressRead.Failed(EgressFailure.UNREADABLE))
+                }
+
+                !response.MIMEType.equals("text/plain", ignoreCase = true) -> {
+                    decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
+                    finishWith(EgressRead.Failed(EgressFailure.UNREADABLE))
+                }
+
+                else -> decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
             }
         }
 

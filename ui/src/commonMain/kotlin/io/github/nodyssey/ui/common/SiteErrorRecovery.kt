@@ -48,6 +48,10 @@ fun SiteError.webViewUrl(fallback: String): String =
         else -> fallback
     }
 
+/** Where the external browser goes for a security check: the refused page if a person can read it, else the screen's own page, else the site. */
+fun SiteError.SecurityCheck.externalBrowserUrl(readablePageUrl: String?): String =
+    webViewUrl(readablePageUrl ?: NodeSeekSite.BASE_URL)
+
 /**
  * Which button this failure deserves, or none when the reader cannot do anything about it.
  *

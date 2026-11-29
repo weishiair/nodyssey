@@ -149,6 +149,10 @@ fun SiteError.shortMessage(): String =
  * Picking the recovery action per error lives here, not at call sites: [onSignIn] and [onVerify]
  * exist so a screen never has to branch on the error itself — a hand-written
  * `if (LoginRequired) …` at every call site is exactly the copy that goes stale.
+ *
+ * [readablePageUrl] is this screen's own web page, for the security check's external-browser
+ * opening: when what was refused is a JSON endpoint nobody can read, the browser goes there
+ * instead.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -183,7 +187,7 @@ fun SiteErrorState(
      */
     onBack: (() -> Unit)? = null,
     /** The readable web page when the security check blocked an API request. */
-    securityCheckPageUrl: String? = null,
+    readablePageUrl: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
@@ -385,7 +389,7 @@ fun SiteErrorState(
                     StatusAction(stringResource(Res.string.action_open_in_browser), onOpenBrowser)
                 } else {
                     StatusAction(stringResource(Res.string.action_open_in_external_browser)) {
-                        uriHandler.openUri(securityCheckPageUrl ?: error.webViewUrl(NodeSeekSite.BASE_URL))
+                        uriHandler.openUri(error.externalBrowserUrl(readablePageUrl))
                     }
                 },
                 secondaryAction = retry,

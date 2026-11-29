@@ -40,7 +40,7 @@ internal fun throwIfChallenge(
         throw SiteException(SiteError.Cloudflare(NodeSeekSite.absoluteUrl(path) ?: NodeSeekSite.BASE_URL))
     }
     // After the Cloudflare answer and for the reason the detector gives: the wording is generic.
-    if (isGenericSiteSecurityCheck(response.body, NodeSeekSite.CONFIG.markers)) {
+    if (isGenericSiteSecurityCheck(response.code, response.body, NodeSeekSite.CONFIG.markers)) {
         throw SiteException(SiteError.SecurityCheck(NodeSeekSite.absoluteUrl(path) ?: NodeSeekSite.BASE_URL))
     }
 }

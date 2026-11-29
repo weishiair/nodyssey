@@ -366,6 +366,7 @@ fun MessageThreadScreen(
                                 // reason it takes all three.
                                 onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webUrl)) },
                                 onVerify = onVerify,
+                                readablePageUrl = webUrl,
                                 onSignIn = onSignIn,
                             )
                         }

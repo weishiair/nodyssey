@@ -207,15 +207,15 @@ fun AwardScreen(
 
                 posts.itemCount == 0 && refresh is LoadState.Error -> {
                     val error = refresh.error.toSiteError()
+                    val awardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)
                     SiteErrorState(
                         error = error,
                         onRetry = posts::retry,
                         // Named rather than reached by fallback; see the same note in `AssetsScreen`.
-                        onOpenBrowser = {
-                            onOpenBrowser(error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)))
-                        },
+                        onOpenBrowser = { onOpenBrowser(error.webViewUrl(awardUrl)) },
                         onVerify = onOpenBrowser,
                         onSignIn = onSignIn,
+                        readablePageUrl = awardUrl,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

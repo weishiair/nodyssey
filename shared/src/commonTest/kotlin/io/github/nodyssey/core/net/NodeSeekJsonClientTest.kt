@@ -212,4 +212,30 @@ class NodeSeekJsonClientTest {
 
         assertEquals(SiteError.SecurityCheck(NodeSeekSite.BASE_URL + PATH), error.error)
     }
+
+    /** A 429 is the throttle whatever waiting-room wording the page wears — the API path names it Http. */
+    @Test
+    fun `a 429 carrying please wait a moment is the throttle and not the check`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>Please wait a moment...</body></html>",
+                code = 429,
+            ),
+        )
+
+        assertEquals(SiteError.Http(429), error.error)
+    }
+
+    /** The WAF block page is Cloudflare's even when it quotes the waiting room. */
+    @Test
+    fun `a block page carrying security check wording is cloudflare's`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>Sorry, you have been blocked Security Check</body></html>",
+                code = 403,
+            ),
+        )
+
+        assertTrue(error.error is SiteError.Cloudflare)
+    }
 }

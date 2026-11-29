@@ -33,4 +33,22 @@ class WebViewUrlTest {
         assertEquals(fallback, SiteError.Http(403).webViewUrl(fallback))
         assertEquals(fallback, SiteError.Unparsable.webViewUrl(fallback))
     }
+
+    @Test
+    fun `the external browser goes to the screen's page when the refused address is an api`() {
+        val error = SiteError.SecurityCheck("https://www.nodeseek.com/api/threads/latest")
+        assertEquals(fallback, error.externalBrowserUrl(fallback))
+    }
+
+    @Test
+    fun `the external browser goes to the refused page when a person can read it`() {
+        val url = "https://www.nodeseek.com/post-1088216-1"
+        assertEquals(url, SiteError.SecurityCheck(url).externalBrowserUrl(fallback))
+    }
+
+    @Test
+    fun `the external browser falls back to the site with no page to offer`() {
+        val error = SiteError.SecurityCheck("https://www.nodeseek.com/api/threads/latest")
+        assertEquals("https://www.nodeseek.com", error.externalBrowserUrl(null))
+    }
 }

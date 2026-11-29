@@ -60,10 +60,6 @@ class ChallengeDetector(private val markers: PageMarkers) {
 
         if (markers.challenge.any { html.contains(it) }) return SiteError.Cloudflare(url)
 
-        // Last of the page-shape checks, because its wording is generic: a waiting page can be
-        // anybody's, so it only counts once every Cloudflare signal has had its say.
-        if (isGenericSiteSecurityCheck(html, markers)) return SiteError.SecurityCheck(url)
-
         // After the Cloudflare checks, before the generic status handling: a 429 that carried a
         // challenge is Cloudflare's, everything else is the site's own throttle, and "HTTP 429" as a
         // screen title tells the reader nothing they can act on.
@@ -73,6 +69,12 @@ class ChallengeDetector(private val markers: PageMarkers) {
 
         // After the throttle, for the reason [PageMarkers.edgeBlock] gives: a 429 wears the same title.
         if (isEdgeBlock(statusCode, html, markers)) return SiteError.Cloudflare(url)
+
+        // Last of the page-shape checks, because its wording is generic: a waiting page can be
+        // anybody's, so it only counts once every more specific shape — Cloudflare's, the
+        // throttle's, the block page's — has had its say. The guards are inside the function
+        // itself, because the API path answers here without any of the ordering above.
+        if (isGenericSiteSecurityCheck(statusCode, html, markers)) return SiteError.SecurityCheck(url)
 
         if (statusCode !in 200..299) return SiteError.Http(statusCode)
 
@@ -118,5 +120,13 @@ fun isSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
  * Callers must run this only after every Cloudflare signal has been ruled out: the sentences are a
  * waiting room anybody can wear, including the edge itself.
  */
-fun isGenericSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
-    isHtmlAnswer(body) && markers.usablePage.none(body::contains) && markers.siteSecurityCheckGeneric.any(body::contains)
+fun isGenericSiteSecurityCheck(statusCode: Int, body: String, markers: PageMarkers): Boolean =
+    isHtmlAnswer(body) &&
+        // The throttle and the block page both outrank the generic wording: a 429 can wear a
+        // waiting room, and a WAF block page can quote one, and either shape is more specific than
+        // "please wait" — so any of them present means this is not the site's own check.
+        statusCode != 429 &&
+        markers.rateLimit.none(body::contains) &&
+        !isEdgeBlock(statusCode, body, markers) &&
+        markers.usablePage.none(body::contains) &&
+        markers.siteSecurityCheckGeneric.any(body::contains)

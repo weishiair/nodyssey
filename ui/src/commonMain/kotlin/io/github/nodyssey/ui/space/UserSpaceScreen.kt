@@ -268,6 +268,7 @@ fun UserSpaceScreen(
                 onOpenBrowser = { onOpenBrowser(spaceUrl) },
                 onSignIn = onSignIn,
                 onVerify = { onVerify(spaceUrl) },
+                readablePageUrl = spaceUrl,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold

@@ -320,4 +320,25 @@ class ChallengeDetectorTest {
             detector.detect(html, 403, mapOf("cf-mitigated" to "challenge"), URL),
         )
     }
+
+    /** A throttle wearing the waiting room's wording is still the throttle. */
+    @Test
+    fun `a 429 carrying please wait a moment is rate limited`() {
+        val html = "<html><body>Please wait a moment...</body></html>"
+        assertEquals(SiteError.RateLimited, detector.detect(html, 429, emptyMap(), URL))
+    }
+
+    /** The site's own throttle sentence outranks the generic wording whatever the status. */
+    @Test
+    fun `a rate-limit sentence carrying security check wording is rate limited`() {
+        val html = "<html><body>每隔2秒可以操作一次 Security Check</body></html>"
+        assertEquals(SiteError.RateLimited, detector.detect(html, 200, emptyMap(), URL))
+    }
+
+    /** The block page is Cloudflare's even when it quotes the waiting room. */
+    @Test
+    fun `a block page carrying security check wording is cloudflare's`() {
+        val html = "<html><body>Sorry, you have been blocked Security Check</body></html>"
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
 }

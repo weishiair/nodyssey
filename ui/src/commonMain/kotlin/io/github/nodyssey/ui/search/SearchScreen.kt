@@ -767,7 +767,7 @@ private fun SearchResults(
                     onOpenBrowser = { onOpenBrowser(searchUrl) },
                     onSignIn = onSignIn,
                     onVerify = onVerify,
-                    securityCheckPageUrl = searchUrl,
+                    readablePageUrl = searchUrl,
                 )
             }
 
@@ -814,6 +814,7 @@ private fun SearchResults(
                 onOpenBrowser = { onOpenBrowser(searchUrl) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = searchUrl,
             )
         }
 
