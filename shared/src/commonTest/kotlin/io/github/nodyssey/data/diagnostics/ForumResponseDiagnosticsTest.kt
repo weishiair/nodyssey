@@ -84,4 +84,66 @@ class ForumResponseDiagnosticsTest {
         val dropped = ForumResponseDiagnostics.knownCookieNames(listOf("randomcookie", "hmti_" + "x".repeat(40), "_cfuvid2", "hmti"))
         assertEquals(emptyList<String>(), dropped)
     }
+    private fun featuresOf(
+        statusCode: Int,
+        body: String,
+        cfMitigated: String? = null,
+    ): List<String> {
+        var saved: PostResponseDiagnostic? = null
+        val recording = ForumResponseDiagnostics(NodeSeekSite.CONFIG, AppClock { 1_234 }) { _, record -> saved = record }
+        val url = "${NodeSeekSite.CONFIG.baseUrl}/post-1088216-1"
+        recording.record(
+            kind = ForumRequestKind.POST,
+            requestedUrl = url,
+            finalUrl = url,
+            statusCode = statusCode,
+            header = { name -> if (name.equals("CF-Mitigated", ignoreCase = true)) cfMitigated else null },
+            bodySample = body,
+            sampledBytes = body.length,
+            receivedCookieNames = emptyList(),
+            connection = ForumFailureConnection(),
+        )
+        return saved!!.bodyFeatures
+    }
+
+    /** A throttle wearing the waiting room is the throttle, not the site's check. */
+    @Test
+    fun `a 429 with the generic wording is not a security check feature`() {
+        assertFalse("site-security-check" in featuresOf(429, "<html>Please wait a moment...</html>"))
+    }
+
+    @Test
+    fun `the throttle sentence with security check wording is not a security check feature`() {
+        assertFalse("site-security-check" in featuresOf(200, "<html>每隔2秒可以操作一次 Security Check</html>"))
+    }
+
+    @Test
+    fun `a block page with security check wording is the block page only`() {
+        val features = featuresOf(403, "<html>Sorry, you have been blocked Security Check</html>")
+        assertTrue("cf-block-page" in features)
+        assertFalse("site-security-check" in features)
+    }
+
+    @Test
+    fun `a challenge page with security check wording is the challenge only`() {
+        val features = featuresOf(403, "<html>Security Check<input name=\"_cf_chl_opt\"></html>")
+        assertTrue("cf-challenge" in features)
+        assertFalse("site-security-check" in features)
+    }
+
+    @Test
+    fun `the site's own sentences under the challenge header are not the feature`() {
+        val features = featuresOf(403, "<html>正在进行安全检查</html>", cfMitigated = "challenge")
+        assertFalse("site-security-check" in features)
+    }
+
+    @Test
+    fun `the site's own sentences are the feature`() {
+        assertTrue("site-security-check" in featuresOf(403, "<html>正在进行安全检查</html>"))
+    }
+
+    @Test
+    fun `the english duck page is the feature`() {
+        assertTrue("site-security-check" in featuresOf(403, "<html><h1>Security Check</h1><p>Please wait a moment...</p></html>"))
+    }
 }

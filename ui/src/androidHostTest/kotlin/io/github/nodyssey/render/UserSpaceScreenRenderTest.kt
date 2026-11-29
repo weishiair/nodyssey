@@ -126,6 +126,7 @@ class UserSpaceScreenRenderTest {
             onLoadMore = {},
             onRetry = {},
             onOpenBrowser = {},
+            webPageUrl = "https://www.nodeseek.com/space/1#/comments",
             onSignIn = {},
             onVerify = {},
         ) { comment: SpaceComment ->

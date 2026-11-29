@@ -68,6 +68,9 @@ class BookmarksScreenTest {
         onPostClick: (Long) -> Unit = {},
         onToggleSelection: (Long) -> Unit = {},
         onClearOffline: () -> Unit = {},
+        onOpenBrowser: (String) -> Unit = {},
+        onVerify: (String) -> Unit = {},
+        webPageUrl: String = "",
     ) {
         composeRule.setContent {
             PlazaTheme {
@@ -75,11 +78,12 @@ class BookmarksScreenTest {
                     state = state,
                     onBack = {},
                     onPostClick = onPostClick,
-                    onOpenBrowser = {},
+                    onOpenBrowser = onOpenBrowser,
+                    webPageUrl = webPageUrl,
                     onRetry = {},
                     onLoadMore = {},
                     onSignIn = {},
-                    onVerify = {},
+                    onVerify = onVerify,
                     onFilter = {},
                     onSort = {},
                     onSearching = {},
@@ -147,5 +151,24 @@ class BookmarksScreenTest {
 
         assertEquals(null, opened)
         assertEquals(3L, toggled)
+    }
+
+    /** A security check is read, not verified: the button carries this screen's own web page. */
+    @Test
+    fun `a security check opens the collections page rather than the verification`() {
+        val page = "https://www.nodeseek.com/space/7#/collections"
+        var opened: String? = null
+        var verified: String? = null
+        setScreen(
+            state = BookmarksUiState(entries = emptyList(), isSyncing = false, error = SiteError.SecurityCheck("https://www.nodeseek.com/api/x")),
+            onOpenBrowser = { opened = it },
+            onVerify = { verified = it },
+            webPageUrl = page,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        assertEquals(page, opened)
+        assertEquals(null, verified)
     }
 }

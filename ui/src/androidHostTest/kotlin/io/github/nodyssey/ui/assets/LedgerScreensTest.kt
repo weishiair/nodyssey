@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.paging.PagingData
 import io.github.nodyssey.data.StardustEntry
 import io.github.nodyssey.data.StardustType
@@ -64,6 +65,9 @@ class LedgerScreensTest {
     private fun setStardustContent(
         state: StardustUiState = StardustUiState(isLoadingBalance = false, uid = 52_425, balance = 6),
         entries: List<StardustEntry> = stardustEntries,
+        onOpenBrowser: () -> Unit = {},
+        onVerify: (String) -> Unit = {},
+        webPageUrl: String? = null,
     ) {
         composeRule.setContent {
             PlazaTheme {
@@ -76,9 +80,10 @@ class LedgerScreensTest {
                     refState = TextFieldState(),
                     onBack = {},
                     onRetry = {},
-                    onOpenBrowser = {},
+                    onOpenBrowser = onOpenBrowser,
+                    onVerify = onVerify,
+                    webPageUrl = webPageUrl,
                     onSignIn = {},
-                    onVerify = {},
                     onOpenTransfer = {},
                     onDismissTransfer = {},
                     onRequestConfirm = {},
@@ -97,4 +102,44 @@ class LedgerScreensTest {
             StardustEntry(157_160, StardustType.SYSTEM, "system", 3, 5, null, null, 10, 1_781_135_992_000),
             StardustEntry(157_149, StardustType.ADMIN, "admin", 1, 2, null, null, 10, 1_781_135_592_000),
         )
+
+    /** A security check is read, not verified: the button opens the reader's own ledger page. */
+    @Test
+    fun `a security check opens the ledger page rather than the verification`() {
+        val page = "https://www.nodeseek.com/stardust/52425"
+        var opened = 0
+        var verified: String? = null
+        setStardustContent(
+            state = StardustUiState(isLoadingBalance = false, uid = 52_425, error = SiteError.SecurityCheck("https://www.nodeseek.com/api/stardust/records")),
+            entries = emptyList(),
+            onOpenBrowser = { opened++ },
+            onVerify = { verified = it },
+            webPageUrl = page,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        assertEquals(1, opened)
+        assertEquals(null, verified)
+    }
+
+    /** A Cloudflare wall is the verify run's errand — the verification web view, not the reader. */
+    @Test
+    fun `a cloudflare challenge goes to the verification`() {
+        val url = "https://www.nodeseek.com/stardust/52425"
+        var opened = 0
+        var verified: String? = null
+        setStardustContent(
+            state = StardustUiState(isLoadingBalance = false, uid = 52_425, error = SiteError.Cloudflare(url)),
+            entries = emptyList(),
+            onOpenBrowser = { opened++ },
+            onVerify = { verified = it },
+            webPageUrl = url,
+        )
+
+        composeRule.onNodeWithText("去验证").performClick()
+
+        assertEquals(url, verified)
+        assertEquals(0, opened)
+    }
 }

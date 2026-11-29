@@ -346,12 +346,16 @@ fun PostComposerScreen(
                 PlazaSpinner(Modifier.describedAsLoading())
             }
         } else if (loadError != null) {
+            // The thread being edited when there is one, the new-discussion page otherwise.
+            val pageUrl = state.edit?.let { NodeSeekSite.BASE_URL + NodeSeekSite.postPath(it.postId, it.page) }
+                ?: (NodeSeekSite.BASE_URL + NodeSeekSite.NEW_DISCUSSION_PATH)
             SiteErrorState(
                 error = loadError,
                 onRetry = onRetryLoad,
-                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(pageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = pageUrl,
                 modifier = Modifier.padding(padding),
             )
         } else if (state.viewMode == ComposerViewMode.PREVIEW) {

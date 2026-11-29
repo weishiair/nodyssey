@@ -182,8 +182,8 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
-            onOpenBrowser = {
-                backStack.add(WebKey(webUrl, siteTitle, WebViewGoal.MANAGE))
+            onOpenBrowser = { url ->
+                backStack.add(WebKey(url, siteTitle, WebViewGoal.MANAGE))
             },
             onPublished = { postId ->
                 backStack.removeLastOrNull()

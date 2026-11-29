@@ -85,6 +85,7 @@ import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.common.spaceOrigin
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_more
@@ -715,6 +716,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_DISCUSSIONS),
                 key = { _, post -> "topic-${post.postId}" },
             ) { post ->
                 SpacePostRow(post = post, origin = spaceOrigin(state.uid), onClick = { onPostClick(post, null) })
@@ -728,6 +730,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_COMMENTS),
                 // The payload's own id when it has one; the position only for the rare row without.
                 key = { index, comment -> "comment-${comment.commentId ?: "at-$index"}" },
             ) { comment ->
@@ -746,6 +749,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_COLLECTIONS),
                 key = { _, post -> "collection-${post.postId}" },
             ) { post ->
                 SpacePostRow(post = post, origin = spaceOrigin(state.uid), onClick = { onPostClick(post, null) })
@@ -842,6 +846,8 @@ private fun <T : Any> LazyListScope.spaceListTab(
     onOpenBrowser: (String) -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** The tab's own web page, for the security check's way out. */
+    pageUrl: String,
     /** Stable row identity, so a page-1 replace recomposes only the rows that actually changed. */
     key: (index: Int, item: T) -> Any,
     row: @Composable (T) -> Unit,
@@ -856,9 +862,10 @@ private fun <T : Any> LazyListScope.spaceListTab(
                     SiteErrorState(
                         error = refresh.error.toSiteError(),
                         onRetry = { list?.retry() },
-                        onOpenBrowser = { onOpenBrowser(NodeSeekSite.BASE_URL) },
+                        onOpenBrowser = { onOpenBrowser(refresh.error.toSiteError().webViewUrl(pageUrl)) },
                         onSignIn = onSignIn,
-                        onVerify = { onVerify(NodeSeekSite.BASE_URL) },
+                        onVerify = { onVerify(refresh.error.toSiteError().webViewUrl(pageUrl)) },
+                        readablePageUrl = pageUrl,
                         // A whole viewport, not the loading state's share of one: the error card
                         // with its two buttons is taller than 55% of a phone, and cut off at the
                         // item's edge its 重试 was only reachable by scrolling inside the card. At a

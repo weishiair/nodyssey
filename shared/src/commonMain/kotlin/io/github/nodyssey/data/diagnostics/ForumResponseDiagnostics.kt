@@ -3,6 +3,7 @@ package io.github.nodyssey.data.diagnostics
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteConfig
 import io.github.plaza.core.net.WebUrl
+import io.github.plaza.core.net.isSiteSecurityCheckAnswer
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.serialization.json.Json
 
@@ -53,7 +54,7 @@ class ForumResponseDiagnostics(
                         else -> "other"
                     },
                     sampledBytes = sampledBytes,
-                    bodyFeatures = bodyFeatures(bodySample),
+                    bodyFeatures = bodyFeatures(statusCode, header("CF-Mitigated"), bodySample),
                     sentCookieNames = knownCookieNames(connection.sentCookieNames.orEmpty()),
                     receivedCookieNames = knownCookieNames(receivedCookieNames),
                     remoteAddress = connection.remoteAddress,
@@ -68,14 +69,16 @@ class ForumResponseDiagnostics(
         }
     }
 
-    private fun bodyFeatures(body: String): List<String> = buildList {
+    private fun bodyFeatures(statusCode: Int, cfMitigated: String?, body: String): List<String> = buildList {
         if (config.markers.challenge.any(body::contains)) add("cf-challenge")
         if (config.markers.edgeBlock.any(body::contains)) add("cf-block-page")
         if (body.contains("cf-error-details")) add("cf-error-page")
         CF_ERROR_CODE.find(body)?.let { add("cf-error-${it.groupValues[1]}") }
         if (body.contains("403 Forbidden") && body.contains("nginx")) add("nginx-forbidden")
         if (config.markers.usablePage.any(body::contains)) add("site-page")
-        if ((config.markers.siteSecurityCheck + config.markers.siteSecurityCheckGeneric).any(body::contains)) add("site-security-check")
+        // The same decision the classifier makes — a waiting room's wording alone is not the
+        // site's check, and the report must not say otherwise.
+        if (isSiteSecurityCheckAnswer(statusCode, body, cfMitigated, config.markers)) add("site-security-check")
         if (body.contains("不支持iOS的应用内嵌浏览器", ignoreCase = true)) add("ios-webview-unsupported")
     }
 
