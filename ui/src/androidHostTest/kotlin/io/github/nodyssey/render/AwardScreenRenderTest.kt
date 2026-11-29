@@ -51,6 +51,7 @@ class AwardScreenRenderTest {
                     onPostClick = {},
                     onGoToPage = {},
                     onOpenBrowser = {},
+                    onVerify = {},
                     onSignIn = {},
                 )
             }

@@ -82,6 +82,7 @@ class UserSpaceScreenRenderTest {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

@@ -156,9 +156,11 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onUserClick = openSpace,
             // `/fans` only exists for the signed-in user, so it follows the app's rule for
             // authenticated pages: the session's own web view, never the system browser.
-            // The screen asks for this in one place — its error state — so the goal is the
-            // one that closes itself once the wall is down.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page is read in MANAGE like every other
+            // screen, while a challenge is solved in CHALLENGE — the goal that closes itself
+            // once the wall is down.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
