@@ -81,6 +81,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -2644,7 +2645,13 @@ private fun OriginalCommentFoot(
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         FlowRow(
             modifier = modifier.fillMaxWidth(),
-            horizontalArrangement = if (spreadActions) Arrangement.spacedBy(Spacing.xs) else Arrangement.spacedBy(Spacing.xs, Alignment.End),
+            // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
+            horizontalArrangement =
+            if (spreadActions) {
+                Arrangement.spacedBy(Spacing.xs)
+            } else {
+                Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
+            },
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
@@ -2977,7 +2984,13 @@ private fun CommentFoot(
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = if (spreadActions) Arrangement.spacedBy(Spacing.xs) else Arrangement.spacedBy(Spacing.xs, Alignment.End),
+        // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
+        horizontalArrangement =
+        if (spreadActions) {
+            Arrangement.spacedBy(Spacing.xs)
+        } else {
+            Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
+        },
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {

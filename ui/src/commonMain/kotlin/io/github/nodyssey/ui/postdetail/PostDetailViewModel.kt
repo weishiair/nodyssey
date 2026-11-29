@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -132,17 +133,23 @@ class PostDetailViewModel(
 
     init {
         settings
-            .distinctUntilChangedBy { Triple(it.postReplyStyle, it.showAuthorAccountInfo, it.replyActionsSpread) }
-            .onEach { values ->
+            .map { it.postReplyStyle to it.replyActionsSpread }
+            .distinctUntilChanged()
+            .onEach { (replyStyle, replyActionsSpread) ->
                 updateState {
                     it.copy(
-                        postReplyStyle = values.postReplyStyle,
-                        replyActionsSpread = values.replyActionsSpread,
-                        showAuthorAccountInfo = values.showAuthorAccountInfo,
+                        postReplyStyle = replyStyle,
+                        replyActionsSpread = replyActionsSpread,
                     )
                 }
+            }.launchIn(viewModelScope)
+        settings
+            .map { it.showAuthorAccountInfo }
+            .distinctUntilChanged()
+            .onEach { showAuthorAccountInfo ->
+                updateState { it.copy(showAuthorAccountInfo = showAuthorAccountInfo) }
                 accountSettingsReady.complete(Unit)
-                if (values.showAuthorAccountInfo) {
+                if (showAuthorAccountInfo) {
                     loadAuthorProfileIfNeeded(sourceState.value.body?.authorUid)
                     loadVisibleAuthors(visibleAuthorUids)
                 } else {

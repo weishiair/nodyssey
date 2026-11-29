@@ -14,7 +14,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
@@ -30,10 +29,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.ThreadPreview
-import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
@@ -948,53 +945,6 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         val blocked = after.copy(comments = after.comments.map { it.copy(isBlocked = true) })
         assertEquals(emptySet<Long>(), blocked.visibleReplyAuthorUids(setOf(visibleKey)))
         assertEquals(setOf(122L), blocked.copy(showBlockedContent = true).visibleReplyAuthorUids(setOf(visibleKey)))
-    }
-
-    @Test
-    fun `reply actions align right by default and spread across both edges when enabled`() {
-        var state by mutableStateOf(
-            PostDetailUiState(
-                title = "t",
-                body = content("opening", author = "op", reactions = PostReactions()),
-                comments = listOf(content("first reply", author = "nssk", floor = "#1", reactions = PostReactions())),
-                postReplyStyle = PostReplyStyle.CARDS,
-                replyActionsSpread = false,
-            ),
-        )
-        composeRule.setContent {
-            PlazaTheme(frostedGlass = frostedGlass) {
-                PostDetailScreen(
-                    state = state,
-                    postUrl = "https://www.nodeseek.com/post-1-1",
-                    onBack = {},
-                    onOpenBrowser = {},
-                    onImageClick = {},
-                    onRetry = {},
-                    onLoadMore = {},
-                    onVerify = {},
-                )
-            }
-        }
-
-        val rightAlignedCardLeft = composeRule.onAllNodesWithContentDescription("点赞")[1].getUnclippedBoundsInRoot().left
-        state = state.copy(replyActionsSpread = true)
-        composeRule.waitForIdle()
-        val spreadCardLeft = composeRule.onAllNodesWithContentDescription("点赞")[1].getUnclippedBoundsInRoot().left
-        org.junit.Assert.assertTrue(
-            "Expected default right-aligned reply upvote ($rightAlignedCardLeft) to sit well right of spread ($spreadCardLeft)",
-            rightAlignedCardLeft - spreadCardLeft > 60.dp,
-        )
-
-        state = state.copy(postReplyStyle = PostReplyStyle.ORIGINAL, replyActionsSpread = false)
-        composeRule.waitForIdle()
-        val rightAlignedOriginalLeft = composeRule.onAllNodesWithContentDescription("点赞")[1].getUnclippedBoundsInRoot().left
-        state = state.copy(replyActionsSpread = true)
-        composeRule.waitForIdle()
-        val spreadOriginalLeft = composeRule.onAllNodesWithContentDescription("点赞")[1].getUnclippedBoundsInRoot().left
-        org.junit.Assert.assertTrue(
-            "Expected default right-aligned original reply upvote ($rightAlignedOriginalLeft) to sit well right of spread ($spreadOriginalLeft)",
-            rightAlignedOriginalLeft - spreadOriginalLeft > 60.dp,
-        )
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */

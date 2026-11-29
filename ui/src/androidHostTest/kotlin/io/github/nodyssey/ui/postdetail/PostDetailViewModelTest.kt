@@ -17,6 +17,7 @@ import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.ReactionAction
 import io.github.plaza.core.AppClock
@@ -1856,19 +1857,35 @@ class PostDetailViewModelTest {
     }
 
     @Test
-    fun `reply actions spread setting flows into post detail state`() = runTest(dispatcher) {
-        val settings = MutableStateFlow(UserSettings())
-        val vm = viewModel(settings = settings)
+    fun `changing reply layout settings updates state without re-triggering author profile lookups`() = runTest(dispatcher) {
+        givenReplyAuthors()
+        val settings = MutableStateFlow(UserSettings(showAuthorAccountInfo = true))
+        val calls = mutableListOf<Long>()
+        val vm = viewModel(
+            settings = settings,
+            profiles = accountProfiles { uid ->
+                calls += uid
+                throw SiteException(SiteError.Http(429))
+            },
+        )
         advanceUntilIdle()
+        vm.loadVisibleAuthors(setOf(5))
+        advanceUntilIdle()
+        assertEquals(listOf(7L, 5L), calls)
         assertFalse(vm.uiState.value.replyActionsSpread)
 
-        settings.value = settings.value.copy(replyActionsSpread = true)
+        // Advance past the failed reply cooldown so a spurious lookup would actually fire.
+        clock.advanceBy(60_000)
+        settings.value = settings.value.copy(replyActionsSpread = true, postReplyStyle = PostReplyStyle.ORIGINAL)
         advanceUntilIdle()
         assertTrue(vm.uiState.value.replyActionsSpread)
+        assertEquals(PostReplyStyle.ORIGINAL, vm.uiState.value.postReplyStyle)
+        assertEquals(listOf(7L, 5L), calls)
 
         settings.value = settings.value.copy(replyActionsSpread = false)
         advanceUntilIdle()
         assertFalse(vm.uiState.value.replyActionsSpread)
+        assertEquals(listOf(7L, 5L), calls)
     }
 
     private fun givenReplyAuthors() {

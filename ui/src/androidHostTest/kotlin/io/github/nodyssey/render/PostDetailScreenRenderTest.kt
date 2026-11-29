@@ -1,6 +1,8 @@
 package io.github.nodyssey.render
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -10,6 +12,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.nodyssey.ThreadPreview
@@ -308,6 +311,17 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = false, state = SHORT_STATE.copy(replyActionsSpread = true)) }
 
         composeRule.onRoot().captureRender("post-detail-short-light-spread-actions")
+    }
+
+    @Test
+    fun `a short thread in rtl keeps default reply actions on the right`() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Screen(darkTheme = false, state = SHORT_STATE)
+            }
+        }
+
+        composeRule.onRoot().captureRender("post-detail-short-light-rtl")
     }
 
     @Test
