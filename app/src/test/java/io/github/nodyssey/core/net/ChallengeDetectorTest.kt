@@ -270,4 +270,54 @@ class ChallengeDetectorTest {
             """.trimIndent()
         assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
     }
+
+    /** The generic wording means nothing once the edge's own markers are present. */
+    @Test
+    fun `a security check body carrying cloudflare's challenge markers is cloudflare's`() {
+        val html =
+            """
+            <html><head><title>Security Check</title></head>
+            <body>Security Check<input type="hidden" name="_cf_chl_opt" value="x"></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    /** Same test, stronger signal: the `cf-mitigated` header outranks every sentence. */
+    @Test
+    fun `please wait a moment under the challenge header is cloudflare's`() {
+        val html =
+            """
+            <html><body><h1>Security Check</h1><p>Please wait a moment...</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.Cloudflare(URL),
+            detector.detect(html, 403, mapOf("cf-mitigated" to "challenge"), URL),
+        )
+    }
+
+    /** The site's own Chinese sentences win even over an embedded challenge script. */
+    @Test
+    fun `the chinese security check carrying a challenge script is still the site's`() {
+        val html =
+            """
+            <html><body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p>
+            <script src="/cdn-cgi/challenge-platform/h/orchestrate.js"></script></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    /** But not over the header — the edge's own word is the strongest signal there is. */
+    @Test
+    fun `the chinese security check under the challenge header is cloudflare's`() {
+        val html =
+            """
+            <html><body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.Cloudflare(URL),
+            detector.detect(html, 403, mapOf("cf-mitigated" to "challenge"), URL),
+        )
+    }
 }

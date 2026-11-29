@@ -385,7 +385,7 @@ fun SiteErrorState(
                     StatusAction(stringResource(Res.string.action_open_in_browser), onOpenBrowser)
                 } else {
                     StatusAction(stringResource(Res.string.action_open_in_external_browser)) {
-                        uriHandler.openUri(securityCheckPageUrl ?: error.url)
+                        uriHandler.openUri(securityCheckPageUrl ?: error.webViewUrl(NodeSeekSite.BASE_URL))
                     }
                 },
                 secondaryAction = retry,

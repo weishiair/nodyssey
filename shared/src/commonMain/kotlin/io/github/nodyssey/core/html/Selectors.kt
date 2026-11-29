@@ -286,6 +286,14 @@ object Selectors {
         "正在进行安全检查",
         "验证您的浏览器请求是否合法",
         "不支持iOS的应用内嵌浏览器",
+    )
+
+    /**
+     * The duck page's English half — generic waiting-room wording rather than the site's own, which
+     * is why [io.github.plaza.core.net.PageMarkers.siteSecurityCheckGeneric] only counts it when no
+     * Cloudflare signal is present at all.
+     */
+    val SITE_SECURITY_CHECK_GENERIC_MARKERS = listOf(
         "Security Check",
         "Please wait a moment...",
     )

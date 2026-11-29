@@ -29,5 +29,5 @@ enum class WebViewInspectionTool { CHROME, SAFARI, NONE }
 
 internal expect val webViewInspectionTool: WebViewInspectionTool
 
-/** Applies the platform half of the switch. iOS inspectability is per-web-view, so the actual there is a no-op. */
+/** Applies the platform half of the switch. On iOS it reaches every tracked web view — see `trackWebViewInspection`. */
 internal expect fun applyWebViewInspection(enabled: Boolean)

@@ -156,6 +156,15 @@ data class PageMarkers(
      * a browser to read in.
      */
     val siteSecurityCheck: List<String> = emptyList(),
+    /**
+     * The generic English wording of the same check — "Security Check", "Please wait a moment...".
+     *
+     * Apart from [siteSecurityCheck] because these sentences are not the site's own: a waiting page
+     * can be anybody's, so they only classify as the site's check when no Cloudflare signal is
+     * present at all. The Chinese markers above are unambiguous and win even over embedded
+     * challenge scripts; these never do.
+     */
+    val siteSecurityCheckGeneric: List<String> = emptyList(),
 )
 
 /**

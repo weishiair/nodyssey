@@ -185,4 +185,31 @@ class NodeSeekJsonClientTest {
         /** Not one of the session-scoped families, whose 500 means something else entirely. */
         const val PATH = "/api/content/list-categories"
     }
+
+    /** The generic English wording means nothing once the edge claims the answer as its own. */
+    @Test
+    fun `a security check body under the challenge header is cloudflare's`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><head><title>Security Check</title></head><body>Security Check</body></html>",
+                code = 403,
+                headers = mapOf("cf-mitigated" to "challenge"),
+            ),
+        )
+
+        assertTrue(error.error is SiteError.Cloudflare)
+    }
+
+    /** The site's own Chinese sentences classify even embedded in an API answer. */
+    @Test
+    fun `the site's own security check is itself rather than a wall`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>正在进行安全检查 请稍候，我们正在验证您的浏览器请求是否合法。</body></html>",
+                code = 403,
+            ),
+        )
+
+        assertEquals(SiteError.SecurityCheck(NodeSeekSite.BASE_URL + PATH), error.error)
+    }
 }

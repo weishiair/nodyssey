@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 
 /**
@@ -75,7 +76,29 @@ internal class WebViewTraceReader(
                     // A trace served out of a cache describes nothing about the network it never
                     // touched — same rule the probes force.
                     settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                    // The read is one address and nothing else: no files, no content providers.
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            // Nothing leaves the address the read asked for: a redirect or a script
+                            // navigating elsewhere is not a trace, whatever it renders.
+                            if (!isTraceNavigation(url, request.url.toString()) && request.isForMainFrame) {
+                                finish(EgressRead.Failed(EgressFailure.UNREADABLE))
+                            }
+                            return true
+                        }
+
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            // Every other resource — a tracker pixel, a script the check page pulls
+                            // in — is blocked rather than followed off-site. Never finish here:
+                            // this callback runs on a background thread.
+                            if (!isTraceNavigation(url, request.url.toString())) {
+                                return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            return null
+                        }
+
                         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                             if (request.isForMainFrame) {
                                 finish(EgressRead.Failed(EgressFailure.HTTP, errorResponse.statusCode))
@@ -88,6 +111,10 @@ internal class WebViewTraceReader(
 
                         override fun onPageFinished(view: WebView, finishedUrl: String) {
                             if (settled) return
+                            if (!isTraceNavigation(url, finishedUrl)) {
+                                finish(EgressRead.Failed(EgressFailure.UNREADABLE))
+                                return
+                            }
                             view.evaluateJavascript(BODY_READ_SCRIPT) { raw ->
                                 val text = decodeJavascriptString(raw)
                                 if (text == null) {

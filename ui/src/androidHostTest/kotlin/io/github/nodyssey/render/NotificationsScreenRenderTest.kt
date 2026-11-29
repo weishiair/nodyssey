@@ -54,6 +54,7 @@ class NotificationsScreenRenderTest {
                 state = base.copy(selectedTab = tab),
                 onSignIn = {},
                 onVerify = {},
+                onOpenBrowser = {},
                 onTabChange = {},
                 onRetry = {},
                 onMarkAllRead = {},

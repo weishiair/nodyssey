@@ -2,6 +2,7 @@ package io.github.nodyssey.data.diagnostics
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -98,7 +99,7 @@ class EgressComparisonTest {
 
     @Test
     fun `valid v6 forms are recognised`() {
-        listOf("2001:db8::1", "::1", "::", "::ffff:1.2.3.4", "1:2:3:4:5:6:7:8").forEach { ip ->
+        listOf("2001:db8::1", "::1", "::", "1:2:3:4:5:6:7:8").forEach { ip ->
             val comparison = compareEgress(EgressRead.Body(trace(ip)), EgressRead.Body(trace("203.0.113.7")))
             assertEquals(IpFamily.V6, (comparison.native as EgressSide.Answered).trace.ipFamily)
         }
@@ -122,5 +123,43 @@ class EgressComparisonTest {
     fun `an invalid ip on one side leaves the comparison null`() {
         val comparison = compareEgress(EgressRead.Body(trace("999.1.1.1")), EgressRead.Body(trace("203.0.113.7")))
         assertNull(comparison.sameAddress)
+    }
+
+    @Test
+    fun `more malformed addresses are unreadable`() {
+        listOf("1.2.3.4::", "١.١.١.١", "::1.2.3.4:5", "1:2:3:4:5:6:7:1.2.3.4", "1:2:3:4:5:6:7:8::").forEach { ip ->
+            val comparison = compareEgress(EgressRead.Body(trace(ip)), EgressRead.Body(trace("203.0.113.7")))
+            assertEquals(EgressSide.Failed(EgressFailure.UNREADABLE), comparison.native)
+        }
+    }
+
+    @Test
+    fun `the same v6 written out in full compares same`() {
+        val comparison = compareEgress(EgressRead.Body(trace("2001:db8:0:0:0:0:0:1")), EgressRead.Body(trace("2001:db8::1")))
+        assertEquals(true, comparison.sameAddress)
+    }
+
+    @Test
+    fun `a v4-mapped v6 compares same as the v4 it names`() {
+        val comparison = compareEgress(EgressRead.Body(trace("::ffff:1.2.3.4")), EgressRead.Body(trace("1.2.3.4")))
+        assertEquals(true, comparison.sameAddress)
+        assertEquals(IpFamily.V4, (comparison.native as EgressSide.Answered).trace.ipFamily)
+    }
+
+    @Test
+    fun `a hex-spelled v4-mapped v6 compares same as the v4 it names`() {
+        val comparison = compareEgress(EgressRead.Body(trace("::ffff:102:304")), EgressRead.Body(trace("1.2.3.4")))
+        assertEquals(true, comparison.sameAddress)
+    }
+
+    @Test
+    fun `only the asked-for address is a trace navigation`() {
+        val requested = "https://www.nodeseek.com/cdn-cgi/trace"
+        assertTrue(isTraceNavigation(requested, requested))
+        assertTrue(isTraceNavigation(requested, requested + "#x"))
+        assertFalse(isTraceNavigation(requested, "https://example.com/cdn-cgi/trace"))
+        assertFalse(isTraceNavigation(requested, "http://www.nodeseek.com/cdn-cgi/trace"))
+        assertFalse(isTraceNavigation(requested, "https://www.nodeseek.com/elsewhere"))
+        assertFalse(isTraceNavigation(requested, "https://www.nodeseek.com/cdn-cgi/trace?x=1"))
     }
 }

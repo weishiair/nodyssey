@@ -104,6 +104,7 @@ object NodeSeekSite {
                 privatePost = Selectors.PRIVATE_POST_MARKERS,
                 rateLimit = Selectors.RATE_LIMIT_MARKERS,
                 siteSecurityCheck = Selectors.SITE_SECURITY_CHECK_MARKERS,
+                siteSecurityCheckGeneric = Selectors.SITE_SECURITY_CHECK_GENERIC_MARKERS,
             ),
         )
 
@@ -325,6 +326,15 @@ object NodeSeekSite {
 
     /** The path of an absolute URL on the active site. */
     internal fun ownSitePath(url: String): String? = parseOwnSiteUrl(url)?.path
+
+    /**
+     * Whether [url] is one of this site's JSON endpoints rather than a page a person can read.
+     *
+     * A security-check refusal carries the address that was refused, and for a data refresh that
+     * address is `/api/…` — opening it in a browser hands the reader a JSON blob or a blank page,
+     * so callers fall back to the readable page instead.
+     */
+    fun isApiUrl(url: String): Boolean = ownSitePath(url)?.startsWith("/api/") == true
 
     /** The Fluent picker uses the PNG with the same numeric ID as the post's video sticker. */
     internal fun fluentStickerPreviewUrl(path: String): String? {

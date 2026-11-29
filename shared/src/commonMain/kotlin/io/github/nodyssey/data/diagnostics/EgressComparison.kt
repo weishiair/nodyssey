@@ -72,6 +72,9 @@ data class EgressComparison(
     val sameAddress: Boolean?,
 )
 
+/** The trace read may only ever be on the address it asked for — a redirect or a script elsewhere is not a trace. */
+fun isTraceNavigation(requested: String, target: String): Boolean = target.substringBefore('#') == requested
+
 /** The path every Cloudflare zone answers with a plain-text trace of the request that reached it. */
 const val CLOUDFLARE_TRACE_PATH = "/cdn-cgi/trace"
 
@@ -88,19 +91,23 @@ fun compareEgress(native: EgressRead, webView: EgressRead): EgressComparison {
     val webViewSide = parseSide(webView)
     val sameAddress =
         if (nativeSide is ParsedTrace && webViewSide is ParsedTrace) {
-            nativeSide.ip == webViewSide.ip
+            nativeSide.family == webViewSide.family && nativeSide.address.contentEquals(webViewSide.address)
         } else {
             null
         }
     return EgressComparison(nativeSide.side, webViewSide.side, sameAddress)
 }
 
-/** The internal parse result, which carries the raw IP just far enough to compare — never out of this file. */
+/** The internal parse result, which carries the address bytes just far enough to compare — never out of this file. */
 private sealed interface ParseOutcome {
     val side: EgressSide
 }
 
-private class ParsedTrace(val ip: String, override val side: EgressSide.Answered) : ParseOutcome
+private class ParsedTrace(
+    val family: IpFamily,
+    val address: ByteArray,
+    override val side: EgressSide.Answered,
+) : ParseOutcome
 
 private class ParseFailed(override val side: EgressSide.Failed) : ParseOutcome
 
@@ -111,64 +118,94 @@ private fun parseSide(read: EgressRead): ParseOutcome =
     }
 
 /**
- * Whether [raw] is a real IP address, and which family — validation only, no platform API.
+ * The parsed address, bytes rather than text: `2001:db8:0:0:0:0:0:1` and `2001:db8::1` are the same
+ * door and must compare as one, which only a canonical form can promise. An IPv4-mapped answer is
+ * normalised to the v4 it names, because the edge sees one address either way.
  *
  * The edge's trace endpoint is under somebody else's control, and `sameAddress` is only as honest
  * as the values compared: a garbage `ip=` line compared equal to itself would print 相同 for two
  * stacks that never answered at all.
  */
-private fun ipFamilyOf(raw: String): IpFamily? =
-    when {
-        isIpv4(raw) -> IpFamily.V4
-        isIpv6(raw) -> IpFamily.V6
-        else -> null
+private fun parseAddress(raw: String): Pair<IpFamily, ByteArray>? {
+    parseIpv4(raw)?.let { return IpFamily.V4 to it }
+    parseIpv6(raw)?.let { bytes ->
+        // ::ffff:a.b.c.d is the v4 it embeds wearing v6 syntax — compare it as the v4.
+        val mapped = bytes.copyOfRange(0, 10).all { it == 0.toByte() } &&
+            bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+        return if (mapped) IpFamily.V4 to bytes.copyOfRange(12, 16) else IpFamily.V6 to bytes
     }
+    return null
+}
 
-/** Exactly four decimal octets of 0..255 — leading zeros are tolerated, out-of-range octets are not. */
-private fun isIpv4(raw: String): Boolean {
+/** Exactly four decimal octets of 0..255 — ASCII digits only, leading zeros tolerated. */
+private fun parseIpv4(raw: String): ByteArray? {
     val octets = raw.split('.')
-    if (octets.size != 4) return false
-    return octets.all { octet ->
-        octet.length in 1..3 && octet.all(Char::isDigit) && octet.toInt() <= 255
+    if (octets.size != 4) return null
+    val bytes = octets.map { octet ->
+        if (octet.length !in 1..3 || !octet.all { it in '0'..'9' }) return null
+        val value = octet.toInt()
+        if (value > 255) return null
+        value.toByte()
     }
+    return bytes.toByteArray()
 }
 
 /**
- * A full or compressed v6, optionally ending in an embedded v4 (which counts as two groups).
- *
- * No zone identifiers and no brackets: neither is part of the address the edge reports, and both
- * are how a malformed value would otherwise smuggle extra characters past the group check.
+ * A full or compressed v6 as sixteen bytes, optionally ending in an embedded v4 (which fills the
+ * last four). No zone identifiers, no brackets, and no empty group anywhere outside the one `::`:
+ * each of those is how a malformed value would otherwise read as an address it is not.
  */
-private fun isIpv6(raw: String): Boolean {
-    if (raw.contains('%') || raw.contains('[') || raw.contains(']')) return false
-    // `:::` reads as overlapping compressions; without this it would slip past the count below.
-    if (raw.contains(":::")) return false
-    val compressed = raw.contains("::")
-    if (raw.length - raw.replace("::", "").length > 2) return false
-    // Apart from the compression itself, a single leading or trailing colon is malformed.
-    if (!compressed && (raw.startsWith(":") || raw.endsWith(":"))) return false
-    if (compressed) {
-        if (raw.substringBefore("::").startsWith(":")) return false
-        if (raw.substringAfter("::").endsWith(":")) return false
-    }
-    val groups = raw.split(":").filter { it.isNotEmpty() }
-    // `::` alone is the unspecified address.
-    if (groups.isEmpty()) return compressed
-    if (groups.dropLast(1).any { !isHexGroup(it) }) return false
-    val last = groups.last()
-    val explicit = if (last.contains('.')) {
-        // An embedded v4 in the final group, which counts as two v6 groups.
-        if (!isIpv4(last)) return false
-        groups.size - 1 + 2
-    } else {
-        if (!isHexGroup(last)) return false
-        groups.size
-    }
-    return if (compressed) explicit <= 7 else explicit == 8
-}
+private fun parseIpv6(raw: String): ByteArray? {
+    if (!raw.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) return null
+    val first = raw.indexOf("::")
+    val compressed = first >= 0
+    // A second `::` — overlapping or not — is malformed; this also refuses `:::`.
+    if (compressed && raw.indexOf("::", first + 1) >= 0) return null
+    val headPart = if (compressed) raw.substring(0, first) else raw
+    val tailPart = if (compressed) raw.substring(first + 2) else ""
 
-private fun isHexGroup(group: String): Boolean =
-    group.length in 1..4 && group.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    fun groupBytes(part: String, mayEmbedV4: Boolean): List<Int>? {
+        if (part.isEmpty()) return emptyList()
+        val pieces = part.split(":")
+        if (pieces.any { it.isEmpty() }) return null
+        val groups = mutableListOf<Int>()
+        pieces.forEachIndexed { index, piece ->
+            if (piece.contains('.')) {
+                // An embedded v4 may only ever be the whole address's final piece.
+                if (!mayEmbedV4 || index != pieces.lastIndex) return null
+                val v4 = parseIpv4(piece) ?: return null
+                v4.forEachIndexed { i, byte ->
+                    if (i % 2 == 0) groups.add(byte.toInt() and 0xff shl 8) else groups[groups.lastIndex] = groups.last() or (byte.toInt() and 0xff)
+                }
+            } else {
+                if (piece.length !in 1..4 || !piece.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+                groups.add(piece.toInt(16))
+            }
+        }
+        return groups
+    }
+
+    // The v4 embeds at the address's end: the tail of a compressed form, or the one uncompressed part.
+    val head = groupBytes(headPart, mayEmbedV4 = !compressed) ?: return null
+    val tail = groupBytes(tailPart, mayEmbedV4 = compressed) ?: return null
+    val total = head.size + tail.size
+    if (compressed) {
+        if (total > 7) return null
+    } else {
+        if (total != 8) return null
+    }
+    val bytes = ByteArray(16)
+    head.forEachIndexed { index, group ->
+        bytes[index * 2] = (group shr 8).toByte()
+        bytes[index * 2 + 1] = group.toByte()
+    }
+    tail.forEachIndexed { index, group ->
+        val at = 8 - tail.size + index
+        bytes[at * 2] = (group shr 8).toByte()
+        bytes[at * 2 + 1] = group.toByte()
+    }
+    return bytes
+}
 
 private fun parseTrace(body: String): ParseOutcome {
     val fields =
@@ -177,12 +214,10 @@ private fun parseTrace(body: String): ParseOutcome {
             .filter { it.contains('=') }
             .associate { it.substringBefore('=') to it.substringAfter('=') }
     val rawIp = fields["ip"] ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
-    val family = ipFamilyOf(rawIp) ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
+    val (family, address) = parseAddress(rawIp) ?: return ParseFailed(EgressSide.Failed(EgressFailure.UNREADABLE))
     return ParsedTrace(
-        // Lowercased so the comparison is case-insensitive — the same v6 address written
-        // `2001:DB8::1` and `2001:db8::1` is the same door. No `::` expansion: the trace endpoint's
-        // own output is canonical already.
-        rawIp.lowercase(),
+        family,
+        address,
         EgressSide.Answered(
             EgressTrace(
                 ipFamily = family,

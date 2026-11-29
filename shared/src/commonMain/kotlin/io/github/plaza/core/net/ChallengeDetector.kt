@@ -46,15 +46,23 @@ class ChallengeDetector(private val markers: PageMarkers) {
         // explicit challenge signal counts — and real content always wins over a false positive.
         if (markers.usablePage.any { html.contains(it) }) return null
 
-        // Before the Cloudflare checks, not after: the page is the site's own rather than the
+        val normalized = headers.mapKeys { it.key.lowercase() }
+        // The header is the edge's own authoritative signal and always wins — over both security
+        // checks below, because a response Cloudflare claims as its challenge is its challenge
+        // whatever the body says.
+        if (normalized["cf-mitigated"]?.lowercase() == "challenge") return SiteError.Cloudflare(url)
+
+        // Before the challenge markers, not after: the page is the site's own rather than the
         // edge's, and it can embed a Turnstile script of its own, which the challenge markers below
         // would read as a wall there is no pass for. No status requirement — the edge serves it as
         // a bare 403, but the sentences are the site's and classify it wherever they arrive.
         if (isSiteSecurityCheck(html, markers)) return SiteError.SecurityCheck(url)
 
-        val normalized = headers.mapKeys { it.key.lowercase() }
-        if (normalized["cf-mitigated"]?.lowercase() == "challenge") return SiteError.Cloudflare(url)
         if (markers.challenge.any { html.contains(it) }) return SiteError.Cloudflare(url)
+
+        // Last of the page-shape checks, because its wording is generic: a waiting page can be
+        // anybody's, so it only counts once every Cloudflare signal has had its say.
+        if (isGenericSiteSecurityCheck(html, markers)) return SiteError.SecurityCheck(url)
 
         // After the Cloudflare checks, before the generic status handling: a 429 that carried a
         // challenge is Cloudflare's, everything else is the site's own throttle, and "HTTP 429" as a
@@ -103,3 +111,12 @@ fun isEdgeBlock(
  */
 fun isSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
     isHtmlAnswer(body) && markers.usablePage.none(body::contains) && markers.siteSecurityCheck.any(body::contains)
+
+/**
+ * The same test against the generic English wording — see [PageMarkers.siteSecurityCheckGeneric].
+ *
+ * Callers must run this only after every Cloudflare signal has been ruled out: the sentences are a
+ * waiting room anybody can wear, including the edge itself.
+ */
+fun isGenericSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
+    isHtmlAnswer(body) && markers.usablePage.none(body::contains) && markers.siteSecurityCheckGeneric.any(body::contains)

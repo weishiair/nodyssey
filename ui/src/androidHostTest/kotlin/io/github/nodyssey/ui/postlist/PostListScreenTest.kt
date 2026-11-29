@@ -114,6 +114,7 @@ class PostListScreenTest {
         state: PostListUiState = PostListUiState(boards = boards),
         onBoardClick: (String?) -> Unit = {},
         onRecoverInBrowser: (String) -> Unit = {},
+        onOpenBrowser: (String) -> Unit = {},
         onGoToPage: (Int) -> Unit = {},
         onFindPageRow: suspend (Int) -> Int? = { null },
         feedStates: HomeFeedStates? = null,
@@ -129,6 +130,7 @@ class PostListScreenTest {
                     onBoardClick = onBoardClick,
                     onSortChange = {},
                     onRecoverInBrowser = onRecoverInBrowser,
+                    onOpenBrowser = onOpenBrowser,
                     onGoToPage = onGoToPage,
                     onFindPageRow = onFindPageRow,
                     feedStates = feedStates ?: rememberSaveable(saver = HomeFeedStates.Saver) { HomeFeedStates() },
@@ -148,6 +150,7 @@ class PostListScreenTest {
         onBoardClick: (String?) -> Unit,
         onSortChange: (FeedSort) -> Unit,
         onRecoverInBrowser: (String) -> Unit,
+        onOpenBrowser: (String) -> Unit = {},
         reselectRequests: Int = 0,
         onGoToPage: (Int) -> Unit = {},
         onFindPageRow: suspend (Int) -> Int? = { null },
@@ -178,6 +181,7 @@ class PostListScreenTest {
             onSortChange = onSortChange,
             onSignInClick = {},
             onRecoverInBrowser = onRecoverInBrowser,
+            onOpenBrowser = onOpenBrowser,
             onGoToPage = onGoToPage,
             onFindPageRow = onFindPageRow,
             reselectRequests = reselectRequests,
@@ -230,6 +234,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -267,6 +272,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -302,6 +308,7 @@ class PostListScreenTest {
                         onBoardClick = {},
                         onSortChange = {},
                         onRecoverInBrowser = {},
+                        onOpenBrowser = {},
                     )
                 } else {
                     androidx.compose.material3.Text("thread detail")
@@ -357,6 +364,7 @@ class PostListScreenTest {
                     onSortChange = {},
                     onSignInClick = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                     reselectRequests = requests,
                 )
             }
@@ -396,6 +404,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                     reselectRequests = requests,
                 )
             }
@@ -481,6 +490,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -515,6 +525,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -576,11 +587,35 @@ class PostListScreenTest {
             posts = emptyList(),
             refresh = LoadState.Error(SiteException(SiteError.Cloudflare(REFUSED))),
             onRecoverInBrowser = { opened = it },
+            onOpenBrowser = {},
         )
 
         composeRule.onNodeWithText("去验证").performClick()
 
         assertEquals(REFUSED, opened)
+    }
+
+    /**
+     * 在网页中打开 is the security check's recovery, and it is not the verify run: the check refuses
+     * the embedded browser outright on iOS and passes it on Android without anything to solve, so
+     * the button reads the page rather than opening the challenge web view.
+     */
+    @Test
+    fun `a security check opens the readable page rather than the verification`() {
+        val page = "https://www.nodeseek.com/categories/tech?sortBy=replyTime"
+        var opened: String? = null
+        var verified: String? = null
+        setScreen(
+            posts = emptyList(),
+            refresh = LoadState.Error(SiteException(SiteError.SecurityCheck(page))),
+            onRecoverInBrowser = { verified = it },
+            onOpenBrowser = { opened = it },
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        assertEquals(page, opened)
+        assertEquals(null, verified)
     }
 
     /**
@@ -643,6 +678,7 @@ class PostListScreenTest {
                     onSortChange = {},
                     onSignInClick = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -889,6 +925,7 @@ class PostListScreenTest {
                     onSortChange = {},
                     onSignInClick = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -955,6 +992,7 @@ class PostListScreenTest {
                     onSortChange = {},
                     onSignInClick = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                 )
             }
         }
@@ -1011,6 +1049,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                     onGoToPage = { target ->
                         state = pagedState(startPage = target)
                         refreshState = LoadState.Loading
@@ -1051,6 +1090,7 @@ class PostListScreenTest {
                     onBoardClick = {},
                     onSortChange = {},
                     onRecoverInBrowser = {},
+                    onOpenBrowser = {},
                     onGoToPage = { requestedPage = it },
                 )
             }

@@ -75,7 +75,7 @@ class ForumResponseDiagnostics(
         CF_ERROR_CODE.find(body)?.let { add("cf-error-${it.groupValues[1]}") }
         if (body.contains("403 Forbidden") && body.contains("nginx")) add("nginx-forbidden")
         if (config.markers.usablePage.any(body::contains)) add("site-page")
-        if (config.markers.siteSecurityCheck.any(body::contains)) add("site-security-check")
+        if ((config.markers.siteSecurityCheck + config.markers.siteSecurityCheckGeneric).any(body::contains)) add("site-security-check")
         if (body.contains("不支持iOS的应用内嵌浏览器", ignoreCase = true)) add("ios-webview-unsupported")
     }
 

@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_sign_in
@@ -32,10 +33,20 @@ import org.jetbrains.compose.resources.stringResource
  *
  * A challenge names the address it refused, and that address is the only one worth opening: NodeSeek
  * exempts its home page from the challenge, so the reconstructed "page the reader was on" was
- * routinely a page with nothing to solve — see [SiteError.Cloudflare]. Everything else has no such
- * address, so the caller's own page stands.
+ * routinely a page with nothing to solve — see [SiteError.Cloudflare]. A security check names the
+ * same, unless what was refused is a JSON endpoint, which no browser renders as a page. Everything
+ * else has no such address, so the caller's own page stands.
  */
-fun SiteError.webViewUrl(fallback: String): String = (this as? SiteError.Cloudflare)?.url ?: fallback
+fun SiteError.webViewUrl(fallback: String): String =
+    when (this) {
+        is SiteError.Cloudflare -> url
+
+        // An API answer carries the endpoint it was refused on, which is not a page a person can
+        // read — see [NodeSeekSite.isApiUrl].
+        is SiteError.SecurityCheck -> url.takeUnless(NodeSeekSite::isApiUrl) ?: fallback
+
+        else -> fallback
+    }
 
 /**
  * Which button this failure deserves, or none when the reader cannot do anything about it.

@@ -74,6 +74,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = {
                     backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNavigationBarHiddenChanged = { hidden ->
                     if (!isListDetailExpanded()) onTabBarHiddenByScroll(hidden)
                 },
@@ -133,6 +134,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = { url ->
                     backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNotificationClick = { notification ->
                     notification.postId?.let {
                         backStack.openFromList(key, PostDetailKey(it, notification.floor), isListDetailExpanded())

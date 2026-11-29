@@ -21,12 +21,13 @@ import io.github.nodyssey.data.diagnostics.ProbeTiming
 import io.github.nodyssey.data.diagnostics.ProxySummary
 import io.github.nodyssey.data.diagnostics.SessionSummary
 import io.github.nodyssey.data.diagnostics.compareEgress
+import io.github.nodyssey.data.diagnostics.isTraceNavigation
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.resolvesOverHttps
 import io.github.nodyssey.data.proxy.ProxyConfig
 import io.github.nodyssey.data.proxy.ProxyConnectionFailure
 import io.github.nodyssey.data.proxy.ProxyScope
-import io.github.nodyssey.ui.login.WebViewInspection
+import io.github.nodyssey.ui.login.trackWebViewInspection
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.HttpRequest
 import io.github.plaza.core.net.HttpTransport
@@ -46,7 +47,6 @@ import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSLock
-import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.Foundation.NSUserDefaults
@@ -64,6 +64,8 @@ import platform.Network.nw_path_status_satisfied
 import platform.Network.nw_path_uses_interface_type
 import platform.UIKit.UIDevice
 import platform.WebKit.WKNavigation
+import platform.WebKit.WKNavigationAction
+import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
@@ -252,13 +254,14 @@ private class IosTraceWebViewHolder(
         if (!userAgent.isWebViewDefault) {
             webView.customUserAgent = userAgent.value
         }
-        if (WebViewInspection.enabled.value && webView.respondsToSelector(NSSelectorFromString("setInspectable:"))) {
-            webView.inspectable = true
-        }
+        trackWebViewInspection(webView)
         webView.navigationDelegate = delegate
     }
 
+    private var requestedUrl: String = ""
+
     fun start(url: String) {
+        requestedUrl = url
         NSURL.URLWithString(url)?.let { webView.loadRequest(NSURLRequest(uRL = it)) }
             ?: finishWith(EgressRead.Failed(EgressFailure.UNAVAILABLE))
     }
@@ -280,6 +283,23 @@ private class IosTraceWebViewHolder(
         WKNavigationDelegateProtocol {
         override fun webView(
             webView: WKWebView,
+            decidePolicyForNavigationAction: WKNavigationAction,
+            decisionHandler: (WKNavigationActionPolicy) -> Unit,
+        ) {
+            // Nothing leaves the address the read asked for — a redirect or a script elsewhere is
+            // not a trace, whatever it renders.
+            val target = decidePolicyForNavigationAction.request.URL?.absoluteString
+            val mainFrame = decidePolicyForNavigationAction.targetFrame?.mainFrame ?: true
+            if (target != null && isTraceNavigation(requestedUrl, target)) {
+                decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
+            } else {
+                decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
+                if (mainFrame) finishWith(EgressRead.Failed(EgressFailure.UNREADABLE))
+            }
+        }
+
+        override fun webView(
+            webView: WKWebView,
             decidePolicyForNavigationResponse: WKNavigationResponse,
             decisionHandler: (WKNavigationResponsePolicy) -> Unit,
         ) {
@@ -294,6 +314,11 @@ private class IosTraceWebViewHolder(
 
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
+            val landed = webView.URL?.absoluteString
+            if (landed == null || !isTraceNavigation(requestedUrl, landed)) {
+                finishWith(EgressRead.Failed(EgressFailure.UNREADABLE))
+                return
+            }
             webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { value, _ ->
                 val text = value as? String
                 if (text == null) {
