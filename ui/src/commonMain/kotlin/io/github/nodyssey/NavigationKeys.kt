@@ -122,6 +122,12 @@ data object AboutCommunityKey : NavKey
 data object VpsCalculatorKey : NavKey
 
 @Serializable
+data object ServerProbeKey : NavKey
+
+@Serializable
+data class ServerProbeNodeKey(val panelId: String, val nodeId: String) : NavKey
+
+@Serializable
 data object PrivacyKey : NavKey
 
 @Serializable

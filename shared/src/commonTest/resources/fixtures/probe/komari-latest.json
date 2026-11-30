@@ -1,0 +1,31 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "second": {
+      "client": "second",
+      "online": false
+    },
+    "first": {
+      "client": "first",
+      "online": true,
+      "cpu": 12.5,
+      "net_in": 1024,
+      "time": "2026-11-10T05:53:54.212837449Z",
+      "ping": {
+        "1": {
+          "name": "Tokyo",
+          "latest": 23,
+          "avg": 28,
+          "loss": 2.5
+        },
+        "2": {
+          "name": "Singapore",
+          "latest": -1,
+          "avg": 0,
+          "loss": 100
+        }
+      }
+    }
+  }
+}
