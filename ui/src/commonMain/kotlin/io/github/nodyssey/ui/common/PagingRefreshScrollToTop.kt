@@ -93,7 +93,7 @@ internal fun <T : Any> rememberPagingRefreshScrollToTop(
     // whether by touch drag, mouse wheel, trackpad, fling, or keyboard. Programmatic
     // `animateScrollToItem(0)` moves strictly toward index 0 (never forward) and dataset
     // re-anchoring changes the snapshot reference, so neither cancels the pending refresh.
-    LaunchedEffect(listState, activeCoordinator) {
+    LaunchedEffect(posts, listState, activeCoordinator) {
         var trackedToken: Int? = null
         var trackedSnapshot: ItemSnapshotList<T>? = null
         var baselineIndex = 0
@@ -192,9 +192,9 @@ internal fun <T : Any> rememberPagingRefreshScrollToTop(
 internal fun <T : Any> PagingRefreshTopCoordinator<T>.arm(posts: LazyPagingItems<T>) {
     val loadStates = posts.loadState
     arm(
-        snapshotBefore = posts.itemSnapshotList,
+        snapshotBefore = lastObservedSnapshot.takeIf { it.isNotEmpty() } ?: posts.itemSnapshotList,
         errorBeforeRefresh = loadStates.refreshError,
-        hasMediator = loadStates.mediator != null,
+        hasMediator = loadStates.mediator != null || lastObservedHasMediator,
     )
 }
 
@@ -220,6 +220,8 @@ internal class PagingRefreshTopCoordinator<T : Any>(
     initialCancelRequest: Int = 0,
 ) {
     var lastObservedSnapshot: ItemSnapshotList<T> = initialSnapshot
+        private set
+    var lastObservedHasMediator: Boolean = false
         private set
     var handledExternalRequest: Int = initialExternalRequest
     var handledCancelRequest: Int = initialCancelRequest
@@ -286,6 +288,9 @@ internal class PagingRefreshTopCoordinator<T : Any>(
         }
         if (currentSnapshot.isNotEmpty() || lastObservedSnapshot.isEmpty()) {
             lastObservedSnapshot = currentSnapshot
+        }
+        if (currentSnapshot.isNotEmpty() || loadStates.mediator != null) {
+            lastObservedHasMediator = loadStates.mediator != null
         }
     }
 
