@@ -240,6 +240,53 @@ class ProbeRepositoryTest {
         assertEquals(listOf(ProbeLatencyRecord(1_794_290_040_000L, 0)), ping.latency.last().records)
     }
 
+    @Test
+    fun `CFSM scales MB and GB units, filters hidden nodes, computes freshness and reads history`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse(Fixtures.load("probe/cfsm-servers.json")),
+            httpResponse(Fixtures.load("probe/cfsm-history.json")),
+        )
+        val fixture = Fixture(this, transport).apply { now = 1_800_000_060_000L }
+        val repo = fixture.repository()
+        repo.save(null, "CF Panel", "cf.example", ProbeKind.CFSM)
+
+        val panel = repo.panels.first().single()
+        assertEquals(listOf("node-stale", "node-hk"), panel.snapshot.nodes.map { it.id })
+        val stale = panel.snapshot.nodes.first()
+        val hk = panel.snapshot.nodes.last()
+        assertEquals(false, stale.online)
+        assertEquals(true, hk.online)
+        assertEquals(18.5, hk.cpuPercent)
+        assertEquals(537_395_200L, hk.memoryUsed)
+        assertEquals(2_147_483_648L, hk.memoryTotal)
+        assertEquals(16, hk.connectionCount)
+        assertEquals(100_060L, hk.uptimeSeconds)
+        assertEquals(0.40, hk.load1)
+        assertEquals(listOf("vps", "relay"), hk.tags)
+        assertEquals(99.0, hk.plan?.price)
+        assertEquals(ProbeBillingCycle.Months(12), hk.plan?.cycle)
+        assertEquals(536_870_912_000L, hk.plan?.trafficLimitBytes)
+        assertEquals(ProbeTrafficMode.SUM, hk.plan?.trafficMode)
+        assertEquals(1, hk.plan?.trafficResetDay)
+
+        val history = repo.history(panel, hk, ProbeHistoryRange.SIX_HOURS, ProbeHistoryKind.RESOURCES)
+        assertEquals("https://cf.example/api/history/all?id=node-hk&hours=6", transport.last.url)
+        assertEquals(2, history.resources.size)
+        assertEquals(536_870_912L, history.resources.first().memoryBytes)
+
+        val latency = repo.history(panel, hk, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertTrue(latency.latency.isEmpty())
+    }
+
+    @Test
+    fun `Turnstile 403 maps to challenge error without saving the panel`() = runTest {
+        val transport = RecordingTransport(httpResponse("""{"error":"Turnstile verification required"}""", 403))
+        val repo = Fixture(this, transport).repository()
+        val failure = assertFailsWith<ProbeException> { repo.save(null, "", "cf.example", ProbeKind.CFSM) }
+        assertEquals(ProbeError.CHALLENGE, failure.error)
+        assertTrue(repo.panels.first().isEmpty())
+    }
+
     private class Fixture(scope: TestScope, private val transport: HttpTransport) {
         var now = 10_000L
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)

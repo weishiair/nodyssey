@@ -30,4 +30,14 @@ class ProbeChartLinksTest {
         val points = listOf(ProbeChartPoint(0, null), ProbeChartPoint(10_000, 25.0), ProbeChartPoint(20_000, null))
         assertTrue(probeChartLinks(points, interval = 10_000).isEmpty())
     }
+
+    @Test
+    fun `low CPU peaks scale into readable bands instead of flatlining at 100 percent`() {
+        assertEquals(5.0, chartCeiling(1.2, ProbeChartMetric.CPU), 0.0)
+        assertEquals(10.0, chartCeiling(8.4, ProbeChartMetric.CPU), 0.0)
+        assertEquals(25.0, chartCeiling(19.0, ProbeChartMetric.CPU), 0.0)
+        assertEquals(50.0, chartCeiling(41.0, ProbeChartMetric.CPU), 0.0)
+        assertEquals(100.0, chartCeiling(73.0, ProbeChartMetric.CPU), 0.0)
+        assertEquals(200.0, chartCeiling(135.0, ProbeChartMetric.LATENCY), 0.0)
+    }
 }

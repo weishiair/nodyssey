@@ -24,12 +24,14 @@ import kotlin.uuid.Uuid
 enum class ProbeKind {
     KOMARI,
     MONITOR,
+    CFSM,
 }
 
 @Serializable
 enum class ProbeError {
     ADDRESS,
     ACCESS,
+    CHALLENGE,
     UNSUPPORTED,
     NETWORK,
     STORAGE,
@@ -53,7 +55,52 @@ data class ProbeNode(
     val downloadRate: Long?,
     val uploadRate: Long?,
     val latencies: List<ProbeLatency> = emptyList(),
-)
+    val weight: Int = 0,
+    val os: String? = null,
+    val cpuName: String? = null,
+    val cpuCores: Int? = null,
+    val virtualization: String? = null,
+    val arch: String? = null,
+    val swapUsed: Long? = null,
+    val swapTotal: Long? = null,
+    val netTotalIn: Long? = null,
+    val netTotalOut: Long? = null,
+    val load1: Double? = null,
+    val load5: Double? = null,
+    val load15: Double? = null,
+    val uptimeSeconds: Long? = null,
+    val processCount: Int? = null,
+    val connectionCount: Int? = null,
+    val trafficIn: Long? = null,
+    val trafficOut: Long? = null,
+    val tags: List<String> = emptyList(),
+    val remark: String? = null,
+    val plan: ProbePlan? = null,
+) {
+    val memoryPercent: Double?
+        get() = usagePercent(memoryUsed, memoryTotal)
+
+    val diskPercent: Double?
+        get() = usagePercent(diskUsed, diskTotal)
+
+    val swapPercent: Double?
+        get() = usagePercent(swapUsed, swapTotal)
+
+    val loadPercent: Double?
+        get() {
+            val current = load1 ?: return null
+            val cores = cpuCores?.takeIf { it > 0 } ?: return null
+            return current / cores * 100.0
+        }
+
+    val peakUsagePercent: Double?
+        get() = listOfNotNull(cpuPercent, memoryPercent, diskPercent).maxOrNull()
+
+    private fun usagePercent(used: Long?, total: Long?): Double? {
+        if (used == null || total == null || total <= 0L) return null
+        return (used.toDouble() / total * 100.0).coerceAtLeast(0.0)
+    }
+}
 
 @Serializable
 data class ProbeLatency(val target: String, val milliseconds: Int?, val lossPercent: Double?)
@@ -140,7 +187,8 @@ class DefaultProbeRepository(
         }
 
     private suspend fun fetch(origin: String, kind: ProbeKind): ProbeSnapshot = withContext(dispatchers.default) {
-        ProbeSnapshot(client.nodes(origin, kind), clock.nowMillis())
+        val now = clock.nowMillis()
+        ProbeSnapshot(client.nodes(origin, kind, now), now)
     }
 
     private suspend fun updatePanels(update: (List<ProbePanel>) -> List<ProbePanel>) = withContext(dispatchers.default) {
@@ -148,7 +196,7 @@ class DefaultProbeRepository(
             dataStore.edit { preferences ->
                 val current = preferences.readPanels()
                 val next = update(current)
-                if (next != current) preferences[PANELS] = Json.encodeToString(next)
+                if (next != current) preferences[PANELS] = storageJson.encodeToString(next)
             }
         } catch (_: IOException) {
             throw ProbeException(ProbeError.STORAGE)
@@ -157,9 +205,14 @@ class DefaultProbeRepository(
         }
     }
 
-    private fun Preferences.readPanels(): List<ProbePanel> = get(PANELS)?.let { Json.decodeFromString<List<ProbePanel>>(it) }.orEmpty()
+    private fun Preferences.readPanels(): List<ProbePanel> =
+        get(PANELS)?.let { storageJson.decodeFromString<List<ProbePanel>>(it) }.orEmpty()
 
     private companion object {
         val PANELS = stringPreferencesKey("panels")
+        val storageJson = Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+        }
     }
 }

@@ -14,6 +14,9 @@ import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -46,6 +49,7 @@ internal data class ProbeHistoryUiState(
 internal data class ProbeUiState(
     val panels: List<ProbePanel>? = null,
     val refreshing: Boolean = false,
+    val userRefreshing: Boolean = false,
     val storageError: Boolean = false,
     val editor: ProbeEditorState? = null,
     val monitorLatencies: List<ProbeLatency> = emptyList(),
@@ -70,15 +74,19 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     }
 
     fun refreshNow(panelId: String? = null, nodeId: String? = null) {
-        viewModelScope.launch { refresh(panelId, nodeId) }
+        viewModelScope.launch { refresh(panelId, nodeId, userInitiated = true) }
     }
 
-    suspend fun refresh(panelId: String? = null, nodeId: String? = null) {
+    suspend fun refresh(panelId: String? = null, nodeId: String? = null, userInitiated: Boolean = false) {
         if (!refreshMutex.tryLock()) return
         try {
             val panels = repository.panels.first().filter { panelId == null || it.id == panelId }
-            if (panels.isNotEmpty()) state.update { it.copy(refreshing = true) }
-            panels.forEach { repository.refresh(it) }
+            if (panels.isNotEmpty() || userInitiated) {
+                state.update { it.copy(refreshing = true, userRefreshing = userInitiated) }
+            }
+            coroutineScope {
+                panels.map { panel -> async { repository.refresh(panel) } }.awaitAll()
+            }
             if (nodeId != null && panels.any { it.kind == ProbeKind.MONITOR }) {
                 val panel = repository.panels.first().firstOrNull { it.id == panelId && it.kind == ProbeKind.MONITOR }
                 val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
@@ -89,7 +97,7 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
         } catch (_: ProbeException) {
             state.update { it.copy(storageError = true) }
         } finally {
-            state.update { it.copy(refreshing = false) }
+            state.update { it.copy(refreshing = false, userRefreshing = false) }
             refreshMutex.unlock()
         }
     }

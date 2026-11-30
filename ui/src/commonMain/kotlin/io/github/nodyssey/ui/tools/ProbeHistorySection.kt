@@ -1,25 +1,18 @@
 package io.github.nodyssey.ui.tools
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,33 +34,47 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
+import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeResourceRecord
-import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.probe_disk
 import io.github.nodyssey.ui.resources.probe_download
+import io.github.nodyssey.ui.resources.probe_history_avg
+import io.github.nodyssey.ui.resources.probe_history_drag_hint
 import io.github.nodyssey.ui.resources.probe_history_empty
 import io.github.nodyssey.ui.resources.probe_history_gap
-import io.github.nodyssey.ui.resources.probe_history_hours
 import io.github.nodyssey.ui.resources.probe_history_latency
+import io.github.nodyssey.ui.resources.probe_history_latency_unsupported
 import io.github.nodyssey.ui.resources.probe_history_one_sample
+import io.github.nodyssey.ui.resources.probe_history_peak
+import io.github.nodyssey.ui.resources.probe_history_range_short
 import io.github.nodyssey.ui.resources.probe_history_title
 import io.github.nodyssey.ui.resources.probe_memory
 import io.github.nodyssey.ui.resources.probe_upload
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.AdaptiveSegmentedTabRow
 import io.github.plaza.designsys.component.ChoiceSegments
+import io.github.plaza.designsys.component.LayerCard
+import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TabLabel
+import io.github.plaza.designsys.component.TonalTag
+import io.github.plaza.designsys.component.fadingEndEdge
+import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.floor
@@ -75,7 +82,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-private enum class ProbeChartMetric {
+internal enum class ProbeChartMetric {
     CPU,
     MEMORY,
     DISK,
@@ -90,123 +97,163 @@ internal fun ProbeHistorySection(
     node: ProbeNode,
     history: Map<ProbeHistoryKey, ProbeHistoryUiState>,
     revision: Int,
+    selectedMetric: ProbeChartMetric,
+    onSelectMetric: (ProbeChartMetric) -> Unit,
+    selectedLatencyTarget: String?,
+    onSelectLatencyTarget: (String?) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
 ) {
-    var range by rememberSaveable { mutableStateOf(ProbeHistoryRange.ONE_HOUR) }
-    var metric by rememberSaveable { mutableStateOf(ProbeChartMetric.CPU) }
-    var targetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var rangeName by rememberSaveable { mutableStateOf(ProbeHistoryRange.ONE_HOUR.name) }
+    val range = ProbeHistoryRange.entries.firstOrNull { it.name == rangeName } ?: ProbeHistoryRange.ONE_HOUR
     var retry by remember { mutableIntStateOf(0) }
-    val kind = if (metric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
+    val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
     val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind)
-    LaunchedEffect(key, revision, retry) { onLoad(panel, node, key, revision) }
+    val latencyUnsupported = selectedMetric == ProbeChartMetric.LATENCY && panel.kind == ProbeKind.CFSM
+
+    LaunchedEffect(key, revision, retry, latencyUnsupported) {
+        if (!latencyUnsupported) onLoad(panel, node, key, revision)
+    }
 
     val current = history[key]
     val layers = LocalPlazaLayers.current
-    Card(
+    val availableMetrics = remember(panel.kind) {
+        if (panel.kind == ProbeKind.CFSM) {
+            ProbeChartMetric.entries.filterNot { it == ProbeChartMetric.LATENCY }
+        } else {
+            ProbeChartMetric.entries
+        }
+    }
+
+    LayerCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = layers.card),
-        border = BorderStroke(1.dp, layers.cardBorder ?: layers.divider),
+        contentPadding = PaddingValues(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        Column(
-            modifier = Modifier.padding(Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                text = stringResource(Res.string.probe_history_title),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (current?.loading == true && current.data != null) {
+                PlazaSpinner(size = 16.dp, strokeWidth = 2.dp)
+            }
+        }
+
+        val metricScroll = rememberScrollState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fadingEndEdge(metricScroll, length = 32.dp)
+                .horizontalScroll(metricScroll),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            availableMetrics.forEach { option ->
+                val selected = selectedMetric == option
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectMetric(option) },
+                    label = { Text(probeChartMetricLabel(option), maxLines = 1) },
+                    shape = PlazaChipDefaults.shape,
+                    colors = PlazaChipDefaults.filterChipColors(inCard = true),
+                    border = PlazaChipDefaults.border(selected),
+                )
+            }
+        }
+
+        val periods = ProbeHistoryRange.entries.map { stringResource(Res.string.probe_history_range_short, it.hours) }
+        AdaptiveSegmentedTabRow(
+            tabs = periods.map { TabLabel(it) },
+            selectedIndex = range.ordinal,
+            onSelect = { rangeName = ProbeHistoryRange.entries[it].name },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            ChoiceSegments(periods, range.ordinal, onSelect = { rangeName = ProbeHistoryRange.entries[it].name })
+        }
+
+        if (latencyUnsupported) {
+            Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(Res.string.probe_history_latency_unsupported),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@LayerCard
+        }
+
+        val data = current?.data
+        val error = current?.error
+        if (error != null) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    stringResource(Res.string.probe_history_title),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                ProbeChartMenu(
-                    label = probeChartMetricLabel(metric),
-                    choices = ProbeChartMetric.entries.map { probeChartMetricLabel(it) },
-                    onSelect = { metric = ProbeChartMetric.entries[it] },
-                )
+                Box(Modifier.weight(1f)) { ProbeErrorText(error) }
+                TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.action_retry)) }
             }
-            val periods = ProbeHistoryRange.entries.map { stringResource(Res.string.probe_history_hours, it.hours) }
-            AdaptiveSegmentedTabRow(
-                tabs = periods.map { TabLabel(it) },
-                selectedIndex = range.ordinal,
-                onSelect = { range = ProbeHistoryRange.entries[it] },
-                modifier = Modifier.fillMaxWidth(),
+        }
+
+        if (data == null) {
+            Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
+                if (error == null) PlazaSpinner(size = 26.dp, strokeWidth = 2.5.dp)
+            }
+            return@LayerCard
+        }
+
+        val target = if (selectedMetric == ProbeChartMetric.LATENCY) {
+            data.latency.firstOrNull { it.name.equals(selectedLatencyTarget, ignoreCase = true) }
+                ?: data.latency.firstOrNull()
+        } else {
+            null
+        }
+        if (selectedMetric == ProbeChartMetric.LATENCY && data.latency.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                ChoiceSegments(periods, range.ordinal, onSelect = { range = ProbeHistoryRange.entries[it] })
-            }
-
-            val data = current?.data
-            val error = current?.error
-            if (error != null) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) { ProbeErrorText(error) }
-                    TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.action_retry)) }
-                }
-            }
-            if (data == null) {
-                Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
-                    if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
-                }
-                return@Column
-            }
-
-            val target = data.latency.firstOrNull { it.targetId == targetId } ?: data.latency.firstOrNull()
-            if (target != null) {
-                if (data.latency.size == 1) {
-                    Text(target.name, style = MaterialTheme.typography.labelLarge)
-                } else {
-                    ProbeChartMenu(
-                        label = target.name,
-                        choices = data.latency.map { it.name },
-                        onSelect = { targetId = data.latency[it].targetId },
+                data.latency.forEach { series ->
+                    val selected = series.targetId == target?.targetId
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectLatencyTarget(series.name) },
+                        label = { Text(series.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        shape = PlazaChipDefaults.shape,
+                        colors = PlazaChipDefaults.filterChipColors(inCard = true),
+                        border = PlazaChipDefaults.border(selected),
                     )
                 }
             }
-            val points = remember(data, target, metric) {
-                when (metric) {
-                    ProbeChartMetric.LATENCY ->
-                        target?.records.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
-
-                    else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(metric)) }
-                }
-            }
-            ProbeLineChart(
-                points = points,
-                start = data.endAt - range.hours * 3_600_000L,
-                end = data.endAt,
-                metric = metric,
-                interval = target?.intervalMillis ?: data.resourceIntervalMillis,
-                refreshing = current.loading,
-            )
         }
-    }
-}
 
-@Composable
-private fun ProbeChartMenu(label: String, choices: List<String>, onSelect: (Int) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilledTonalButton(onClick = { expanded = true }, modifier = Modifier.widthIn(max = 176.dp)) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            choices.forEachIndexed { index, choice ->
-                DropdownMenuItem(
-                    text = { Text(choice) },
-                    onClick = {
-                        expanded = false
-                        onSelect(index)
-                    },
-                )
+        val points = remember(data, target, selectedMetric) {
+            when (selectedMetric) {
+                ProbeChartMetric.LATENCY ->
+                    target?.records.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+
+                else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(selectedMetric)) }
             }
         }
+
+        ProbeLineChart(
+            points = points,
+            start = data.endAt - range.hours * 3_600_000L,
+            end = data.endAt,
+            metric = selectedMetric,
+            node = node,
+            interval = target?.intervalMillis ?: data.resourceIntervalMillis,
+            dimmed = node.online == false || panel.refreshError != null,
+            insetColor = layers.inset,
+        )
     }
 }
 
@@ -216,77 +263,172 @@ private fun ProbeLineChart(
     start: Long,
     end: Long,
     metric: ProbeChartMetric,
+    node: ProbeNode,
     interval: Long?,
-    refreshing: Boolean,
+    dimmed: Boolean,
+    insetColor: androidx.compose.ui.graphics.Color,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val layers = LocalPlazaLayers.current
+    val eink = LocalEinkMode.current
+    val haptic = LocalHapticFeedback.current
+
     val visible = remember(points, start, end) { points.filter { it.time in start..end } }
     val successful = remember(visible) { visible.filter { it.value != null } }
     if (successful.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
-            Text(stringResource(Res.string.probe_history_empty), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = stringResource(Res.string.probe_history_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
         }
         return
     }
+
     val latest = visible.last()
     var selected by remember(visible) { mutableStateOf<ProbeChartPoint?>(null) }
     val sample = selected ?: latest
+
+    val values = remember(successful) { successful.mapNotNull { it.value } }
+    val peak = remember(values) { values.maxOrNull() ?: 0.0 }
+    val average = remember(values) { if (values.isEmpty()) 0.0 else values.average() }
+
+    val lineTone = when (metric) {
+        ProbeChartMetric.CPU -> ProbeMetricTone.CPU
+        ProbeChartMetric.MEMORY -> ProbeMetricTone.MEMORY
+        ProbeChartMetric.DISK -> ProbeMetricTone.DISK
+        ProbeChartMetric.DOWNLOAD, ProbeChartMetric.UPLOAD -> ProbeMetricTone.NETWORK
+        ProbeChartMetric.LATENCY -> ProbeMetricTone.LATENCY
+    }
+    val samplePercent = when (metric) {
+        ProbeChartMetric.CPU -> sample.value
+
+        ProbeChartMetric.MEMORY -> sample.value?.let { used ->
+            node.memoryTotal?.takeIf { it > 0L }?.let { total -> used / total * 100.0 }
+        }
+
+        ProbeChartMetric.DISK -> sample.value?.let { used ->
+            node.diskTotal?.takeIf { it > 0L }?.let { total -> used / total * 100.0 }
+        }
+
+        else -> null
+    }
+    val lineColor = probeMetricColor(
+        tone = lineTone,
+        percent = if (metric == ProbeChartMetric.CPU || metric == ProbeChartMetric.MEMORY || metric == ProbeChartMetric.DISK) {
+            samplePercent
+        } else {
+            null
+        },
+        dimmed = dimmed,
+    )
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Bottom,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(sample.value?.let { chartValue(it, metric) } ?: "—", style = MaterialTheme.typography.headlineMedium)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                TimeFormat.absolute(sample.time),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = sample.value?.let { chartValue(it, metric) } ?: PROBE_EMPTY_METRIC,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = TABULAR_FIGURES,
+                ),
+                color = if (metric == ProbeChartMetric.LATENCY) {
+                    probeLatencyColor(sample.value?.roundToInt())
+                } else {
+                    probeUsageValueColor(samplePercent, dimmed = dimmed)
+                },
+                maxLines = 1,
+            )
+            Text(
+                text = buildString {
+                    append(TimeFormat.absolute(sample.time))
+                    if (samplePercent != null && (metric == ProbeChartMetric.MEMORY || metric == ProbeChartMetric.DISK)) {
+                        append(" · ")
+                        append(probePercentOneDecimal(samplePercent))
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-    }
-    val links = remember(visible, interval) { probeChartLinks(visible, interval) }
-    val ceiling = remember(successful, metric) {
-        val highest = successful.maxOf { requireNotNull(it.value) }
-        when {
-            metric == ProbeChartMetric.CPU -> 100.0
 
-            highest <= 0.0 -> 1.0
-
-            else -> {
-                val magnitude = 10.0.pow(floor(log10(highest)))
-                val scaled = highest / magnitude
-                when {
-                    scaled <= 1.0 -> magnitude
-                    scaled <= 2.0 -> 2 * magnitude
-                    scaled <= 5.0 -> 5 * magnitude
-                    else -> 10 * magnitude
-                }
-            }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TonalTag(
+                text = stringResource(Res.string.probe_history_peak, chartValue(peak, metric)),
+                containerColor = insetColor,
+                contentColor = scheme.onSurfaceVariant,
+            )
+            TonalTag(
+                text = stringResource(Res.string.probe_history_avg, chartValue(average, metric)),
+                containerColor = insetColor,
+                contentColor = scheme.onSurfaceVariant,
+            )
         }
     }
-    val color = MaterialTheme.colorScheme.primary
-    val grid = LocalPlazaLayers.current.divider
-    val axis = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val links = remember(visible, interval) { probeChartLinks(visible, interval) }
+    val ceiling = remember(peak, metric) { chartCeiling(peak, metric) }
+    val grid = layers.divider
+    val axis = scheme.onSurfaceVariant
+    val cardColor = layers.card
     val showBridges = metric == ProbeChartMetric.LATENCY
+    val span = (end - start).coerceAtLeast(1L)
+
+    fun nearestPoint(x: Float, width: Int): ProbeChartPoint? {
+        if (width <= 0 || visible.isEmpty()) return null
+        val timestamp = start + ((x / width).coerceIn(0f, 1f) * span).toLong()
+        return visible.minByOrNull { abs(it.time - timestamp) }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        // Material 3 has no time-series chart. Cache the plot geometry by data and size so a tap only redraws the cursor.
+        // Material 3 has no time-series chart. Cache plot geometry by data and size so scrubbing only redraws the cursor.
         Box(
-            Modifier.weight(1f).height(PlotHeight)
+            Modifier
+                .weight(1f)
+                .height(PlotHeight)
                 .pointerInput(visible, start, end) {
                     detectTapGestures { position ->
-                        val timestamp = start + ((position.x / size.width).coerceIn(0f, 1f) * (end - start)).toLong()
-                        selected = visible.minByOrNull { abs(it.time - timestamp) }
+                        val picked = nearestPoint(position.x, size.width)
+                        selected = if (picked == selected) null else picked
+                        if (picked != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
+                .pointerInput(visible, start, end) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { position ->
+                            val picked = nearestPoint(position.x, size.width)
+                            if (picked != null) {
+                                selected = picked
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val picked = nearestPoint(change.position.x, size.width)
+                            if (picked != null && picked != selected) {
+                                selected = picked
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                    )
+                }
                 .drawWithCache {
-                    val padding = 3.dp.toPx()
+                    val padding = 4.dp.toPx()
                     val bottom = size.height - padding
-                    fun xAt(time: Long) = (time - start).toDouble().div(end - start).toFloat() * size.width
+                    fun xAt(time: Long) = ((time - start).toDouble() / span).toFloat().coerceIn(0f, 1f) * size.width
                     fun yAt(value: Double) = bottom - (bottom - padding) * (value / ceiling).coerceIn(0.0, 1.0).toFloat()
+
                     val solids = Path()
                     val gaps = Path()
                     val shade = Path()
@@ -314,44 +456,114 @@ private fun ProbeLineChart(
                         joined.add(link.to)
                     }
                     val dots = successful.filterNot { it in joined }.map { Offset(xAt(it.time), yAt(requireNotNull(it.value))) }
-                    val stroke = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val dashedStroke = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
-                    val area = Brush.verticalGradient(listOf(color.copy(alpha = 0.20f), color.copy(alpha = 0.02f)))
+                    val stroke = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val dashedStroke = Stroke(
+                        1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                    )
+                    val gridStroke = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                    val area = Brush.verticalGradient(
+                        listOf(
+                            lineColor.copy(alpha = if (eink) 0f else 0.22f),
+                            lineColor.copy(alpha = 0.0f),
+                        ),
+                    )
                     onDrawBehind {
-                        for (y in listOf(padding, size.height / 2, bottom)) {
-                            drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                        }
-                        drawPath(shade, area)
-                        drawPath(solids, color, style = stroke)
-                        if (showBridges) drawPath(gaps, color.copy(alpha = 0.75f), style = dashedStroke)
-                        dots.forEach { drawCircle(color, 2.dp.toPx(), it) }
-                        selected?.let {
-                            val x = xAt(it.time)
-                            drawLine(color, Offset(x, padding), Offset(x, bottom), 1.dp.toPx(), alpha = 0.5f)
-                            it.value?.let { value -> drawCircle(color, 3.5.dp.toPx(), Offset(x, yAt(value))) }
+                        drawLine(grid, Offset(0f, padding), Offset(size.width, padding), 1.dp.toPx(), pathEffect = gridStroke)
+                        drawLine(grid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.dp.toPx(), pathEffect = gridStroke)
+                        drawLine(grid, Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+                        if (!eink) drawPath(shade, area)
+                        drawPath(solids, lineColor, style = stroke)
+                        if (showBridges) drawPath(gaps, lineColor.copy(alpha = 0.65f), style = dashedStroke)
+                        dots.forEach { drawCircle(lineColor, 2.2.dp.toPx(), it) }
+                        selected?.let { chosen ->
+                            val x = xAt(chosen.time)
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.55f),
+                                start = Offset(x, padding),
+                                end = Offset(x, bottom),
+                                strokeWidth = 1.2.dp.toPx(),
+                                pathEffect = gridStroke,
+                            )
+                            chosen.value?.let { value ->
+                                val center = Offset(x, yAt(value))
+                                drawCircle(cardColor, 5.5.dp.toPx(), center)
+                                drawCircle(lineColor, 3.6.dp.toPx(), center)
+                            }
                         }
                     }
                 },
         )
-        Column(Modifier.height(PlotHeight), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
-            Text(chartValue(ceiling, metric), style = MaterialTheme.typography.labelSmall, color = axis)
-            Text(chartValue(ceiling / 2, metric), style = MaterialTheme.typography.labelSmall, color = axis)
-            Text(chartValue(0.0, metric), style = MaterialTheme.typography.labelSmall, color = axis)
+        Column(
+            modifier = Modifier.height(PlotHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(
+                text = chartValue(ceiling, metric),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
+            Text(
+                text = chartValue(ceiling / 2.0, metric),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
+            Text(
+                text = chartValue(0.0, metric),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
         }
     }
+
     val from = TimeFormat.absolute(start)
     val to = TimeFormat.absolute(end)
     val sameDay = from.substringBefore(' ') == to.substringBefore(' ')
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(if (sameDay) TimeFormat.clock(start) else from.substringBeforeLast(':'), style = MaterialTheme.typography.labelSmall, color = axis)
-        Text(if (sameDay) TimeFormat.clock(end) else to.substringBeforeLast(':'), style = MaterialTheme.typography.labelSmall, color = axis)
+        Text(
+            text = if (sameDay) TimeFormat.clock(start) else from.substringBeforeLast(':'),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            color = axis,
+        )
+        Text(
+            text = if (sameDay) TimeFormat.clock(end) else to.substringBeforeLast(':'),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            color = axis,
+        )
     }
+
     val note = when {
         successful.size == 1 -> Res.string.probe_history_one_sample
         showBridges && links.any { it.acrossGap } -> Res.string.probe_history_gap
-        else -> null
+        else -> Res.string.probe_history_drag_hint
     }
-    note?.let { Text(stringResource(it), style = MaterialTheme.typography.labelSmall, color = axis) }
+    Text(
+        text = stringResource(note),
+        style = MaterialTheme.typography.labelSmall,
+        color = axis,
+    )
+}
+
+internal fun chartCeiling(peak: Double, metric: ProbeChartMetric): Double {
+    if (metric == ProbeChartMetric.CPU) {
+        return when {
+            peak <= 5.0 -> 5.0
+            peak <= 10.0 -> 10.0
+            peak <= 25.0 -> 25.0
+            peak <= 50.0 -> 50.0
+            else -> 100.0
+        }
+    }
+    if (peak <= 0.0) return 1.0
+    val magnitude = 10.0.pow(floor(log10(peak)))
+    val scaled = peak / magnitude
+    return when {
+        scaled <= 1.0 -> magnitude
+        scaled <= 2.0 -> 2.0 * magnitude
+        scaled <= 5.0 -> 5.0 * magnitude
+        else -> 10.0 * magnitude
+    }
 }
 
 private fun ProbeResourceRecord.valueFor(metric: ProbeChartMetric): Double? = when (metric) {
@@ -364,9 +576,9 @@ private fun ProbeResourceRecord.valueFor(metric: ProbeChartMetric): Double? = wh
 }
 
 private fun chartValue(value: Double, metric: ProbeChartMetric): String = when (metric) {
-    ProbeChartMetric.CPU -> "${value.roundToInt()}%"
-    ProbeChartMetric.MEMORY, ProbeChartMetric.DISK -> formatBytes(value.toLong())
-    ProbeChartMetric.DOWNLOAD, ProbeChartMetric.UPLOAD -> "${formatBytes(value.toLong())}/s"
+    ProbeChartMetric.CPU -> probePercentOneDecimal(value)
+    ProbeChartMetric.MEMORY, ProbeChartMetric.DISK -> probeCompactBytes(value.toLong())
+    ProbeChartMetric.DOWNLOAD, ProbeChartMetric.UPLOAD -> "${probeCompactBytes(value.toLong())}/s"
     ProbeChartMetric.LATENCY -> "${value.roundToInt()} ms"
 }
 
@@ -380,4 +592,4 @@ private fun probeChartMetricLabel(metric: ProbeChartMetric): String = when (metr
     ProbeChartMetric.LATENCY -> stringResource(Res.string.probe_history_latency)
 }
 
-private val PlotHeight = 158.dp
+private val PlotHeight = 164.dp
