@@ -84,6 +84,7 @@ internal fun AccountMessageSnackbar(
     onSignIn: (() -> Unit)? = null,
     onVerify: ((String) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
     onOpenExternalBrowser: ((String) -> Unit)? = null,
 ) {
     val text = message?.let { accountMessageText(it) }
@@ -94,6 +95,7 @@ internal fun AccountMessageSnackbar(
             onVerify = onVerify,
             onSignIn = onSignIn,
             onRetry = onRetry,
+            onOpenBrowser = onOpenBrowser,
             onOpenExternalBrowser = onOpenExternalBrowser,
         )
     }
@@ -103,7 +105,7 @@ internal fun AccountMessageSnackbar(
             snackbarHostState.showSnackbar(
                 message = text,
                 actionLabel = action?.label,
-                duration = error?.let { snackbarDuration(it) } ?: SnackbarDuration.Short,
+                duration = error?.let { snackbarDuration(it, hasAction = action != null) } ?: SnackbarDuration.Short,
             )
         onShown()
         if (result == SnackbarResult.ActionPerformed) action?.onClick?.invoke()

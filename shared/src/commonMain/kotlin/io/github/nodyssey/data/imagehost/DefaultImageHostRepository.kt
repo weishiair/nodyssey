@@ -67,7 +67,13 @@ class DefaultImageHostRepository(
         checkCurrent()
         val config = ImageHostConfig(provider = ImageHostProvider.NODE_IMAGE, token = apiKey)
         settings.save(config)
-        settings.select(ImageHostProvider.NODE_IMAGE)
+        // Only switch the active host if the new credential actually persisted (for example, a
+        // refusing Android Keystore leaves existing credentials untouched rather than overwriting
+        // them with blank).
+        val persisted = settings.config(ImageHostProvider.NODE_IMAGE).first()
+        if (persisted.secret == config.secret.trim()) {
+            settings.select(ImageHostProvider.NODE_IMAGE)
+        }
         return config
     }
 

@@ -433,6 +433,35 @@ class ImageHostViewModelTest {
             assertTrue(repository.deleted.isEmpty())
         }
 
+    @Test
+    fun `a refusing key store during NodeImage sync keeps the previous working key and images intact`() =
+        runTest(dispatcher) {
+            val rotatedKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+            val existingImage = item("kept")
+            repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+            repository.images = listOf(existingImage)
+            repository.autoConnectSupported = true
+            repository.autoConnectKey = rotatedKey
+            val viewModel = ImageHostViewModel(
+                repository = repository,
+                sessionRepository = fakeSession(signedIn = true),
+                profileRepository = fakeProfile(uid = 42L),
+                site = Site.NODESEEK,
+            )
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.connectNodeImage()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue("existing working key must remain connected", state.connected)
+            assertEquals("0123……cdef", state.credentialMask)
+            assertEquals(listOf(existingImage), state.images)
+            assertEquals(KEY, repository.config(ImageHostProvider.NODE_IMAGE).first().token)
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
     private fun fakeSession(signedIn: Boolean): SessionRepository {
         val store = object : SessionCookieStore {
             override fun cookieHeader(url: String): String? = if (signedIn) "session=abc" else null
@@ -490,7 +519,9 @@ private class FakeImageHostRepository : ImageHostRepository {
         checkCurrent()
         val config = ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = autoConnectKey)
         save(config)
-        select(ImageHostProvider.NODE_IMAGE)
+        if (config(ImageHostProvider.NODE_IMAGE).first().secret == config.secret.trim()) {
+            select(ImageHostProvider.NODE_IMAGE)
+        }
         return config
     }
 
@@ -512,16 +543,11 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     override suspend fun save(config: ImageHostConfig) {
         saved += config
-        // A platform key store that refuses to encrypt keeps nothing rather than storing the
-        // credential in the clear, which is what `DataStoreImageHostSettings.putSecret` does with a
-        // null from the cipher. The screen has no other way of hearing about it.
-        store(
-            if (keyStoreRefuses) {
-                config.copy(token = "", custom = config.custom.copy(headerValue = "", formFields = ""))
-            } else {
-                config
-            },
-        )
+        // Mirrors `DataStoreImageHostSettings.save`: when the key store refuses to encrypt a
+        // non-blank secret, the write is aborted so an empty store stays empty while an already
+        // stored working credential survives untouched.
+        if (keyStoreRefuses && config.secret.isNotBlank()) return
+        store(config)
     }
 
     /**

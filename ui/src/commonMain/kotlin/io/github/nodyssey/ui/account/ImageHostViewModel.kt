@@ -139,15 +139,14 @@ class ImageHostViewModel(
                     _uiState.update { it.copy(isConnectingNodeImage = false) }
                     return@onSuccess
                 }
-                if (config.secret.isNotBlank() &&
-                    repository.config(ImageHostProvider.NODE_IMAGE).first().secret.isBlank()
-                ) {
-                    storedToken = ""
+                val persisted = repository.config(ImageHostProvider.NODE_IMAGE).first()
+                if (config.secret.isNotBlank() && persisted.secret != config.secret.trim()) {
+                    storedToken = persisted.token
                     _uiState.update {
                         it.copy(
                             isConnectingNodeImage = false,
-                            connected = false,
-                            credentialMask = null,
+                            connected = persisted.isConfigured,
+                            credentialMask = persisted.secret.mask(),
                             problem = null,
                             deleting = null,
                             message = AccountMessage.Info(Res.string.imagehost_key_not_stored),
@@ -203,18 +202,33 @@ class ImageHostViewModel(
             repository.save(config)
             // Read the credential back rather than assume the write took. A secret goes to disk
             // through the Android Keystore (iOS stores it as typed, out of backup), and a
-            // device that refuses to encrypt stores *nothing* rather than the credential in the
-            // clear (see `DataStoreImageHostSettings.putSecret`, and the test that pins it). That
+            // device that refuses to encrypt refuses the write rather than storing the credential
+            // in the clear (see `DataStoreImageHostSettings.save`, and the tests that pin it). That
             // refusal has no other way of being noticed: without this check the screen answers 已保存,
-            // shows a fingerprint of a credential that never landed, and the next visit says 未连接
-            // with an empty field — which is indistinguishable, from the outside, from a save button
-            // that does nothing.
-            if (config.secret.isNotBlank() && repository.config(config.provider).first().secret.isBlank()) {
-                storedToken = ""
+            // shows a fingerprint of a credential that never landed, and the next visit either says
+            // 未连接 or keeps an older key.
+            val persisted = repository.config(config.provider).first()
+            val secretRejected =
+                (config.secret.isNotBlank() && persisted.secret != config.secret.trim()) ||
+                    (
+                        config.provider == ImageHostProvider.CUSTOM &&
+                            (
+                                (
+                                    config.custom.headerValue.isNotBlank() &&
+                                        persisted.custom.headerValue != config.custom.headerValue.trim()
+                                    ) ||
+                                    (
+                                        config.custom.formFields.isNotBlank() &&
+                                            persisted.custom.formFields != config.custom.formFields.trim()
+                                        )
+                                )
+                        )
+            if (secretRejected) {
+                storedToken = persisted.token
                 _uiState.update {
                     it.copy(
-                        connected = false,
-                        credentialMask = null,
+                        connected = persisted.isConfigured,
+                        credentialMask = persisted.secret.mask(),
                         problem = null,
                         deleting = null,
                         message = AccountMessage.Info(Res.string.imagehost_key_not_stored),

@@ -104,7 +104,7 @@ class NodeImageAuthorizationTest {
             Triple(401, "{}", SiteError.LoginRequired),
             Triple(302, "", SiteError.LoginRequired),
             Triple(200, """{"success":false,"message":"login required"}""", SiteError.LoginRequired),
-            Triple(468, "<html>verification</html>", SiteError.SecurityCheck(NodeImageSite.NODESEEK_CONNECT_URL)),
+            Triple(468, "<html>verification</html>", SiteError.SecurityCheck(NodeImageSite.NODESEEK_AUTHORIZATION_CHALLENGE)),
             Triple(
                 403,
                 """<html><title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/h/g"></script></html>""",
@@ -227,6 +227,43 @@ class NodeImageAuthorizationTest {
         }
         assertEquals("", settings.config(ImageHostProvider.NODE_IMAGE).first().token)
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun `refused key persistence keeps existing key and does not switch selected host`() = runTest {
+        val oldKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        val forum = ScriptedTransport { req -> HttpResponse(200, req.url, emptyMap(), GRANT_BODY) }
+        val nodeImage = ScriptedTransport { req ->
+            when (req.url) {
+                VERIFY_URL -> HttpResponse(200, req.url, emptyMap(), """{"success":true}""")
+                STATUS_URL -> HttpResponse(200, req.url, emptyMap(), """{"isAuthenticated":true,"userId":42}""")
+                KEY_URL -> HttpResponse(200, req.url, emptyMap(), """{"api_key":"$VALID_KEY"}""")
+                else -> error("unexpected")
+            }
+        }
+        val base = FakeImageHostSettings(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = oldKey)).apply {
+            select(ImageHostProvider.SMMS)
+        }
+        val refusingSettings = object : ImageHostSettings by base {
+            override suspend fun save(config: ImageHostConfig) = Unit
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = DefaultImageHostRepository(
+            settings = refusingSettings,
+            http = nodeImage,
+            dispatchers = AppDispatchers(dispatcher, dispatcher),
+            forumAuthorizationHttp = forum,
+            createNodeImageAuthSession = {
+                object : NodeImageAuthSession {
+                    override val http: HttpTransport = nodeImage
+                }
+            },
+        )
+
+        repository.connectNodeImage(expectedUid = 42L)
+
+        assertEquals(oldKey, refusingSettings.config(ImageHostProvider.NODE_IMAGE).first().token)
+        assertEquals(ImageHostProvider.SMMS, refusingSettings.selected.first())
     }
 }
 

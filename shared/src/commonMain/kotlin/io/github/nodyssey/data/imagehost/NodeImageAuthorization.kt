@@ -121,7 +121,11 @@ internal class NodeImageAuthorization(
         val markers = NodeSeekSite.CONFIG.markers
         val cfMitigated = response.header("cf-mitigated")
         if (response.code == 468 || isSiteSecurityCheckAnswer(response.code, response.body, cfMitigated, markers)) {
-            throw SiteException(SiteError.SecurityCheck(NodeImageSite.NODESEEK_CONNECT_URL))
+            // Pass the refused API URL rather than `/connect?target=NodeImage`: the connect route
+            // expects a popup `window.opener` and cannot finish standalone web auth, while an API
+            // URL lets `SiteError.SecurityCheck.webViewUrl` fall back to the forum's readable home
+            // page so the reader can clear the security check and retry one-tap sync.
+            throw SiteException(SiteError.SecurityCheck(NodeImageSite.NODESEEK_AUTHORIZATION_CHALLENGE))
         }
         if (isChallengeAnswer(response.code, response.body, cfMitigated, markers)) {
             throw SiteException(SiteError.Cloudflare(NodeImageSite.NODESEEK_CONNECT_URL))

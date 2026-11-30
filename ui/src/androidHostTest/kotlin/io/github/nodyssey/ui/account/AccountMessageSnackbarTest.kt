@@ -1,6 +1,7 @@
 package io.github.nodyssey.ui.account
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
@@ -8,6 +9,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import io.github.nodyssey.core.NodeImageSite
+import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertEquals
@@ -37,12 +41,14 @@ class AccountMessageSnackbarTest {
 
     private var verifiedUrl: String? = null
     private var verified = false
+    private var browserUrl: String? = null
     private var signedIn = false
     private var retried = false
 
     private fun setMessage(
         message: AccountMessage?,
         onRetry: (() -> Unit)? = null,
+        onOpenBrowser: ((String) -> Unit)? = null,
     ) {
         composeRule.setContent {
             PlazaTheme {
@@ -61,6 +67,7 @@ class AccountMessageSnackbarTest {
                             verified = true
                         },
                         onRetry = onRetry,
+                        onOpenBrowser = onOpenBrowser,
                     )
                 }
             }
@@ -98,19 +105,33 @@ class AccountMessageSnackbarTest {
     }
 
     @Test
-    fun `a site security check offers opening the web page on Android instead of retrying`() {
-        val url = "https://www.nodeseek.com/connect?target=NodeImage"
+    fun `a site security check opens the readable forum page via onOpenBrowser instead of onVerify or retry`() {
         setMessage(
-            AccountMessage.Failure(SiteError.SecurityCheck(url)),
+            AccountMessage.Failure(SiteError.SecurityCheck(NodeImageSite.NODESEEK_AUTHORIZATION_CHALLENGE)),
             onRetry = { retried = true },
+            onOpenBrowser = { browserUrl = it },
         )
 
         composeRule.onNodeWithText("论坛正在进行安全检查").assertIsDisplayed()
         composeRule.onNodeWithText("重试").assertDoesNotExist()
         composeRule.onNodeWithText("在网页中打开").performClick()
 
-        assertTrue(verified)
-        assertEquals(url, verifiedUrl)
+        assertEquals(NodeSeekSite.BASE_URL, browserUrl)
+        assertFalse(verified)
         assertFalse(retried)
+    }
+
+    @Test
+    fun `a site security check without recovery callbacks shows no action button and uses short duration`() {
+        val error = SiteError.SecurityCheck(NodeImageSite.NODESEEK_AUTHORIZATION_CHALLENGE)
+        assertEquals(SnackbarDuration.Short, snackbarDuration(error, hasAction = false))
+        assertEquals(SnackbarDuration.Indefinite, snackbarDuration(error, hasAction = true))
+
+        setMessage(AccountMessage.Failure(error))
+
+        composeRule.onNodeWithText("论坛正在进行安全检查").assertIsDisplayed()
+        composeRule.onNodeWithText("在网页中打开").assertDoesNotExist()
+        composeRule.onNodeWithText("去验证").assertDoesNotExist()
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
     }
 }

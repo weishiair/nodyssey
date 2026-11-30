@@ -189,18 +189,20 @@ fun ImageHostRoute(
     modifier: Modifier = Modifier,
     onSignIn: () -> Unit = {},
     onVerify: (String) -> Unit = {},
+    onOpenBrowser: ((String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     // One-tap NodeImage authorization talks to NodeSeek's cAuth endpoint, so a forum sign-in wall
-    // or challenge can surface here as a [SiteError] and offer 去登录 / 去验证; third-party host
-    // errors remain [AccountMessage.Info] with no forum recovery button.
+    // or challenge can surface here as a [SiteError] and offer 去登录 / 去验证 / 在网页中打开;
+    // third-party host errors remain [AccountMessage.Info] with no forum recovery button.
     AccountMessageSnackbar(
         message = state.message,
         snackbarHostState = snackbarHostState,
         onShown = viewModel::consumeMessage,
         onSignIn = onSignIn,
         onVerify = onVerify,
+        onOpenBrowser = onOpenBrowser,
         onOpenExternalBrowser = onOpenUrl,
         onRetry = if (state.provider == ImageHostProvider.NODE_IMAGE && state.supportsAutoConnect) {
             viewModel::connectNodeImage

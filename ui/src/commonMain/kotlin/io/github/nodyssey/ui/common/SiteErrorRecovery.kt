@@ -70,6 +70,8 @@ fun siteErrorRecovery(
     onVerify: ((String) -> Unit)? = null,
     onSignIn: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    /** Opens a readable forum page in a regular WebView (`WebViewGoal.MANAGE`) for [SiteError.SecurityCheck]. */
+    onOpenBrowser: ((String) -> Unit)? = null,
     onOpenExternalBrowser: ((String) -> Unit)? = null,
 ): StatusAction? {
     val verify = stringResource(Res.string.action_verify)
@@ -97,9 +99,12 @@ fun siteErrorRecovery(
         SiteError.QueryTooShort,
         -> null
 
+        // The site's own security check does not issue `cf_clearance`, so it must not open
+        // `WebViewGoal.CHALLENGE` (`onVerify`) — use a regular `WebViewGoal.MANAGE` page on Android
+        // (`onOpenBrowser`) or the external browser on iOS (`onOpenExternalBrowser`).
         is SiteError.SecurityCheck ->
             if (embeddedWebViewPassesSiteSecurityCheck) {
-                onVerify?.let { open -> StatusAction(openInBrowser) { open(error.webViewUrl(NodeSeekSite.BASE_URL)) } }
+                onOpenBrowser?.let { open -> StatusAction(openInBrowser) { open(error.webViewUrl(NodeSeekSite.BASE_URL)) } }
             } else {
                 onOpenExternalBrowser?.let { open ->
                     StatusAction(openInExternalBrowser) { open(error.externalBrowserUrl(NodeSeekSite.BASE_URL)) }
@@ -134,16 +139,27 @@ fun SiteErrorSnackbar(
     onVerify: ((String) -> Unit)? = null,
     onSignIn: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
+    onOpenExternalBrowser: ((String) -> Unit)? = null,
 ) {
     val fallback = error?.shortMessage()
-    val action = error?.let { siteErrorRecovery(it, onVerify, onSignIn, onRetry) }
+    val action = error?.let {
+        siteErrorRecovery(
+            error = it,
+            onVerify = onVerify,
+            onSignIn = onSignIn,
+            onRetry = onRetry,
+            onOpenBrowser = onOpenBrowser,
+            onOpenExternalBrowser = onOpenExternalBrowser,
+        )
+    }
     LaunchedEffect(error, detail) {
         if (error == null) return@LaunchedEffect
         val result =
             snackbarHostState.showSnackbar(
                 message = detail?.takeIf { it.isNotBlank() } ?: fallback.orEmpty(),
                 actionLabel = action?.label,
-                duration = snackbarDuration(error),
+                duration = snackbarDuration(error, hasAction = action != null),
             )
         onShown()
         if (result == SnackbarResult.ActionPerformed) action?.onClick?.invoke()
@@ -153,14 +169,21 @@ fun SiteErrorSnackbar(
 /**
  * How long a failure stays on screen.
  *
- * The two walls that need a human wait for one: a snackbar that times out takes the only control
- * that clears the wall with it, and the reader is back to a list that will not move with nothing to
- * press. Everything else is a passing failure and says so briefly.
+ * The walls that need a human wait for one only when the snackbar actually offers a button to act
+ * on: an indefinite snackbar with no action button cannot be acted on and stays stuck on screen.
+ * Everything else is a passing failure and says so briefly.
  */
-internal fun snackbarDuration(error: SiteError): SnackbarDuration =
-    when (error) {
-        is SiteError.Cloudflare, is SiteError.SecurityCheck, SiteError.LoginRequired, SiteError.SessionUnrecognised ->
-            SnackbarDuration.Indefinite
+internal fun snackbarDuration(
+    error: SiteError,
+    hasAction: Boolean,
+): SnackbarDuration =
+    if (!hasAction) {
+        SnackbarDuration.Short
+    } else {
+        when (error) {
+            is SiteError.Cloudflare, is SiteError.SecurityCheck, SiteError.LoginRequired, SiteError.SessionUnrecognised ->
+                SnackbarDuration.Indefinite
 
-        else -> SnackbarDuration.Short
+            else -> SnackbarDuration.Short
+        }
     }

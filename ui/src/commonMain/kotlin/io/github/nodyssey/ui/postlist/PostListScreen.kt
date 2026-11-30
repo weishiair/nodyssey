@@ -614,7 +614,7 @@ fun PostListScreen(
             snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = staleRefreshAction?.label,
-                duration = snackbarDuration(error),
+                duration = snackbarDuration(error, hasAction = staleRefreshAction != null),
             )
         if (result == SnackbarResult.ActionPerformed) staleRefreshAction?.onClick?.invoke()
     }
