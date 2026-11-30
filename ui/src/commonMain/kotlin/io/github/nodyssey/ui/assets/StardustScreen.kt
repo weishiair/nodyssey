@@ -130,9 +130,9 @@ fun StardustRoute(
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge on the ledger, then comes back to the transfer form. */
     onVerify: (String) -> Unit,
+    modifier: Modifier = Modifier,
     /** The member's own ledger page — null until the profile answers who they are. */
     webPageUrl: String? = null,
-    modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -221,13 +221,13 @@ fun StardustScreen(
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge on the ledger; see [StardustRoute] for why it is its own. */
     onVerify: (String) -> Unit,
-    webPageUrl: String? = null,
     onOpenTransfer: () -> Unit,
     onDismissTransfer: () -> Unit,
     onRequestConfirm: () -> Unit,
     onDismissConfirm: () -> Unit,
     onConfirmTransfer: () -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val rows = entries.collectAsLazyPagingItems()
     // Collapsed to start with: when there are no rows yet, the balance card and a full-height status
@@ -340,11 +340,11 @@ private fun StardustLedger(
     state: StardustUiState,
     rows: LazyPagingItems<StardustEntry>,
     onRetry: () -> Unit,
-    webPageUrl: String? = null,
     onOpenBrowser: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val refresh = rows.loadState.refresh
     // The profile error comes first because it is upstream of everything: without a uid the ledger was

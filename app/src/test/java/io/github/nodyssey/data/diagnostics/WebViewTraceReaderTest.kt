@@ -2,6 +2,7 @@ package io.github.nodyssey.data.diagnostics
 
 import android.app.Application
 import android.content.Context
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.ui.login.WebViewNetworkState
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowWebView
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -79,6 +81,23 @@ class WebViewTraceReaderTest {
         assertEquals(listOf(webView), TraceRecordingWebView.requests)
     }
 
+    @Test
+    fun `a lost renderer destroys the web view and reports the trace is unavailable`() = runTest(dispatcher) {
+        networkState.value = WebViewNetworkState.Ready
+        val probe = async { reader.read(TRACE_URL) }
+        runCurrent()
+        val webView = TraceRecordingWebView.requests.single()
+        val detail = object : RenderProcessGoneDetail() {
+            override fun didCrash(): Boolean = true
+
+            override fun rendererPriorityAtExit(): Int = WebView.RENDERER_PRIORITY_BOUND
+        }
+
+        assertTrue(webView.webViewClient.onRenderProcessGone(webView.view, detail))
+        assertTrue(webView.wasDestroyCalled())
+        assertEquals(EgressRead.Failed(EgressFailure.UNAVAILABLE), probe.await())
+    }
+
     private companion object {
         const val TRACE_URL = "https://example.test/cdn-cgi/trace"
     }
@@ -86,6 +105,10 @@ class WebViewTraceReaderTest {
 
 @Implements(WebView::class)
 class TraceRecordingWebView : ShadowWebView() {
+    @RealObject
+    lateinit var view: WebView
+        private set
+
     @Implementation
     override fun loadUrl(url: String) {
         super.loadUrl(url)

@@ -2,6 +2,7 @@ package io.github.nodyssey.data.diagnostics
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -58,20 +59,20 @@ internal class WebViewTraceReader(
             var webView: WebView? = null
             var settled = false
 
-            fun finish(result: EgressRead) {
+            fun finish(result: EgressRead, rendererGone: Boolean = false) {
                 if (settled) return
                 settled = true
                 webView?.let { view ->
-                    view.stopLoading()
+                    if (!rendererGone) view.stopLoading()
                     view.destroy()
                 }
                 webView = null
                 if (continuation.isActive) continuation.resume(result)
             }
 
-            webView = try {
+            try {
                 @SuppressLint("SetJavaScriptEnabled")
-                WebView(context.applicationContext).apply {
+                WebView(context.applicationContext).also { webView = it }.apply {
                     settings.javaScriptEnabled = true
                     // A trace served out of a cache describes nothing about the network it never
                     // touched — same rule the probes force.
@@ -80,6 +81,11 @@ internal class WebViewTraceReader(
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     webViewClient = object : WebViewClient() {
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            finish(EgressRead.Failed(EgressFailure.UNAVAILABLE), rendererGone = true)
+                            return true
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             // Nothing leaves the address the read asked for: a redirect or a script
                             // navigating elsewhere is not a trace, whatever it renders.
@@ -131,7 +137,6 @@ internal class WebViewTraceReader(
                 // A device with no usable WebView at all — the read cannot happen here, which is a
                 // different answer from the read failing.
                 finish(EgressRead.Failed(EgressFailure.UNAVAILABLE))
-                null
             }
 
             continuation.invokeOnCancellation {
