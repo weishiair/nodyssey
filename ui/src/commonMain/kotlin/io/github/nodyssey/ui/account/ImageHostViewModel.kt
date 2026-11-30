@@ -64,7 +64,7 @@ class ImageHostViewModel(
     private val site: Site = ActiveSite.current,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
-        ImageHostUiState(supportsAutoConnect = repository.supportsNodeImageAutoConnect),
+        ImageHostUiState(supportsAutoConnect = site == Site.NODESEEK && repository.supportsNodeImageAutoConnect),
     )
     val uiState: StateFlow<ImageHostUiState> = _uiState.asStateFlow()
 
@@ -105,16 +105,15 @@ class ImageHostViewModel(
 
     fun connectNodeImage() {
         val state = _uiState.value
-        if (state.provider != ImageHostProvider.NODE_IMAGE || !state.supportsAutoConnect || state.isConnectingNodeImage) {
+        if (site != Site.NODESEEK || state.provider != ImageHostProvider.NODE_IMAGE || !state.supportsAutoConnect || state.isConnectingNodeImage) {
             return
         }
-        if (site == Site.NODESEEK && sessionRepository != null && !sessionRepository.state.value.isSignedIn) {
+        if (sessionRepository != null && !sessionRepository.state.value.isSignedIn) {
             _uiState.update { it.copy(message = AccountMessage.Failure(SiteError.LoginRequired)) }
             return
         }
         val startState = sessionRepository?.state?.value
         val startRevision = sessionRepository?.accountRevision
-        val expectedUid = if (site == Site.NODESEEK) profileRepository?.selfUid?.value else null
         val checkCurrent: () -> Unit = {
             if (sessionRepository != null && startState != null && startRevision != null) {
                 val now = sessionRepository.state.value
@@ -128,8 +127,10 @@ class ImageHostViewModel(
         }
         connectJob?.cancel()
         connectJob = viewModelScope.launch {
-            _uiState.update { it.copy(isConnectingNodeImage = true, problem = null) }
+            _uiState.update { it.copy(isConnectingNodeImage = true, problem = null, deleting = null) }
             runCatchingExceptCancellation {
+                val expectedUid = profileRepository?.let { it.selfUid.value ?: it.profile().uid }
+                checkCurrent()
                 val config = repository.connectNodeImage(expectedUid = expectedUid, checkCurrent = checkCurrent)
                 checkCurrent()
                 config
@@ -148,6 +149,7 @@ class ImageHostViewModel(
                             connected = false,
                             credentialMask = null,
                             problem = null,
+                            deleting = null,
                             message = AccountMessage.Info(Res.string.imagehost_key_not_stored),
                         )
                     }
@@ -163,6 +165,9 @@ class ImageHostViewModel(
                         credentialMask = config.secret.mask(),
                         siteUrlInput = config.siteUrl,
                         problem = null,
+                        deleting = null,
+                        images = emptyList(),
+                        imagesError = null,
                     )
                 }
                 refresh(announceMessage = Res.string.imagehost_connected_notice)
@@ -211,6 +216,7 @@ class ImageHostViewModel(
                         connected = false,
                         credentialMask = null,
                         problem = null,
+                        deleting = null,
                         message = AccountMessage.Info(Res.string.imagehost_key_not_stored),
                     )
                 }
@@ -225,6 +231,9 @@ class ImageHostViewModel(
                     credentialMask = config.secret.mask(),
                     siteUrlInput = config.siteUrl,
                     problem = null,
+                    deleting = null,
+                    images = emptyList(),
+                    imagesError = null,
                 )
             }
             refresh(announceMessage = Res.string.imagehost_key_saved)
@@ -260,6 +269,7 @@ class ImageHostViewModel(
                     images = emptyList(),
                     isLoadingImages = false,
                     imagesError = ImageHostError.NotConfigured,
+                    deleting = null,
                     message = AccountMessage.Info(Res.string.imagehost_key_cleared),
                 )
             }
@@ -316,11 +326,15 @@ class ImageHostViewModel(
         }
     }
 
-    fun requestDelete(item: HostedImage) = _uiState.update { it.copy(deleting = item) }
+    fun requestDelete(item: HostedImage) {
+        if (_uiState.value.isConnectingNodeImage) return
+        _uiState.update { it.copy(deleting = item) }
+    }
 
     fun dismissDelete() = _uiState.update { it.copy(deleting = null) }
 
     fun confirmDelete() {
+        if (_uiState.value.isConnectingNodeImage) return
         val target = _uiState.value.deleting ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(deleting = null) }
@@ -360,6 +374,7 @@ class ImageHostViewModel(
                 credentialMask = config.secret.mask(),
                 custom = config.custom,
                 problem = null,
+                deleting = null,
                 images = emptyList(),
                 imagesError = null,
             )

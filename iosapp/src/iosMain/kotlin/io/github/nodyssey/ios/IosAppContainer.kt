@@ -4,6 +4,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.Site
 import io.github.nodyssey.core.net.DynamicSignTransport
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.data.AppCacheStore
@@ -133,6 +134,8 @@ import io.github.plaza.core.net.CookieScrubbingTransport
 import io.github.plaza.core.net.EncryptedNameResolution
 import io.github.plaza.core.net.EncryptedResolver
 import io.github.plaza.core.net.HttpRequest
+import io.github.plaza.core.net.HttpResponse
+import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.NSUrlSessionTransport
 import io.github.plaza.core.net.ProxiedUrlSession
 import io.github.plaza.core.net.ProxyRoute
@@ -142,6 +145,7 @@ import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.SiteHtmlClient
+import io.github.plaza.core.net.UploadProgress
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.core.net.WebUrl
 import io.github.plaza.core.net.appleEphemeralUrlSession
@@ -651,52 +655,63 @@ class IosAppContainer(
         )
     }
 
-    private val forumAuthorizationSession by lazy {
-        ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.FORUM)) { proxy ->
-            appleUrlSession(
-                userAgent = userAgent.value,
-                acceptLanguage = acceptLanguage,
-                referer = "${NodeSeekSite.BASE_URL}/",
-                proxy = proxy,
-                followRedirects = false,
-            )
-        }
-    }
-
     private val forumAuthorizationTransport by lazy {
+        val noRedirectFallback = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                val proxy = proxyRoute(ProxyClientKind.FORUM).first()
+                val session = appleUrlSession(
+                    userAgent = userAgent.value,
+                    acceptLanguage = acceptLanguage,
+                    referer = "${NodeSeekSite.BASE_URL}/",
+                    proxy = proxy,
+                    followRedirects = false,
+                )
+                return try {
+                    NSUrlSessionTransport { session }.execute(request, onUploadProgress)
+                } finally {
+                    session.finishTasksAndInvalidate()
+                }
+            }
+        }
         val encryptedNoRedirect = AppleEchTransport(
-            fallback = NSUrlSessionTransport { forumAuthorizationSession.current },
+            fallback = noRedirectFallback,
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
             userAgent = userAgent.value,
             acceptLanguage = acceptLanguage,
             referer = "${NodeSeekSite.BASE_URL}/",
             sessionCookies = sessionCookies,
-            byteSession = { forumAuthorizationSession.current },
+            byteSession = { forumSession.current },
             followRedirects = false,
         )
         accountRequests.guard(CookieScrubbingTransport(encryptedNoRedirect, sessionCookies))
     }
 
     override val imageHostRepository: ImageHostRepository by lazy {
+        val supportsNodeImageAuth = ActiveSite.current == Site.NODESEEK
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(secretStore("imagehost"), secretCipher),
             http = NSUrlSessionTransport { imageHostSession.current },
             dispatchers = dispatchers,
-            forumAuthorizationHttp = forumAuthorizationTransport,
-            createNodeImageAuthSession = {
-                val session = appleEphemeralUrlSession(
-                    userAgent = userAgent.value,
-                    acceptLanguage = acceptLanguage,
-                    proxy = imageHostSession.currentRoute,
-                    followRedirects = false,
-                )
-                object : NodeImageAuthSession {
-                    override val http = NSUrlSessionTransport { session }
-                    override fun close() {
-                        session.finishTasksAndInvalidate()
+            forumAuthorizationHttp = if (supportsNodeImageAuth) forumAuthorizationTransport else null,
+            createNodeImageAuthSession = if (supportsNodeImageAuth) {
+                {
+                    val proxy = proxyRoute(ProxyClientKind.THIRD_PARTY).first()
+                    val session = appleEphemeralUrlSession(
+                        userAgent = userAgent.value,
+                        acceptLanguage = acceptLanguage,
+                        proxy = proxy,
+                        followRedirects = false,
+                    )
+                    object : NodeImageAuthSession {
+                        override val http = NSUrlSessionTransport { session }
+                        override fun close() {
+                            session.finishTasksAndInvalidate()
+                        }
                     }
                 }
+            } else {
+                null
             },
         )
     }

@@ -52,7 +52,7 @@ interface NodeImageAuthSession {
  */
 internal class NodeImageAuthorization(
     private val forum: HttpTransport,
-    private val createSession: () -> NodeImageAuthSession,
+    private val createSession: suspend () -> NodeImageAuthSession,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

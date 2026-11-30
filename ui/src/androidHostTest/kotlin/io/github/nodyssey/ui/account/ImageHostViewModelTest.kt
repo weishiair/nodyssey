@@ -23,6 +23,7 @@ import io.github.plaza.core.net.SessionCookieStore
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -358,6 +360,79 @@ class ImageHostViewModelTest {
         assertEquals(AccountMessage.Info(Res.string.imagehost_error_account_changed), viewModel.uiState.value.message)
     }
 
+    @Test
+    fun `one-tap NodeImage connect is disabled on DeepFlood and ignores direct connect calls`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = true), fakeProfile(uid = 42L), Site.DEEPFLOOD)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.supportsAutoConnect)
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(0, repository.autoConnectCalls)
+        assertFalse(viewModel.uiState.value.connected)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect resolves current forum uid when selfUid is not yet cached`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        repository.autoConnectKey = KEY
+        val viewModel = ImageHostViewModel(
+            repository = repository,
+            sessionRepository = fakeSession(signedIn = true),
+            profileRepository = fakeProfile(uid = null, loadedUid = 99L),
+            site = Site.NODESEEK,
+        )
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(99L, repository.lastExpectedUid)
+        assertTrue(viewModel.uiState.value.connected)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect clears stale delete confirmation, ignores delete while syncing and clears stale images`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val oldImage = item("old")
+            val newImage = item("new")
+            repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+            repository.images = listOf(oldImage)
+            repository.autoConnectSupported = true
+            repository.onBeforeAutoConnectCheck = { gate.await() }
+            val viewModel = ImageHostViewModel(
+                repository = repository,
+                sessionRepository = fakeSession(signedIn = true),
+                profileRepository = fakeProfile(uid = 42L),
+                site = Site.NODESEEK,
+            )
+            advanceUntilIdle()
+
+            viewModel.requestDelete(oldImage)
+            assertEquals(oldImage, viewModel.uiState.value.deleting)
+
+            repository.images = listOf(newImage)
+            viewModel.connectNodeImage()
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.isConnectingNodeImage)
+            assertNull(viewModel.uiState.value.deleting)
+            viewModel.requestDelete(oldImage)
+            assertNull(viewModel.uiState.value.deleting)
+            viewModel.confirmDelete()
+            assertTrue(repository.deleted.isEmpty())
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.deleting)
+            assertEquals(listOf(newImage), viewModel.uiState.value.images)
+            assertTrue(repository.deleted.isEmpty())
+        }
+
     private fun fakeSession(signedIn: Boolean): SessionRepository {
         val store = object : SessionCookieStore {
             override fun cookieHeader(url: String): String? = if (signedIn) "session=abc" else null
@@ -368,9 +443,10 @@ class ImageHostViewModelTest {
         return SessionRepository(SessionCookies(NodeSeekSite.configFor(Site.NODESEEK), store))
     }
 
-    private fun fakeProfile(uid: Long?): ProfileRepository = object : ProfileRepository {
+    private fun fakeProfile(uid: Long?, loadedUid: Long? = uid): ProfileRepository = object : ProfileRepository {
         override val selfUid: StateFlow<Long?> = MutableStateFlow(uid)
-        override suspend fun profile(refresh: Boolean): UserProfile = throw UnsupportedOperationException()
+        override suspend fun profile(refresh: Boolean): UserProfile =
+            UserProfile(uid = loadedUid ?: error("no profile"), name = "reader", avatarUrl = "")
         override suspend fun profile(uid: Long): UserProfile = throw UnsupportedOperationException()
     }
 
@@ -396,7 +472,7 @@ private class FakeImageHostRepository : ImageHostRepository {
     var autoConnectFailure: Throwable? = null
     var autoConnectCalls = 0
     var lastExpectedUid: Long? = null
-    var onBeforeAutoConnectCheck: (() -> Unit)? = null
+    var onBeforeAutoConnectCheck: (suspend () -> Unit)? = null
 
     /** A device whose Keystore turns every write down. See [save]. */
     var keyStoreRefuses = false

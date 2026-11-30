@@ -21,7 +21,7 @@ class DefaultImageHostRepository(
     http: HttpTransport,
     private val dispatchers: AppDispatchers,
     forumAuthorizationHttp: HttpTransport? = null,
-    createNodeImageAuthSession: (() -> NodeImageAuthSession)? = null,
+    createNodeImageAuthSession: (suspend () -> NodeImageAuthSession)? = null,
 ) : ImageHostRepository,
     ImageHostSettings by settings {
 

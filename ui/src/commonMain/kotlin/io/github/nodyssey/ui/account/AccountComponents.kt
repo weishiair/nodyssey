@@ -84,10 +84,19 @@ internal fun AccountMessageSnackbar(
     onSignIn: (() -> Unit)? = null,
     onVerify: ((String) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onOpenExternalBrowser: ((String) -> Unit)? = null,
 ) {
     val text = message?.let { accountMessageText(it) }
     val error = (message as? AccountMessage.Failure)?.error
-    val action = error?.let { siteErrorRecovery(it, onVerify = onVerify, onSignIn = onSignIn, onRetry = onRetry) }
+    val action = error?.let {
+        siteErrorRecovery(
+            it,
+            onVerify = onVerify,
+            onSignIn = onSignIn,
+            onRetry = onRetry,
+            onOpenExternalBrowser = onOpenExternalBrowser,
+        )
+    }
     LaunchedEffect(message, text) {
         if (text == null) return@LaunchedEffect
         val result =

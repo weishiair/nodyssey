@@ -1261,6 +1261,7 @@
     <string name="imagehost_short_custom">Custom host</string>
 
     <string name="imagehost_hint_nodeimage">The one the web editor uses. Connect in one tap with your signed-in forum account, or paste an API key from nodeimage.com</string>
+    <string name="imagehost_hint_nodeimage_manual">The one the web editor uses. Copy the key from the API page in the top right of nodeimage.com</string>
     <string name="imagehost_hint_lsky">Enter your own site address; generate the token under Settings › API in the Lsky admin</string>
     <string name="imagehost_hint_easyimage">Enter your own site address and turn on API upload under Security › Advanced in the admin. This one only uploads — there is no list to read back</string>
     <string name="imagehost_hint_smms">Sign in to sm.ms and generate it under Dashboard › API Token</string>

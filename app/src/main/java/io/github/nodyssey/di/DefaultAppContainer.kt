@@ -882,14 +882,19 @@ class DefaultAppContainer(
     }
 
     override val imageHostRepository: ImageHostRepository by lazy {
+        val supportsNodeImageAuth = site == Site.NODESEEK
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(appContext.imageHostDataStore, KeystoreSecretCipher()),
             // Not wrapped in `DynamicSignTransport`: that signature is NodeSeek's, and these are six
             // third parties. [transport] is the forum's.
             http = OkHttpTransport(imageHostClient),
             dispatchers = dispatchers,
-            forumAuthorizationHttp = forumAuthorizationHttp,
-            createNodeImageAuthSession = { createOkHttpNodeImageAuthSession(imageHostClient) },
+            forumAuthorizationHttp = if (supportsNodeImageAuth) forumAuthorizationHttp else null,
+            createNodeImageAuthSession = if (supportsNodeImageAuth) {
+                { createOkHttpNodeImageAuthSession(imageHostClient) }
+            } else {
+                null
+            },
         )
     }
 

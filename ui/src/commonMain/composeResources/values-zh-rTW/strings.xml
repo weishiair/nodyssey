@@ -1254,6 +1254,7 @@
     <string name="imagehost_short_custom">自訂圖床</string>
 
     <string name="imagehost_hint_nodeimage">網頁版編輯器用的那家。支援用目前論壇帳號一鍵連線，也可手動貼上 nodeimage.com 的 API Key</string>
+    <string name="imagehost_hint_nodeimage_manual">網頁版編輯器用的那家。金鑰在 nodeimage.com 右上角「API」頁面複製</string>
     <string name="imagehost_hint_lsky">填自己架的站台位址，權杖在蘭空後台「設定 › 介面」產生</string>
     <string name="imagehost_hint_easyimage">填自己架的站台位址，並在後台「圖床安全 › 進階設定」裡開啟 API 上傳。這家只有上傳介面，看不了已上傳清單</string>
     <string name="imagehost_hint_smms">在 sm.ms 登入後於「Dashboard › API Token」產生</string>

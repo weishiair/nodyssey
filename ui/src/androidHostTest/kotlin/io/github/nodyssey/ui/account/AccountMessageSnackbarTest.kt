@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.theme.PlazaTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +35,7 @@ class AccountMessageSnackbarTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private var verifiedUrl: String? = null
     private var verified = false
     private var signedIn = false
     private var retried = false
@@ -53,7 +56,10 @@ class AccountMessageSnackbarTest {
                         snackbarHostState = hostState,
                         onShown = {},
                         onSignIn = { signedIn = true },
-                        onVerify = { verified = true },
+                        onVerify = {
+                            verifiedUrl = it
+                            verified = true
+                        },
                         onRetry = onRetry,
                     )
                 }
@@ -89,5 +95,22 @@ class AccountMessageSnackbarTest {
         composeRule.onNodeWithText("重试").performClick()
 
         assertTrue(retried)
+    }
+
+    @Test
+    fun `a site security check offers opening the web page on Android instead of retrying`() {
+        val url = "https://www.nodeseek.com/connect?target=NodeImage"
+        setMessage(
+            AccountMessage.Failure(SiteError.SecurityCheck(url)),
+            onRetry = { retried = true },
+        )
+
+        composeRule.onNodeWithText("论坛正在进行安全检查").assertIsDisplayed()
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        assertTrue(verified)
+        assertEquals(url, verifiedUrl)
+        assertFalse(retried)
     }
 }

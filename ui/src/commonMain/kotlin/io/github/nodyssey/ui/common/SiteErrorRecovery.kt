@@ -7,9 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.action_open_in_browser
+import io.github.nodyssey.ui.resources.action_open_in_external_browser
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_sign_in
 import io.github.nodyssey.ui.resources.action_verify
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.StatusAction
 import org.jetbrains.compose.resources.stringResource
@@ -67,10 +70,13 @@ fun siteErrorRecovery(
     onVerify: ((String) -> Unit)? = null,
     onSignIn: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onOpenExternalBrowser: ((String) -> Unit)? = null,
 ): StatusAction? {
     val verify = stringResource(Res.string.action_verify)
     val signIn = stringResource(Res.string.action_sign_in)
     val retry = stringResource(Res.string.action_retry)
+    val openInBrowser = stringResource(Res.string.action_open_in_browser)
+    val openInExternalBrowser = stringResource(Res.string.action_open_in_external_browser)
     return when (error) {
         is SiteError.Cloudflare -> onVerify?.let { open -> StatusAction(verify) { open(error.url) } }
 
@@ -91,14 +97,19 @@ fun siteErrorRecovery(
         SiteError.QueryTooShort,
         -> null
 
-        // The security check's door is a full browser, which a snackbar button cannot open for you —
-        // retrying is the one action this surface can actually perform. The full-screen state carries
-        // the browser half.
+        is SiteError.SecurityCheck ->
+            if (embeddedWebViewPassesSiteSecurityCheck) {
+                onVerify?.let { open -> StatusAction(openInBrowser) { open(error.webViewUrl(NodeSeekSite.BASE_URL)) } }
+            } else {
+                onOpenExternalBrowser?.let { open ->
+                    StatusAction(openInExternalBrowser) { open(error.externalBrowserUrl(NodeSeekSite.BASE_URL)) }
+                }
+            } ?: onRetry?.let { StatusAction(retry, it) }
+
         SiteError.Network,
         SiteError.Unparsable,
         SiteError.RateLimited,
         is SiteError.Http,
-        is SiteError.SecurityCheck,
         SiteError.Unknown,
         -> onRetry?.let { StatusAction(retry, it) }
     }
@@ -148,7 +159,7 @@ fun SiteErrorSnackbar(
  */
 internal fun snackbarDuration(error: SiteError): SnackbarDuration =
     when (error) {
-        is SiteError.Cloudflare, SiteError.LoginRequired, SiteError.SessionUnrecognised ->
+        is SiteError.Cloudflare, is SiteError.SecurityCheck, SiteError.LoginRequired, SiteError.SessionUnrecognised ->
             SnackbarDuration.Indefinite
 
         else -> SnackbarDuration.Short

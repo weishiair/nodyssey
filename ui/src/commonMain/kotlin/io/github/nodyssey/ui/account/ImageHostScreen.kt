@@ -116,6 +116,7 @@ import io.github.nodyssey.ui.resources.imagehost_hint_easyimage
 import io.github.nodyssey.ui.resources.imagehost_hint_imgbb
 import io.github.nodyssey.ui.resources.imagehost_hint_lsky
 import io.github.nodyssey.ui.resources.imagehost_hint_nodeimage
+import io.github.nodyssey.ui.resources.imagehost_hint_nodeimage_manual
 import io.github.nodyssey.ui.resources.imagehost_hint_smms
 import io.github.nodyssey.ui.resources.imagehost_key_invalid
 import io.github.nodyssey.ui.resources.imagehost_key_label
@@ -200,6 +201,7 @@ fun ImageHostRoute(
         onShown = viewModel::consumeMessage,
         onSignIn = onSignIn,
         onVerify = onVerify,
+        onOpenExternalBrowser = onOpenUrl,
         onRetry = if (state.provider == ImageHostProvider.NODE_IMAGE && state.supportsAutoConnect) {
             viewModel::connectNodeImage
         } else {
@@ -311,7 +313,11 @@ fun ImageHostScreen(
                 .padding(SettingsPagePadding),
             verticalArrangement = Arrangement.spacedBy(SettingsItemGap),
         ) {
-            ProviderCard(selected = state.provider, onSelect = onSelectProvider)
+            ProviderCard(
+                selected = state.provider,
+                supportsAutoConnect = state.supportsAutoConnect,
+                onSelect = onSelectProvider,
+            )
 
             ConnectionCard(
                 state = state,
@@ -391,6 +397,7 @@ fun ImageHostScreen(
 @Composable
 private fun ProviderCard(
     selected: ImageHostProvider,
+    supportsAutoConnect: Boolean,
     onSelect: (ImageHostProvider) -> Unit,
 ) {
     LayerCard(modifier = Modifier.fillMaxWidth()) {
@@ -428,7 +435,7 @@ private fun ProviderCard(
             }
         }
         Text(
-            text = stringResource(selected.hintRes()),
+            text = stringResource(selected.hintRes(supportsAutoConnect)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -953,12 +960,21 @@ internal fun ImageHostProvider.shortNameRes(): StringResource = when (this) {
     ImageHostProvider.IMGBB -> Res.string.imagehost_short_imgbb
     ImageHostProvider.CUSTOM -> Res.string.imagehost_short_custom
 }
-private fun ImageHostProvider.hintRes(): StringResource = when (this) {
-    ImageHostProvider.NODE_IMAGE -> Res.string.imagehost_hint_nodeimage
+private fun ImageHostProvider.hintRes(supportsAutoConnect: Boolean): StringResource = when (this) {
+    ImageHostProvider.NODE_IMAGE -> if (supportsAutoConnect) {
+        Res.string.imagehost_hint_nodeimage
+    } else {
+        Res.string.imagehost_hint_nodeimage_manual
+    }
+
     ImageHostProvider.LSKY_PRO -> Res.string.imagehost_hint_lsky
+
     ImageHostProvider.EASY_IMAGE -> Res.string.imagehost_hint_easyimage
+
     ImageHostProvider.SMMS -> Res.string.imagehost_hint_smms
+
     ImageHostProvider.IMGBB -> Res.string.imagehost_hint_imgbb
+
     ImageHostProvider.CUSTOM -> Res.string.imagehost_hint_custom
 }
 

@@ -1518,6 +1518,7 @@
     <string name="imagehost_short_custom">自定义图床</string>
 
     <string name="imagehost_hint_nodeimage">网页版编辑器用的那家。支持用当前论坛账号一键连接，也可手动粘贴 nodeimage.com 的 API Key</string>
+    <string name="imagehost_hint_nodeimage_manual">网页版编辑器用的那家。密钥在 nodeimage.com 右上角「API」页面复制</string>
     <string name="imagehost_hint_lsky">填自己搭的站点地址，令牌在兰空后台「设置 › 接口」生成</string>
     <string name="imagehost_hint_easyimage">填自己搭的站点地址，并在后台「图床安全 › 高级设置」里打开 API 上传。这家只有上传接口，看不了已上传列表</string>
     <string name="imagehost_hint_smms">在 sm.ms 登录后于「Dashboard › API Token」生成</string>
