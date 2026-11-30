@@ -1302,6 +1302,33 @@ class PostDetailViewModelTest {
             assertEquals(listOf(reply), vm.uiState.value.comments)
             vm.onScrollHandled()
         }
+        assertEquals(listOf(1, 3), remote.detailRequests.map { it.second })
+    }
+
+    @Test
+    fun `a same-thread link to a new reply refreshes only its loaded page before scrolling`() = runTest(dispatcher) {
+        val earlierReply = FakePostRemoteDataSource.content("earlier reply").copy(floor = "#12")
+        val cachedReply = FakePostRemoteDataSource.content("cached reply").copy(floor = "#23")
+        val linkedReply = FakePostRemoteDataSource.content("new reply").copy(floor = "#24")
+        var lastPageReplies = listOf(cachedReply)
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(
+                comments = if (page == 3) lastPageReplies else listOf(earlierReply),
+            )
+        }
+        val vm = viewModel(initialPage = 2)
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(earlierReply, cachedReply), vm.uiState.value.comments)
+        lastPageReplies = listOf(cachedReply, linkedReply)
+
+        assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(2, 3, 3), remote.detailRequests.map { it.second })
+        assertEquals(listOf(earlierReply, cachedReply, linkedReply), vm.uiState.value.comments)
+        assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
     }
 
     /**

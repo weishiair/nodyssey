@@ -34,14 +34,14 @@ internal data class ClipboardPost(val url: String, val postId: Long, val page: I
  * business, and a space or a notification link is not something a reader copies meaning to come
  * back and read. [lastOffered] is the link the prompt last asked about, in [ClipboardPost.url]'s
  * spelling: asking twice about one link is how a helpful prompt becomes one the reader switches off.
- * Comparing the canonical form rather than the raw text is what makes `http://nodeseek.com/post-1-1`
- * and `https://www.nodeseek.com/post-1-1#3` one link.
+ * The canonical form keeps the floor and normalizes spellings such as
+ * `http://nodeseek.com/post-1-1#03` and `https://www.nodeseek.com/post-1-1#3`.
  */
 internal fun clipboardPostToOffer(text: String?, lastOffered: String?): ClipboardPost? {
     val candidate = text?.take(MAX_CLIPBOARD_SCAN_LENGTH) ?: return null
     val url = WEB_URL.find(candidate)?.value?.trimEnd(*TRAILING_PUNCTUATION) ?: return null
     val route = NodeSeekSite.parseInternalRoute(url) as? NodeSeekSite.InternalRoute.Post ?: return null
-    val canonical = NodeSeekSite.BASE_URL + NodeSeekSite.postPath(route.postId, route.page)
+    val canonical = NodeSeekSite.BASE_URL + NodeSeekSite.postPath(route.postId, route.page) + route.floor.orEmpty()
     if (canonical == lastOffered) return null
     return ClipboardPost(url = canonical, postId = route.postId, page = route.page, floor = route.floor)
 }

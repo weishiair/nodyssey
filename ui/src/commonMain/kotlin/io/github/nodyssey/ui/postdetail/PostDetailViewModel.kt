@@ -650,7 +650,16 @@ class PostDetailViewModel(
     fun jumpToFloor(floor: String) {
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         if (sourceState.value.onlyAuthor) leaveAuthorFilter()
-        bringIntoView(NodeSeekSite.pageOfFloor(number), floor = floor)
+        val page = NodeSeekSite.pageOfFloor(number)
+        val state = sourceState.value
+        if (page in state.firstLoadedPage..state.lastLoadedPage) {
+            val hasFloor = if (number == 0) state.body != null else state.comments.indices.any { state.matchesFloor(it, number) }
+            if (!hasFloor) {
+                load(page, replacesWindow = false, scrollTo = PendingScroll(page, floor), tail = page == state.lastLoadedPage)
+                return
+            }
+        }
+        bringIntoView(page, floor = floor)
     }
 
     /**
