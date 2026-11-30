@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
@@ -253,10 +255,19 @@ internal fun ThreadFloorJumpSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                // Fitted iOS sheets already wrap content in a scroll container and shift above
+                // the keyboard via UIKit; Compose modal sheets pad for both and scroll if tight.
+                .then(
+                    if (nativeControls) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .verticalScroll(rememberScrollState())
+                    },
+                )
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp)
-                // Fitted iOS sheets already exclude bottom safe area in their custom detent and are
-                // shifted above the keyboard by UIKit; Compose modal sheets pad for both directly.
-                .then(if (nativeControls) Modifier else Modifier.navigationBarsPadding().imePadding())
                 .semantics { paneTitle = title },
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

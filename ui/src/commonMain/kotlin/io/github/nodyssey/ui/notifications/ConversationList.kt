@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +50,7 @@ import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.composer.replySheetKeyboardPadding
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.messages_draft_preview
 import io.github.nodyssey.ui.resources.messages_empty
@@ -360,7 +360,8 @@ private fun NewConversationSheet(
                 .padding(horizontal = Spacing.lg)
                 .padding(bottom = Spacing.xl)
                 .navigationBarsPadding()
-                .imePadding(),
+                // Reuse the sheet keyboard guard so iPad floating keyboards do not crush the sheet.
+                .replySheetKeyboardPadding(),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             OutlinedTextField(

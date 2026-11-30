@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -250,9 +252,18 @@ private fun MailCreateTagSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (nativeControls) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .verticalScroll(rememberScrollState())
+                    },
+                )
                 .padding(horizontal = LayerPageGutter)
-                .padding(bottom = Spacing.xxl)
-                .then(if (nativeControls) Modifier else Modifier.navigationBarsPadding().imePadding()),
+                .padding(bottom = Spacing.xxl),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             LayerCard(

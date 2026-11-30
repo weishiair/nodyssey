@@ -2,12 +2,20 @@ package io.github.nodyssey.ui.common
 
 import android.os.Build
 import android.view.WindowManager
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import io.github.nodyssey.ui.postdetail.ThreadFloorJumpSheet
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertEquals
@@ -52,6 +60,31 @@ class PlazaSheetWindowTest {
         composeRule.runOnIdle { maxFloor = 45 }
         composeRule.waitForIdle()
         assertLatestDialogResizesForIme()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h300dp")
+    fun `page jump sheet remains scrollable to operate number entry when keyboard shrinks viewport`() {
+        var jumpedPage: Int? = null
+        composeRule.setContent {
+            PlazaTheme {
+                PageJumpSheet(
+                    page = 3,
+                    totalPages = 20,
+                    note = "每页 50 条",
+                    onDismiss = {},
+                    onGo = { jumpedPage = it },
+                    resume = JumpDestination("上次看到", Icons.Default.Home, {}, detail = "第 2 页"),
+                    newest = JumpDestination("最新回复", Icons.Default.Star, {}, detail = "第 20 页"),
+                    numberEntry = NumberEntry.Floor,
+                    onGoToFloor = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("7")
+        composeRule.onNodeWithContentDescription("前往").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(7, jumpedPage) }
     }
 
     private fun assertLatestDialogResizesForIme() {
