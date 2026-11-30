@@ -1,7 +1,9 @@
 package io.github.nodyssey.ui.tools
 
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,5 +63,16 @@ class ProbeChartLinksTest {
         assertEquals(2L, resolveLatencySeries(series, selectedTargetId = 2L, selectedTargetName = "Tokyo")?.targetId)
         assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = "tokyo")?.targetId)
         assertEquals(1L, resolveLatencySeries(series, selectedTargetId = 99L, selectedTargetName = "Tokyo")?.targetId)
+    }
+
+    @Test
+    fun `nearestLatencySampleAt matches closest sample within tolerance and rejects distant points`() {
+        val records = listOf(
+            ProbeLatencyRecord(60_000L, 158),
+            ProbeLatencyRecord(120_000L, 169),
+            ProbeLatencyRecord(300_000L, 210),
+        )
+        assertEquals(169, nearestLatencySampleAt(records, targetTime = 135_000L, toleranceMillis = 60_000L)?.milliseconds)
+        assertNull(nearestLatencySampleAt(records, targetTime = 210_000L, toleranceMillis = 60_000L))
     }
 }

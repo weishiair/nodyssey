@@ -49,8 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.probe.ProbeError
+import io.github.nodyssey.data.probe.ProbeHistoryKind
+import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeUsageLevel
@@ -149,13 +152,15 @@ internal fun ProbeNodeScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onLoadHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
+    initialChartMetric: ProbeChartMetric = ProbeChartMetric.CPU,
 ) {
     val panel = state.panels?.firstOrNull { it.id == panelId }
     val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
     val appBarState = rememberOneHandAppBarState()
-    var chartMetricName by rememberSaveable { mutableStateOf(ProbeChartMetric.CPU.name) }
+    var chartMetricName by rememberSaveable { mutableStateOf(initialChartMetric.name) }
     var selectedLatencyTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedLatencyTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var latencyCompareAll by rememberSaveable { mutableStateOf(true) }
     val chartMetric = ProbeChartMetric.entries.firstOrNull { it.name == chartMetricName } ?: ProbeChartMetric.CPU
 
     Scaffold(
@@ -239,24 +244,51 @@ internal fun ProbeNodeScreen(
                         onSelectMetric = { chartMetricName = it.name },
                         selectedLatencyTargetId = selectedLatencyTargetId,
                         selectedLatencyTargetName = selectedLatencyTargetName,
+                        compareAllLatencies = latencyCompareAll,
+                        onSelectCompareAllLatencies = { latencyCompareAll = true },
                         onSelectLatencyTarget = { targetId, targetName ->
                             selectedLatencyTargetId = targetId
                             selectedLatencyTargetName = targetName
+                            latencyCompareAll = false
                         },
                         onLoad = onLoadHistory,
                     )
                 }
+                val loadedLatencyHistory = state.history[
+                    ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY),
+                ]?.data?.latency
+                    ?: state.history.entries.firstOrNull { (k, v) ->
+                        k.address == panel.address &&
+                            k.provider == panel.kind &&
+                            k.nodeId == node.id &&
+                            k.kind == ProbeHistoryKind.LATENCY &&
+                            v.data != null
+                    }?.value?.data?.latency
+                    ?: state.cardLatencyHistory["${panel.id}:${node.id}"].orEmpty()
                 val latencyCard: @Composable () -> Unit = {
                     if (panel.kind != ProbeKind.CFSM || latencies.isNotEmpty()) {
                         ProbeLatencyCard(
                             latencies = latencies,
+                            latencyHistory = loadedLatencyHistory,
                             error = state.monitorLatencyError,
                             refreshing = if (panel.kind == ProbeKind.MONITOR) state.monitorLatenciesLoading else state.refreshing,
                             interactive = supportsLatencyHistory,
+                            dimmed = dimmed,
                             onSelectTarget = { measurement ->
-                                selectedLatencyTargetId = measurement.targetId
-                                selectedLatencyTargetName = measurement.target
-                                chartMetricName = ProbeChartMetric.LATENCY.name
+                                val sameFocused = chartMetric == ProbeChartMetric.LATENCY &&
+                                    !latencyCompareAll &&
+                                    (
+                                        (measurement.targetId != null && selectedLatencyTargetId == measurement.targetId) ||
+                                            (measurement.targetId == null && selectedLatencyTargetName.equals(measurement.target, ignoreCase = true))
+                                        )
+                                if (sameFocused && latencies.size > 1) {
+                                    latencyCompareAll = true
+                                } else {
+                                    selectedLatencyTargetId = measurement.targetId
+                                    selectedLatencyTargetName = measurement.target
+                                    latencyCompareAll = false
+                                    chartMetricName = ProbeChartMetric.LATENCY.name
+                                }
                             },
                         )
                     }
@@ -877,9 +909,11 @@ private fun ProbeSpecRow(
 @Composable
 private fun ProbeLatencyCard(
     latencies: List<ProbeLatency>,
+    latencyHistory: List<ProbeLatencyHistory>,
     error: ProbeError?,
     refreshing: Boolean,
     interactive: Boolean,
+    dimmed: Boolean,
     onSelectTarget: (ProbeLatency) -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
@@ -918,6 +952,11 @@ private fun ProbeLatencyCard(
             )
         }
         latencies.forEach { measurement ->
+            val matchedHistory = latencyHistory.firstOrNull { series ->
+                (measurement.targetId != null && series.targetId == measurement.targetId) ||
+                    series.name.equals(measurement.target, ignoreCase = true)
+            }
+            val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)
             HorizontalDivider(color = layers.divider)
             Row(
                 modifier = Modifier
@@ -928,7 +967,10 @@ private fun ProbeLatencyCard(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = if (matchedHistory != null) Modifier.widthIn(min = 78.dp, max = 112.dp) else Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = measurement.target,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -947,13 +989,21 @@ private fun ProbeLatencyCard(
                         )
                     }
                 }
+                if (matchedHistory != null) {
+                    ProbeLatencySparkline(
+                        records = matchedHistory.records,
+                        color = lineColor,
+                        modifier = Modifier.weight(1f),
+                        dimmed = dimmed,
+                    )
+                }
                 Text(
                     text = measurement.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = TABULAR_FIGURES,
                     ),
-                    color = probeLatencyColor(measurement.milliseconds),
+                    color = lineColor,
                 )
                 if (interactive) {
                     PlazaIcon(

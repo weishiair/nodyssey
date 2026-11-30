@@ -5,6 +5,8 @@ import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
@@ -107,6 +109,49 @@ class ProbeViewModelTest {
         assertFalse(viewModel.uiState.value.monitorLatenciesLoading)
     }
 
+    @Test
+    fun `card latency sparklines cache within TTL and refresh after TTL elapses`() = runTest(mainDispatcher) {
+        var historyCalls = 0
+        val panel = samplePanel(ProbeKind.KOMARI).let { base ->
+            val nodeWithLatencies = base.snapshot.nodes.single().copy(
+                latencies = listOf(ProbeLatency("联通", 168, 0.0, targetId = 1L)),
+            )
+            base.copy(snapshot = base.snapshot.copy(nodes = listOf(nodeWithLatencies)))
+        }
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onHistory = { _, _, _, _ ->
+                historyCalls++
+                ProbeHistory(
+                    endAt = 10_000L,
+                    latency = listOf(
+                        ProbeLatencyHistory(
+                            targetId = 1L,
+                            name = "联通",
+                            records = listOf(ProbeLatencyRecord(9_000L, 168)),
+                            intervalMillis = 60_000L,
+                        ),
+                    ),
+                )
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        val node = panel.snapshot.nodes.single()
+        viewModel.loadCardLatencySparklines(panel, node)
+        assertEquals(1, historyCalls)
+        assertEquals(1, viewModel.uiState.value.cardLatencyHistory["${panel.id}:${node.id}"]?.size)
+
+        // Within 60s TTL, repeated visibility does not re-fetch.
+        viewModel.loadCardLatencySparklines(panel.copy(snapshot = panel.snapshot.copy(fetchedAt = 40_000L)), node)
+        assertEquals(1, historyCalls)
+
+        // After 60s TTL, a newer snapshot refreshes sparklines.
+        viewModel.loadCardLatencySparklines(panel.copy(snapshot = panel.snapshot.copy(fetchedAt = 80_000L)), node)
+        assertEquals(2, historyCalls)
+    }
+
     private fun samplePanel(kind: ProbeKind) = ProbePanel(
         id = "p1",
         name = "Panel",
@@ -138,6 +183,9 @@ class ProbeViewModelTest {
         initial: List<ProbePanel>,
         private val onRefresh: suspend (ProbePanel) -> Unit = {},
         private val onMonitorLatencies: suspend (ProbePanel, ProbeNode) -> List<ProbeLatency> = { _, _ -> emptyList() },
+        private val onHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryRange, ProbeHistoryKind) -> ProbeHistory = { _, _, _, _ ->
+            ProbeHistory(endAt = 10_000L)
+        },
     ) : ProbeRepository {
         override val panels = MutableStateFlow(initial)
 
@@ -154,6 +202,6 @@ class ProbeViewModelTest {
             node: ProbeNode,
             range: ProbeHistoryRange,
             kind: ProbeHistoryKind,
-        ) = ProbeHistory(endAt = 10_000L)
+        ) = onHistory(panel, node, range, kind)
     }
 }

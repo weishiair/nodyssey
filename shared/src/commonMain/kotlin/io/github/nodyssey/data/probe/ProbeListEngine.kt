@@ -123,7 +123,7 @@ data class ProbeListSection(
 
 object ProbeListEngine {
     /** Automatically prefer compact rows above this threshold unless the user toggles explicitly. */
-    const val COMPACT_THRESHOLD = 8
+    const val COMPACT_THRESHOLD = 16
 
     fun entriesOf(panels: List<ProbePanel>): List<ProbeNodeEntry> =
         panels.flatMap { panel ->

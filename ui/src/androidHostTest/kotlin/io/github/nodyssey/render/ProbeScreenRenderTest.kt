@@ -11,12 +11,15 @@ import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbePlan
 import io.github.nodyssey.data.probe.ProbeResourceRecord
 import io.github.nodyssey.data.probe.ProbeSnapshot
 import io.github.nodyssey.data.probe.ProbeTrafficMode
+import io.github.nodyssey.ui.tools.ProbeChartMetric
 import io.github.nodyssey.ui.tools.ProbeEditorState
 import io.github.nodyssey.ui.tools.ProbeHistoryKey
 import io.github.nodyssey.ui.tools.ProbeHistoryUiState
@@ -106,6 +109,12 @@ class ProbeScreenRenderTest {
         Detail()
     }
 
+    @Config(qualifiers = "w360dp-h1950dp")
+    @Test
+    fun `node detail multi-carrier latency in light`() = render("probe-detail-latency-light", darkTheme = false) {
+        Detail(metric = ProbeChartMetric.LATENCY)
+    }
+
     @Test
     fun `editor sheet in light`() = renderScreen("probe-editor-light", darkTheme = false) {
         ProbeScreen(
@@ -126,7 +135,13 @@ class ProbeScreenRenderTest {
     @Composable
     private fun Overview(compact: Boolean? = false) {
         ProbeScreen(
-            state = ProbeUiState(panels = PANELS),
+            state = ProbeUiState(
+                panels = PANELS,
+                cardLatencyHistory = mapOf(
+                    "komari-1:hk-01" to HK_LATENCY_SERIES,
+                    "komari-1:jp-02" to JP_LATENCY_SERIES,
+                ),
+            ),
             onBack = {},
             onRefresh = {},
             onOpenNode = { _, _ -> },
@@ -139,15 +154,22 @@ class ProbeScreenRenderTest {
     }
 
     @Composable
-    private fun Detail() {
+    private fun Detail(metric: ProbeChartMetric = ProbeChartMetric.CPU) {
         val panel = PANELS.first()
         val node = panel.snapshot.nodes.first()
-        val historyKey = ProbeHistoryKey(
+        val resourceKey = ProbeHistoryKey(
             address = panel.address,
             provider = panel.kind,
             nodeId = node.id,
             range = ProbeHistoryRange.ONE_HOUR,
             kind = ProbeHistoryKind.RESOURCES,
+        )
+        val latencyKey = ProbeHistoryKey(
+            address = panel.address,
+            provider = panel.kind,
+            nodeId = node.id,
+            range = ProbeHistoryRange.ONE_HOUR,
+            kind = ProbeHistoryKind.LATENCY,
         )
         val records = listOf(12.0, 14.5, 18.2, 26.8, 22.1, 16.4, 19.5, 31.2, 24.0, 15.8).mapIndexed { index, cpu ->
             ProbeResourceRecord(
@@ -162,10 +184,15 @@ class ProbeScreenRenderTest {
         val state = ProbeUiState(
             panels = PANELS,
             history = mapOf(
-                historyKey to ProbeHistoryUiState(
+                resourceKey to ProbeHistoryUiState(
                     revision = 0,
                     loading = false,
                     data = ProbeHistory(endAt = NOW, resources = records, resourceIntervalMillis = 360_000L),
+                ),
+                latencyKey to ProbeHistoryUiState(
+                    revision = 0,
+                    loading = false,
+                    data = ProbeHistory(endAt = NOW, latency = HK_LATENCY_SERIES),
                 ),
             ),
         )
@@ -177,12 +204,67 @@ class ProbeScreenRenderTest {
             onBack = {},
             onRefresh = {},
             onLoadHistory = { _, _, _, _ -> },
+            initialChartMetric = metric,
         )
     }
 
     private companion object {
         const val NOW = 1_796_050_000_000L
         const val DAY_MS = 86_400_000L
+
+        val HK_LATENCY_SERIES = listOf(
+            ProbeLatencyHistory(
+                targetId = 1L,
+                name = "四川联通",
+                records = listOf(166, 172, 165, 178, 170, 164, 181, 174, 168, 169).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+            ProbeLatencyHistory(
+                targetId = 2L,
+                name = "四川移动",
+                records = listOf(164, 168, 175, 169, 166, 171, 165, 170, 167, 168).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+            ProbeLatencyHistory(
+                targetId = 3L,
+                name = "四川电信",
+                records = listOf(56, 58, 61, 57, 55, 62, 59, 57, 58, 58).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+        )
+
+        val JP_LATENCY_SERIES = listOf(
+            ProbeLatencyHistory(
+                targetId = 1L,
+                name = "四川联通",
+                records = listOf(228, 245, 236, 258, 242, 231, 265, 248, 238, 240).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+            ProbeLatencyHistory(
+                targetId = 2L,
+                name = "四川移动",
+                records = listOf(212, 224, 219, 235, 221, 216, 239, 228, 220, 224).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+            ProbeLatencyHistory(
+                targetId = 3L,
+                name = "四川电信",
+                records = listOf(180, 188, 184, 192, 185, 181, 195, 187, 184, 186).mapIndexed { i, ms ->
+                    ProbeLatencyRecord(NOW - (9 - i) * 360_000L, ms)
+                },
+                intervalMillis = 360_000L,
+            ),
+        )
 
         val NODE_HK = ProbeNode(
             id = "hk-01",
@@ -199,9 +281,9 @@ class ProbeScreenRenderTest {
             downloadRate = 684_000L,
             uploadRate = 392_000L,
             latencies = listOf(
-                ProbeLatency("China Telecom", 34, 0.0),
-                ProbeLatency("China Unicom", 48, 0.5),
-                ProbeLatency("China Mobile", 186, 4.2),
+                ProbeLatency("四川联通", 169, 0.0, targetId = 1L),
+                ProbeLatency("四川移动", 168, 0.0, targetId = 2L),
+                ProbeLatency("四川电信", 58, 0.0, targetId = 3L),
             ),
             os = "Ubuntu 22.04 LTS",
             cpuName = "Intel Xeon Gold 6230",
@@ -247,7 +329,11 @@ class ProbeScreenRenderTest {
             diskTotal = 32_212_254_720L,
             downloadRate = 12_800_000L,
             uploadRate = 9_400_000L,
-            latencies = listOf(ProbeLatency("Tokyo IX", 19, 0.0)),
+            latencies = listOf(
+                ProbeLatency("四川联通", 240, 8.3, targetId = 1L),
+                ProbeLatency("四川移动", 224, 8.3, targetId = 2L),
+                ProbeLatency("四川电信", 186, 5.0, targetId = 3L),
+            ),
             os = "Debian 12",
             cpuCores = 2,
             virtualization = "kvm",

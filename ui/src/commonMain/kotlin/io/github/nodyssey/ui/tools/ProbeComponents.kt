@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,9 +33,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +55,9 @@ import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeHeroHealth
 import io.github.nodyssey.data.probe.ProbeHeroSummary
 import io.github.nodyssey.data.probe.ProbeKind
+import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePlan
 import io.github.nodyssey.data.probe.ProbeRegion
@@ -77,6 +86,8 @@ import io.github.nodyssey.ui.resources.probe_error_storage
 import io.github.nodyssey.ui.resources.probe_kind_cfsm_hint
 import io.github.nodyssey.ui.resources.probe_kind_komari_hint
 import io.github.nodyssey.ui.resources.probe_kind_monitor_hint
+import io.github.nodyssey.ui.resources.probe_latency_more_targets
+import io.github.nodyssey.ui.resources.probe_loss_badge
 import io.github.nodyssey.ui.resources.probe_memory
 import io.github.nodyssey.ui.resources.probe_monitor_kind
 import io.github.nodyssey.ui.resources.probe_no_data
@@ -117,6 +128,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
+import io.github.plaza.designsys.theme.LocalPlazaFontScale
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
@@ -201,6 +213,258 @@ internal fun probeLatencyColor(milliseconds: Int?): Color {
         milliseconds < 180 -> scheme.onSurface
         milliseconds < 300 -> extra.warning
         else -> scheme.error
+    }
+}
+
+@Composable
+internal fun probeLossColor(lossPercent: Double, dimmed: Boolean = false): Color {
+    val scheme = MaterialTheme.colorScheme
+    val extra = LocalPlazaExtraColors.current
+    if (dimmed) return scheme.onSurfaceVariant
+    if (LocalEinkMode.current) return scheme.onSurface
+    return when {
+        lossPercent >= 10.0 -> scheme.error
+        lossPercent > 0.0 -> extra.warning
+        else -> extra.success
+    }
+}
+
+@Composable
+internal fun probeSeriesColor(index: Int, dimmed: Boolean = false): Color {
+    val scheme = MaterialTheme.colorScheme
+    val extra = LocalPlazaExtraColors.current
+    if (LocalEinkMode.current) return if (dimmed) scheme.onSurfaceVariant else scheme.onSurface
+    if (dimmed) return scheme.onSurfaceVariant.copy(alpha = 0.5f)
+    return when (index % 6) {
+        0 -> scheme.primary
+        1 -> extra.warning
+        2 -> extra.success
+        3 -> scheme.tertiary
+        4 -> scheme.error
+        else -> scheme.secondary
+    }
+}
+
+/**
+ * Compact smooth sparkline for per-carrier latency readings on overview cards and detail rows.
+ * Renders a calm baseline while history is loading or all samples timed out, and splits on gaps.
+ */
+@Composable
+internal fun ProbeLatencySparkline(
+    records: List<ProbeLatencyRecord>,
+    color: Color,
+    modifier: Modifier = Modifier,
+    dimmed: Boolean = false,
+) {
+    val layers = LocalPlazaLayers.current
+    val eink = LocalEinkMode.current
+    val strokeColor = if (dimmed) color.copy(alpha = 0.45f) else color
+    val baselineColor = layers.divider
+
+    Canvas(modifier = modifier.height(18.dp)) {
+        val recent = if (records.size > 40) records.takeLast(40) else records
+        val valid = recent.mapNotNull { it.milliseconds?.toDouble() }
+        val padY = 2.5.dp.toPx()
+        val plotHeight = (size.height - padY * 2f).coerceAtLeast(1f)
+        val midY = size.height / 2f
+
+        if (valid.isEmpty()) {
+            drawLine(
+                color = baselineColor,
+                start = Offset(0f, midY),
+                end = Offset(size.width, midY),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
+            )
+            return@Canvas
+        }
+
+        val minVal = valid.min()
+        val maxVal = valid.max()
+        val rawSpan = maxVal - minVal
+        val displaySpan = maxOf(rawSpan * 1.25, 12.0)
+        val center = (minVal + maxVal) / 2.0
+        val low = (center - displaySpan / 2.0).coerceAtLeast(0.0)
+        val high = low + displaySpan
+
+        val firstTime = recent.first().timestamp
+        val lastTime = recent.last().timestamp
+        val timeSpan = lastTime - firstTime
+        val count = recent.size
+
+        fun xAt(index: Int, timestamp: Long): Float = when {
+            count <= 1 -> size.width / 2f
+            timeSpan > 0L -> ((timestamp - firstTime).toDouble() / timeSpan).toFloat().coerceIn(0f, 1f) * size.width
+            else -> (index.toFloat() / (count - 1)) * size.width
+        }
+
+        fun yAt(ms: Double): Float {
+            val fraction = ((ms - low) / (high - low)).coerceIn(0.0, 1.0).toFloat()
+            return size.height - padY - fraction * plotHeight
+        }
+
+        val runs = mutableListOf<MutableList<Offset>>()
+        var currentRun: MutableList<Offset>? = null
+        recent.forEachIndexed { index, record ->
+            val ms = record.milliseconds
+            if (ms == null) {
+                currentRun = null
+            } else {
+                val point = Offset(xAt(index, record.timestamp), yAt(ms.toDouble()))
+                val targetRun = currentRun ?: mutableListOf<Offset>().also {
+                    runs.add(it)
+                    currentRun = it
+                }
+                targetRun.add(point)
+            }
+        }
+
+        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val areaBrush = Brush.verticalGradient(
+            listOf(
+                strokeColor.copy(alpha = if (eink) 0f else 0.16f),
+                strokeColor.copy(alpha = 0f),
+            ),
+        )
+        val bottomY = size.height - padY / 2f
+
+        for (run in runs) {
+            if (run.size == 1) {
+                drawLine(
+                    color = baselineColor,
+                    start = Offset(0f, midY),
+                    end = Offset(size.width, midY),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                drawCircle(strokeColor, radius = 2.dp.toPx(), center = run.first())
+                continue
+            }
+            val linePath = Path().apply {
+                moveTo(run[0].x, run[0].y)
+                if (run.size == 2) {
+                    lineTo(run[1].x, run[1].y)
+                } else {
+                    for (i in 1 until run.size - 1) {
+                        val midX = (run[i].x + run[i + 1].x) / 2f
+                        val midYPoint = (run[i].y + run[i + 1].y) / 2f
+                        quadraticTo(run[i].x, run[i].y, midX, midYPoint)
+                    }
+                    lineTo(run.last().x, run.last().y)
+                }
+            }
+            if (!eink) {
+                val fillPath = Path().apply {
+                    addPath(linePath)
+                    lineTo(run.last().x, bottomY)
+                    lineTo(run.first().x, bottomY)
+                    close()
+                }
+                drawPath(fillPath, brush = areaBrush)
+            }
+            drawPath(linePath, color = strokeColor, style = stroke)
+        }
+    }
+}
+
+@Composable
+internal fun ProbeLatencyInlineRows(
+    latencies: List<ProbeLatency>,
+    history: List<ProbeLatencyHistory>,
+    dimmed: Boolean,
+    modifier: Modifier = Modifier,
+    maxRows: Int = 4,
+) {
+    if (latencies.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale
+    val plazaFontScale = LocalPlazaFontScale.current
+    val shown = latencies.take(maxRows)
+    val overflowCount = (latencies.size - shown.size).coerceAtLeast(0)
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val showSparkline = maxWidth >= 250.dp && fontScale <= 1.2f && plazaFontScale <= 1.15f
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            shown.forEach { latency ->
+                val matched = history.firstOrNull { series ->
+                    (latency.targetId != null && series.targetId == latency.targetId) ||
+                        series.name.equals(latency.target, ignoreCase = true)
+                }
+                val dotAndLineColor = if (dimmed) {
+                    scheme.onSurfaceVariant
+                } else {
+                    probeLatencyColor(latency.milliseconds)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotAndLineColor),
+                    )
+                    Text(
+                        text = latency.target,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (showSparkline) {
+                            Modifier.widthIn(min = 38.dp, max = 66.dp)
+                        } else {
+                            Modifier.weight(1f)
+                        },
+                    )
+                    Text(
+                        text = latency.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = TABULAR_FIGURES,
+                        ),
+                        color = dotAndLineColor,
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(min = 42.dp),
+                    )
+                    if (showSparkline) {
+                        ProbeLatencySparkline(
+                            records = matched?.records.orEmpty(),
+                            color = dotAndLineColor,
+                            modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                            dimmed = dimmed,
+                        )
+                    }
+                    latency.lossPercent?.let { loss ->
+                        Text(
+                            text = stringResource(Res.string.probe_loss_badge, probeLossFormat(loss)),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (loss > 0.0) FontWeight.SemiBold else FontWeight.Normal,
+                                fontFeatureSettings = TABULAR_FIGURES,
+                            ),
+                            color = probeLossColor(loss, dimmed = dimmed),
+                            maxLines = 1,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.widthIn(min = 54.dp),
+                        )
+                    }
+                }
+            }
+            if (overflowCount > 0) {
+                Text(
+                    text = stringResource(Res.string.probe_latency_more_targets, overflowCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

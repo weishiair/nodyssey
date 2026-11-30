@@ -11,6 +11,7 @@ import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
@@ -62,6 +63,7 @@ internal data class ProbeUiState(
     val monitorLatencyError: ProbeError? = null,
     val historyRevision: Int = 0,
     val history: Map<ProbeHistoryKey, ProbeHistoryUiState> = emptyMap(),
+    val cardLatencyHistory: Map<String, List<ProbeLatencyHistory>> = emptyMap(),
 )
 
 internal class ProbeViewModel(private val repository: ProbeRepository) : ViewModel() {
@@ -69,6 +71,9 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     private val refreshMutex = Mutex()
     private val coordMutex = Mutex()
     private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
+    private val cardSparklineSemaphore = Semaphore(MAX_CONCURRENT_CARD_SPARKLINES)
+    private val cardSparklineLoadedAt = mutableMapOf<String, Long>()
+    private val cardSparklineInFlight = mutableSetOf<String>()
     private var pendingUserRefresh = false
     private var completedNodeRefresh = false
     val uiState = state.asStateFlow()
@@ -209,6 +214,52 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
         state.update { current -> current.copy(history = current.history + (key to finished)) }
     }
 
+    /**
+     * Lazily loads 1-hour latency sparklines for currently visible overview cards that already
+     * report inline latency targets (e.g. Komari three-carrier monitoring). Throttled and cached
+     * in memory so scrolling never bursts the panel.
+     */
+    suspend fun loadCardLatencySparklines(panel: ProbePanel, node: ProbeNode) {
+        if (panel.kind == ProbeKind.CFSM || node.online != true || node.latencies.isEmpty()) return
+        val cacheKey = "${panel.id}:${node.id}"
+        val fetchedAt = panel.snapshot.fetchedAt
+        val shouldFetch = coordMutex.withLock {
+            if (cacheKey in cardSparklineInFlight) {
+                false
+            } else {
+                val previous = cardSparklineLoadedAt[cacheKey]
+                val hasCached = state.value.cardLatencyHistory.containsKey(cacheKey)
+                val stillFresh = hasCached && previous != null && (fetchedAt - previous) < CARD_SPARKLINE_TTL_MILLIS
+                if (stillFresh) {
+                    false
+                } else {
+                    cardSparklineInFlight.add(cacheKey)
+                    true
+                }
+            }
+        }
+        if (!shouldFetch) return
+        try {
+            val loaded = cardSparklineSemaphore.withPermit {
+                repository.history(panel, node, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+            }
+            coordMutex.withLock {
+                cardSparklineLoadedAt[cacheKey] = fetchedAt
+            }
+            state.update { current ->
+                current.copy(cardLatencyHistory = current.cardLatencyHistory + (cacheKey to loaded.latency))
+            }
+        } catch (_: ProbeException) {
+            // Card rows already render live latency & packet loss; retry quietly on a later refresh.
+        } finally {
+            withContext(NonCancellable) {
+                coordMutex.withLock {
+                    cardSparklineInFlight.remove(cacheKey)
+                }
+            }
+        }
+    }
+
     fun openEditor(panel: ProbePanel? = null) {
         state.update { it.copy(editor = ProbeEditorState(panel)) }
     }
@@ -241,6 +292,8 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
 
     companion object {
         private const val MAX_CONCURRENT_PANEL_REFRESHES = 4
+        private const val MAX_CONCURRENT_CARD_SPARKLINES = 2
+        private const val CARD_SPARKLINE_TTL_MILLIS = 60_000L
 
         fun factory(repository: ProbeRepository) = viewModelFactory { initializer { ProbeViewModel(repository) } }
     }

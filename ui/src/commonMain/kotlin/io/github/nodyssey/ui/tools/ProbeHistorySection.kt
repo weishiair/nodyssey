@@ -1,5 +1,7 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -7,12 +9,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -55,6 +62,7 @@ import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeResourceRecord
@@ -75,6 +83,8 @@ import io.github.nodyssey.ui.resources.probe_history_peak
 import io.github.nodyssey.ui.resources.probe_history_prev_sample
 import io.github.nodyssey.ui.resources.probe_history_range_short
 import io.github.nodyssey.ui.resources.probe_history_title
+import io.github.nodyssey.ui.resources.probe_latency_all_targets
+import io.github.nodyssey.ui.resources.probe_latency_avg_short
 import io.github.nodyssey.ui.resources.probe_memory
 import io.github.nodyssey.ui.resources.probe_upload
 import io.github.plaza.core.TimeFormat
@@ -116,6 +126,8 @@ internal fun ProbeHistorySection(
     onSelectMetric: (ProbeChartMetric) -> Unit,
     selectedLatencyTargetId: Long?,
     selectedLatencyTargetName: String?,
+    compareAllLatencies: Boolean,
+    onSelectCompareAllLatencies: () -> Unit,
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
 ) {
@@ -162,6 +174,13 @@ internal fun ProbeHistorySection(
         }
 
         val metricScroll = rememberScrollState()
+        LaunchedEffect(selectedMetric) {
+            if (selectedMetric == ProbeChartMetric.LATENCY || selectedMetric == ProbeChartMetric.UPLOAD) {
+                metricScroll.animateScrollTo(metricScroll.maxValue)
+            } else if (selectedMetric == ProbeChartMetric.CPU) {
+                metricScroll.animateScrollTo(0)
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -223,7 +242,10 @@ internal fun ProbeHistorySection(
             return@LayerCard
         }
 
-        val target = if (selectedMetric == ProbeChartMetric.LATENCY) {
+        val dimmed = node.online == false || panel.refreshError != null
+        val canCompareAll = selectedMetric == ProbeChartMetric.LATENCY && data.latency.size > 1
+        val showAllLatencies = canCompareAll && compareAllLatencies
+        val target = if (selectedMetric == ProbeChartMetric.LATENCY && !showAllLatencies) {
             resolveLatencySeries(data.latency, selectedLatencyTargetId, selectedLatencyTargetName)
         } else {
             null
@@ -241,17 +263,33 @@ internal fun ProbeHistorySection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                data.latency.forEach { series ->
-                    val selected = series.targetId == target?.targetId
+                if (canCompareAll) {
+                    FilterChip(
+                        selected = showAllLatencies,
+                        onClick = onSelectCompareAllLatencies,
+                        label = { Text(stringResource(Res.string.probe_latency_all_targets), maxLines = 1) },
+                        shape = PlazaChipDefaults.shape,
+                        colors = PlazaChipDefaults.filterChipColors(inCard = true),
+                        border = PlazaChipDefaults.border(showAllLatencies),
+                    )
+                }
+                data.latency.forEachIndexed { index, series ->
+                    val selected = !showAllLatencies && series.targetId == target?.targetId
                     val chipLabel = if (series.name in duplicateNames) {
                         "${series.name} #${series.targetId}"
                     } else {
                         series.name
                     }
+                    val seriesColor = probeSeriesColor(index, dimmed = dimmed)
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectLatencyTarget(series.targetId, series.name) },
                         label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = if (canCompareAll) {
+                            { Box(Modifier.size(7.dp).clip(CircleShape).background(seriesColor)) }
+                        } else {
+                            null
+                        },
                         shape = PlazaChipDefaults.shape,
                         colors = PlazaChipDefaults.filterChipColors(inCard = true),
                         border = PlazaChipDefaults.border(selected),
@@ -260,25 +298,36 @@ internal fun ProbeHistorySection(
             }
         }
 
-        val points = remember(data, target, selectedMetric) {
-            when (selectedMetric) {
-                ProbeChartMetric.LATENCY ->
-                    target?.records.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+        if (showAllLatencies) {
+            ProbeMultiLatencyChart(
+                seriesList = data.latency,
+                start = data.endAt - range.hours * 3_600_000L,
+                end = data.endAt,
+                dimmed = dimmed,
+                insetColor = layers.inset,
+                onFocusSeries = { series -> onSelectLatencyTarget(series.targetId, series.name) },
+            )
+        } else {
+            val points = remember(data, target, selectedMetric) {
+                when (selectedMetric) {
+                    ProbeChartMetric.LATENCY ->
+                        target?.records.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
 
-                else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(selectedMetric)) }
+                    else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(selectedMetric)) }
+                }
             }
-        }
 
-        ProbeLineChart(
-            points = points,
-            start = data.endAt - range.hours * 3_600_000L,
-            end = data.endAt,
-            metric = selectedMetric,
-            node = node,
-            interval = target?.intervalMillis ?: data.resourceIntervalMillis,
-            dimmed = node.online == false || panel.refreshError != null,
-            insetColor = layers.inset,
-        )
+            ProbeLineChart(
+                points = points,
+                start = data.endAt - range.hours * 3_600_000L,
+                end = data.endAt,
+                metric = selectedMetric,
+                node = node,
+                interval = target?.intervalMillis ?: data.resourceIntervalMillis,
+                dimmed = dimmed,
+                insetColor = layers.inset,
+            )
+        }
     }
 }
 
@@ -641,6 +690,354 @@ internal fun resolveLatencySeries(
         series.firstOrNull { it.name.equals(selectedTargetName, ignoreCase = true) }?.let { return it }
     }
     return series.first()
+}
+
+internal fun nearestLatencySampleAt(
+    records: List<ProbeLatencyRecord>,
+    targetTime: Long,
+    toleranceMillis: Long,
+): ProbeLatencyRecord? {
+    if (records.isEmpty()) return null
+    val nearest = records.minByOrNull { abs(it.timestamp - targetTime) } ?: return null
+    return nearest.takeIf { abs(it.timestamp - targetTime) <= toleranceMillis }
+}
+
+@Composable
+private fun ProbeMultiLatencyChart(
+    seriesList: List<ProbeLatencyHistory>,
+    start: Long,
+    end: Long,
+    dimmed: Boolean,
+    insetColor: androidx.compose.ui.graphics.Color,
+    onFocusSeries: (ProbeLatencyHistory) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val layers = LocalPlazaLayers.current
+    val eink = LocalEinkMode.current
+    val haptic = LocalHapticFeedback.current
+
+    val clipped = remember(seriesList, start, end) {
+        seriesList.map { series ->
+            val inWindow = series.records.filter { it.timestamp in start..end }
+            series to inWindow
+        }
+    }
+    val timeline = remember(clipped) {
+        clipped
+            .flatMap { (_, records) -> records.filter { it.milliseconds != null }.map { it.timestamp } }
+            .distinct()
+            .sorted()
+    }
+    if (timeline.isEmpty()) {
+        Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
+            Text(
+                text = stringResource(Res.string.probe_history_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+
+    var selectedTime by remember(timeline) { mutableStateOf<Long?>(null) }
+    val activeTime = selectedTime ?: timeline.last()
+    val seriesColors = seriesList.indices.map { probeSeriesColor(it, dimmed = dimmed) }
+    val overallPeak = remember(clipped) {
+        clipped.maxOfOrNull { (_, records) ->
+            records.mapNotNull { it.milliseconds?.toDouble() }.maxOrNull() ?: 0.0
+        } ?: 0.0
+    }
+    val ceiling = remember(overallPeak) { chartCeiling(overallPeak, ProbeChartMetric.LATENCY) }
+    val grid = layers.divider
+    val axis = scheme.onSurfaceVariant
+    val cardColor = layers.card
+    val span = (end - start).coerceAtLeast(1L)
+
+    fun nearestTimestamp(x: Float, width: Int): Long? {
+        if (width <= 0 || timeline.isEmpty()) return null
+        val timestamp = start + ((x / width).coerceIn(0f, 1f) * span).toLong()
+        return timeline.minByOrNull { abs(it - timestamp) }
+    }
+
+    val selectedIndex = selectedTime?.let { timeline.indexOf(it).takeIf { idx -> idx >= 0 } }
+    fun stepSelection(delta: Int): Boolean {
+        if (timeline.size <= 1) return false
+        val currentIdx = selectedIndex ?: timeline.lastIndex
+        val nextIdx = (currentIdx + delta).coerceIn(0, timeline.lastIndex)
+        if (nextIdx == currentIdx && selectedTime != null) return false
+        selectedTime = if (nextIdx == timeline.lastIndex && delta > 0) null else timeline[nextIdx]
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        return true
+    }
+
+    val readouts = remember(clipped, selectedTime) {
+        clipped.map { (series, records) ->
+            val tolerance = maxOf(series.intervalMillis ?: 60_000L, 60_000L)
+            val sample = if (selectedTime != null) {
+                nearestLatencySampleAt(records, selectedTime!!, tolerance)
+            } else {
+                records.lastOrNull { it.milliseconds != null }
+            }
+            val validValues = records.mapNotNull { it.milliseconds?.toDouble() }
+            val avg = if (validValues.isEmpty()) null else validValues.average()
+            Triple(series, sample, avg)
+        }
+    }
+
+    val duplicateNames = remember(seriesList) {
+        seriesList.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Text(
+            text = TimeFormat.absolute(activeTime),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            readouts.forEachIndexed { index, (series, sample, avg) ->
+                val label = if (series.name in duplicateNames) "${series.name} #${series.targetId}" else series.name
+                val msText = sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC
+                val color = seriesColors[index]
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(insetColor)
+                        .clickable { onFocusSeries(series) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = msText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = TABULAR_FIGURES,
+                        ),
+                        color = if (dimmed) scheme.onSurfaceVariant else scheme.onSurface,
+                        maxLines = 1,
+                    )
+                    if (selectedTime == null && avg != null) {
+                        Text(
+                            text = stringResource(Res.string.probe_latency_avg_short, "${avg.roundToInt()} ms"),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val chartLabel = stringResource(Res.string.probe_latency_all_targets)
+    val stateSummary = readouts.joinToString(", ") { (series, sample, _) ->
+        "${series.name} ${sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC}"
+    } + " · ${TimeFormat.absolute(activeTime)}"
+    val prevSampleLabel = stringResource(Res.string.probe_history_prev_sample)
+    val nextSampleLabel = stringResource(Res.string.probe_history_next_sample)
+    val latestSampleLabel = stringResource(Res.string.probe_history_latest_sample)
+
+    val seriesLinks = remember(clipped) {
+        clipped.map { (series, records) ->
+            val points = records.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+            Triple(series, points, probeChartLinks(points, series.intervalMillis))
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        Box(
+            Modifier
+                .weight(1f)
+                .height(PlotHeight)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = chartLabel
+                    stateDescription = stateSummary
+                    customActions = buildList {
+                        if (timeline.size > 1 && (selectedIndex ?: timeline.lastIndex) > 0) {
+                            add(CustomAccessibilityAction(prevSampleLabel) { stepSelection(-1) })
+                        }
+                        if (timeline.size > 1 && selectedIndex != null && selectedIndex < timeline.lastIndex) {
+                            add(CustomAccessibilityAction(nextSampleLabel) { stepSelection(1) })
+                        }
+                        if (selectedTime != null) {
+                            add(
+                                CustomAccessibilityAction(latestSampleLabel) {
+                                    selectedTime = null
+                                    true
+                                },
+                            )
+                        }
+                    }
+                }
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (event.key) {
+                        Key.DirectionLeft -> stepSelection(-1)
+
+                        Key.DirectionRight -> stepSelection(1)
+
+                        Key.Escape -> {
+                            if (selectedTime == null) {
+                                false
+                            } else {
+                                selectedTime = null
+                                true
+                            }
+                        }
+
+                        else -> false
+                    }
+                }
+                .pointerInput(timeline, start, end) {
+                    detectTapGestures { position ->
+                        val picked = nearestTimestamp(position.x, size.width)
+                        selectedTime = if (picked == selectedTime) null else picked
+                        if (picked != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                .pointerInput(timeline, start, end) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { position ->
+                            val picked = nearestTimestamp(position.x, size.width)
+                            if (picked != null) {
+                                selectedTime = picked
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val picked = nearestTimestamp(change.position.x, size.width)
+                            if (picked != null && picked != selectedTime) {
+                                selectedTime = picked
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                    )
+                }
+                .drawWithCache {
+                    val padding = 4.dp.toPx()
+                    val bottom = size.height - padding
+                    fun xAt(time: Long) = ((time - start).toDouble() / span).toFloat().coerceIn(0f, 1f) * size.width
+                    fun yAt(value: Double) = bottom - (bottom - padding) * (value / ceiling).coerceIn(0.0, 1.0).toFloat()
+
+                    val gridStroke = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                    val einkPatterns = listOf(
+                        null,
+                        PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 3.dp.toPx())),
+                        PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
+                    )
+                    val compiled = seriesLinks.mapIndexed { index, (_, points, links) ->
+                        val path = Path()
+                        val joined = mutableSetOf<ProbeChartPoint>()
+                        for (link in links) {
+                            if (link.acrossGap) continue
+                            path.moveTo(xAt(link.from.time), yAt(requireNotNull(link.from.value)))
+                            path.lineTo(xAt(link.to.time), yAt(requireNotNull(link.to.value)))
+                            joined.add(link.from)
+                            joined.add(link.to)
+                        }
+                        val dots = points
+                            .filter { it.value != null && it !in joined }
+                            .map { Offset(xAt(it.time), yAt(requireNotNull(it.value))) }
+                        val stroke = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = if (eink) einkPatterns[index % einkPatterns.size] else null,
+                        )
+                        Triple(path, dots, stroke)
+                    }
+
+                    onDrawBehind {
+                        drawLine(grid, Offset(0f, padding), Offset(size.width, padding), 1.dp.toPx(), pathEffect = gridStroke)
+                        drawLine(grid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.dp.toPx(), pathEffect = gridStroke)
+                        drawLine(grid, Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+
+                        compiled.forEachIndexed { index, (path, dots, stroke) ->
+                            val color = seriesColors[index]
+                            drawPath(path, color, style = stroke)
+                            dots.forEach { drawCircle(color, 2.2.dp.toPx(), it) }
+                        }
+
+                        selectedTime?.let { chosenTime ->
+                            val x = xAt(chosenTime)
+                            drawLine(
+                                color = axis.copy(alpha = 0.55f),
+                                start = Offset(x, padding),
+                                end = Offset(x, bottom),
+                                strokeWidth = 1.2.dp.toPx(),
+                                pathEffect = gridStroke,
+                            )
+                            readouts.forEachIndexed { index, (_, sample, _) ->
+                                val ms = sample?.milliseconds ?: return@forEachIndexed
+                                val center = Offset(xAt(sample.timestamp), yAt(ms.toDouble()))
+                                drawCircle(cardColor, 5.dp.toPx(), center)
+                                drawCircle(seriesColors[index], 3.2.dp.toPx(), center)
+                            }
+                        }
+                    }
+                },
+        )
+        Column(
+            modifier = Modifier.height(PlotHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(
+                text = chartValue(ceiling, ProbeChartMetric.LATENCY),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
+            Text(
+                text = chartValue(ceiling / 2.0, ProbeChartMetric.LATENCY),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
+            Text(
+                text = chartValue(0.0, ProbeChartMetric.LATENCY),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                color = axis,
+            )
+        }
+    }
+
+    val from = TimeFormat.absolute(start)
+    val to = TimeFormat.absolute(end)
+    val sameDay = from.substringBefore(' ') == to.substringBefore(' ')
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = if (sameDay) TimeFormat.clock(start) else from.substringBeforeLast(':'),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            color = axis,
+        )
+        Text(
+            text = if (sameDay) TimeFormat.clock(end) else to.substringBeforeLast(':'),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            color = axis,
+        )
+    }
+
+    Text(
+        text = stringResource(if (timeline.size == 1) Res.string.probe_history_one_sample else Res.string.probe_history_drag_hint),
+        style = MaterialTheme.typography.labelSmall,
+        color = axis,
+    )
 }
 
 internal fun chartCeiling(peak: Double, metric: ProbeChartMetric): Double {

@@ -46,7 +46,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 lossPercent = response.loss?.let { it[key] ?: 0.0 }?.finitePercent(),
                 targetId = taskId,
             )
-        }
+        }.sortedWith(compareBy<ProbeLatency> { it.targetId ?: Long.MAX_VALUE }.thenBy { it.target })
     }
 
     suspend fun history(
@@ -111,7 +111,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                             }.sortedBy { it.timestamp },
                             intervalMillis = intervalMillis,
                         )
-                    }
+                    }.sortedBy { it.targetId }
                     ProbeHistory(endAt, latency = latency)
                 }
 
@@ -150,7 +150,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 }.sortedBy { it.timestamp },
                 intervalMillis = task?.interval?.takeIf { it > 0 }?.times(1_000),
             )
-        }
+        }.sortedBy { it.targetId }
     }
 
     private suspend fun <T : Any> panelRequest(fetch: suspend () -> T): T = withTimeoutOrNull(15_000) {
@@ -211,7 +211,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                             lossPercent = measurement.loss?.finitePercent(),
                             targetId = id.toLongOrNull(),
                         )
-                    },
+                    }.sortedWith(compareBy<ProbeLatency> { it.targetId ?: Long.MAX_VALUE }.thenBy { it.target }),
                     weight = node.weight ?: 0,
                     os = node.os?.trim()?.takeIf { it.isNotEmpty() },
                     cpuName = node.cpuName?.trim()?.takeIf { it.isNotEmpty() },

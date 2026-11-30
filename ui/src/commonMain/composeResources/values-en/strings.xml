@@ -1167,6 +1167,9 @@
     <string name="probe_history_latest_sample">Latest sample</string>
     <string name="probe_history_latency_unsupported">Latency history is not available for this panel type</string>
     <string name="probe_latency_tap_hint">Tap a target to view its latency history</string>
+    <string name="probe_latency_all_targets">Compare all</string>
+    <string name="probe_latency_more_targets">+%1$d more targets · tap to view all</string>
+    <string name="probe_latency_avg_short">Avg %1$s</string>
     <string name="probe_loss_badge">Loss %1$s</string>
 
     <string name="tools_title">Community tools</string>

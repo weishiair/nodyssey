@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.nodyssey.data.probe.ProbeKind
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeListEngine
 import io.github.nodyssey.data.probe.ProbeListFilter
 import io.github.nodyssey.data.probe.ProbeListSection
@@ -194,6 +195,7 @@ internal fun ProbeRoute(
         onDismissEditor = viewModel::closeEditor,
         onSavePanel = viewModel::savePanel,
         onRemovePanel = viewModel::removePanel,
+        onLoadCardLatencies = viewModel::loadCardLatencySparklines,
     )
 }
 
@@ -209,6 +211,7 @@ internal fun ProbeScreen(
     onSavePanel: (name: String, address: String, kind: ProbeKind) -> Unit,
     onRemovePanel: () -> Unit,
     initialCompactOverride: Boolean? = null,
+    onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
 ) {
     val panels = state.panels
     val appBarState = rememberOneHandAppBarState()
@@ -486,6 +489,8 @@ internal fun ProbeScreen(
                                             ProbeNodeCard(
                                                 entry = entry,
                                                 nowMillis = entry.panel.snapshot.fetchedAt,
+                                                latencyHistory = state.cardLatencyHistory[entry.key].orEmpty(),
+                                                onLoadLatencies = { onLoadCardLatencies(entry.panel, entry.node) },
                                                 onOpen = { onOpenNode(entry.panel.id, entry.node.id) },
                                             )
                                         }
@@ -832,14 +837,21 @@ private fun ProbeSectionHeader(
 private fun ProbeNodeCard(
     entry: ProbeNodeEntry,
     nowMillis: Long,
+    latencyHistory: List<ProbeLatencyHistory>,
+    onLoadLatencies: suspend () -> Unit,
     onOpen: () -> Unit,
 ) {
     val node = entry.node
     val layers = LocalPlazaLayers.current
     val scheme = MaterialTheme.colorScheme
     val dimmed = entry.isDimmed
-    val fastestLatency = node.latencies.mapNotNull { it.milliseconds }.minOrNull()
     val uptimeShort = if (entry.isOnline && !entry.isStale) probeUptimeShort(node.uptimeSeconds) else null
+
+    if (entry.isOnline && !entry.isStale && node.latencies.isNotEmpty() && entry.panel.kind != ProbeKind.CFSM) {
+        LaunchedEffect(entry.key, entry.panel.snapshot.fetchedAt / 60_000L) {
+            onLoadLatencies()
+        }
+    }
 
     val metaParts = buildList {
         probeOsShort(node.os)?.let(::add)
@@ -950,17 +962,6 @@ private fun ProbeNodeCard(
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
                 )
-                if (fastestLatency != null) {
-                    Text(
-                        text = "$fastestLatency ms",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = TABULAR_FIGURES,
-                        ),
-                        color = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(fastestLatency),
-                        maxLines = 1,
-                    )
-                }
             }
         }
 
@@ -977,6 +978,15 @@ private fun ProbeNodeCard(
                 percent = node.diskPercent,
                 detail = probeCompactCapacity(node.diskUsed, node.diskTotal),
                 tone = ProbeMetricTone.DISK,
+                dimmed = dimmed,
+            )
+        }
+
+        if (node.latencies.isNotEmpty()) {
+            HorizontalDivider(color = layers.divider)
+            ProbeLatencyInlineRows(
+                latencies = node.latencies,
+                history = latencyHistory,
                 dimmed = dimmed,
             )
         }
@@ -1168,10 +1178,17 @@ private fun ProbeCompactIdentity(
 
             entry.isStale -> stringResource(Res.string.probe_cached_at, TimeFormat.clock(entry.panel.snapshot.fetchedAt))
 
-            else -> listOfNotNull(
-                probeUptimeShort(node.uptimeSeconds),
-                node.downloadRate?.let { "↓${probeTightRate(it)}" },
-            ).joinToString(" · ")
+            else -> {
+                val compactLatencies = node.latencies
+                    .mapNotNull { it.milliseconds }
+                    .take(3)
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString("/", postfix = "ms")
+                listOfNotNull(
+                    probeUptimeShort(node.uptimeSeconds),
+                    compactLatencies ?: node.downloadRate?.let { "↓${probeTightRate(it)}" },
+                ).joinToString(" · ")
+            }
         }
         if (sub.isNotBlank()) {
             Text(

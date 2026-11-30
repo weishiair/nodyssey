@@ -1382,6 +1382,9 @@
     <string name="probe_history_latest_sample">回到最新采样点</string>
     <string name="probe_history_latency_unsupported">当前面板类型暂不提供延迟历史曲线</string>
     <string name="probe_latency_tap_hint">点击线路查看对应延迟趋势</string>
+    <string name="probe_latency_all_targets">全部对比</string>
+    <string name="probe_latency_more_targets">还有 %1$d 条线路，点击查看全部</string>
+    <string name="probe_latency_avg_short">均 %1$s</string>
     <string name="probe_loss_badge">丢包 %1$s</string>
 
     <string name="tools_title">社区工具</string>
