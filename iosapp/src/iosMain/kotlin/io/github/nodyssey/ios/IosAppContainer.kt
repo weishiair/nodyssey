@@ -95,6 +95,7 @@ import io.github.nodyssey.data.offline.OfflineImageSource
 import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OfflineWorkScheduler
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
+import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyClientKind
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
@@ -347,6 +348,24 @@ class IosAppContainer(
             http = NSUrlSessionTransport { imageHostSession.current },
             dispatchers = dispatchers,
             clock = clock,
+        )
+    }
+
+    override val probeRepository by lazy {
+        val session = ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.THIRD_PARTY)) { proxy ->
+            appleUrlSession(
+                userAgent = userAgent.value,
+                acceptLanguage = acceptLanguage,
+                cookies = null,
+                proxy = proxy,
+                followRedirects = false,
+            )
+        }
+        DefaultProbeRepository(
+            createPreferenceDataStore("server-probes"),
+            NSUrlSessionTransport { session.current },
+            clock,
+            dispatchers,
         )
     }
 

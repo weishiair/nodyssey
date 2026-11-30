@@ -1243,6 +1243,47 @@
     <string name="action_load_anyway">仍要加载</string>
 
     <!-- Community tools (9a) -->
+    <string name="probe_title">服务器探针</string>
+    <string name="probe_subtitle">查看自建面板的服务器状态</string>
+    <string name="probe_add">添加面板</string>
+    <string name="probe_edit">编辑面板</string>
+    <string name="probe_remove">移除面板</string>
+    <string name="probe_remove_prompt">移除「%1$s」及其本地数据？</string>
+    <string name="probe_empty">添加一个公开面板以查看服务器状态。</string>
+    <string name="probe_no_nodes">面板没有公开节点</string>
+    <string name="probe_online_count">%1$d / %2$d 台在线</string>
+    <string name="probe_updated_at">更新于 %1$s</string>
+    <string name="probe_cached_at">上次数据 · %1$s</string>
+    <string name="probe_name">名称（选填）</string>
+    <string name="probe_address">HTTPS 面板地址</string>
+    <string name="probe_monitor_kind">极简探针</string>
+    <string name="probe_test_and_save">测试并保存</string>
+    <string name="probe_online">在线</string>
+    <string name="probe_offline">离线</string>
+    <string name="probe_no_data">暂无数据</string>
+    <string name="probe_node_missing">服务器已不在面板中</string>
+    <string name="probe_last_sample">最后上报</string>
+    <string name="probe_latency_title">延迟与丢包</string>
+    <string name="probe_history_title">历史趋势</string>
+    <string name="probe_history_hours">%1$d 小时</string>
+    <string name="probe_history_latency">延迟</string>
+    <string name="probe_history_empty">这个时段暂无历史数据</string>
+    <string name="probe_history_gap">虚线表示采样中断</string>
+    <string name="probe_history_one_sample">这个时段只有一个有效采样</string>
+    <string name="probe_live_readings">实时读数</string>
+    <string name="probe_fastest_latency">最低延迟</string>
+    <string name="probe_latency_empty">暂无延迟数据</string>
+    <string name="probe_loss_hour">近 1 小时丢包 %1$s</string>
+    <string name="probe_memory">内存</string>
+    <string name="probe_disk">磁盘</string>
+    <string name="probe_download">下载速度</string>
+    <string name="probe_upload">上传速度</string>
+    <string name="probe_error_address">请输入 HTTPS 面板的首页地址。</string>
+    <string name="probe_error_access">面板拒绝访问，请检查是否已开启公开访问。</string>
+    <string name="probe_error_format">无法读取面板数据，请检查面板类型、地址或版本。</string>
+    <string name="probe_error_network">暂时连不上面板，请稍后刷新。</string>
+    <string name="probe_error_storage">无法读写本地面板数据。</string>
+
     <string name="tools_title">社区工具</string>
     <string name="tools_group_browse">逛</string>
     <string name="tools_group_play">玩</string>
