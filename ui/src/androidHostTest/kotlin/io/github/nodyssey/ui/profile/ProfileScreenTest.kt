@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -69,6 +70,40 @@ class ProfileScreenTest {
         composeRule.runOnIdle { signedIn = false }
         grid.performScrollToNode(hasText("NodeSeek 邮箱"))
         composeRule.onNodeWithText(label).assertDoesNotExist()
+    }
+
+    @Test
+    fun `profile community grid includes image host and keeps about community last`() {
+        var imageHostOpened = 0
+        composeRule.setContent {
+            PlazaTheme {
+                ProfileScreen(
+                    state = ProfileUiState(isSignedIn = true, displayName = "reader"),
+                    destinations = ProfileDestinations(
+                        vpsCalculator = {},
+                        imageHost = { imageHostOpened++ },
+                    ),
+                    onSignIn = {},
+                    onRetry = {},
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = {},
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        val grid = composeRule.onNode(hasScrollToIndexAction())
+        grid.performScrollToNode(hasText("关于社区"))
+        val calculatorBounds = composeRule.onNodeWithText("剩余价值\n计算器").getUnclippedBoundsInRoot()
+        val imageHostBounds = composeRule.onNodeWithText("图床").getUnclippedBoundsInRoot()
+        val aboutBounds = composeRule.onNodeWithText("关于社区").getUnclippedBoundsInRoot()
+
+        assertTrue("calculator should sit left of image host", calculatorBounds.left < imageHostBounds.left)
+        assertTrue("image host should sit left of about community", imageHostBounds.left < aboutBounds.left)
+
+        composeRule.onNodeWithText("图床").performClick()
+        assertEquals(1, imageHostOpened)
     }
 
     @Test

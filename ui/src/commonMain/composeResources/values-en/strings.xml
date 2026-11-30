@@ -1260,7 +1260,7 @@
     <string name="imagehost_short_imgbb">imgbb</string>
     <string name="imagehost_short_custom">Custom host</string>
 
-    <string name="imagehost_hint_nodeimage">The one the web editor uses. Copy the key from the API page in the top right of nodeimage.com</string>
+    <string name="imagehost_hint_nodeimage">The one the web editor uses. Connect in one tap with your signed-in forum account, or paste an API key from nodeimage.com</string>
     <string name="imagehost_hint_lsky">Enter your own site address; generate the token under Settings › API in the Lsky admin</string>
     <string name="imagehost_hint_easyimage">Enter your own site address and turn on API upload under Security › Advanced in the admin. This one only uploads — there is no list to read back</string>
     <string name="imagehost_hint_smms">Sign in to sm.ms and generate it under Dashboard › API Token</string>
@@ -1301,6 +1301,13 @@
     <string name="imagehost_key_save">Save and connect</string>
     <string name="imagehost_key_replace">Save</string>
     <string name="imagehost_key_saved">Saved</string>
+    <string name="imagehost_auto_connect">Connect NodeImage</string>
+    <string name="imagehost_auto_sync">Sync key</string>
+    <string name="imagehost_connecting">Connecting…</string>
+    <string name="imagehost_connected_notice">Connected to NodeImage</string>
+    <string name="imagehost_auto_connect_hint">Authorizes with your forum account and saves the key on this device only</string>
+    <string name="imagehost_manual_key">Enter API key manually</string>
+    <string name="imagehost_manual_key_replace">Replace API key manually</string>
     <string name="imagehost_key_cleared">Disconnected</string>
     <string name="imagehost_key_not_stored">Not saved: this device’s key store refused to keep the credential</string>
     <string name="imagehost_clear_key">Disconnect</string>
@@ -1325,6 +1332,9 @@
     <string name="imagehost_error_unsupported">This host only offers uploading; listing and deleting have to be done on its own site</string>
     <string name="imagehost_error_unparsable">The host’s answer could not be read; for a custom host, check the path to the URL</string>
     <string name="imagehost_error_insecure_link">The host returned an http link; stickers need https</string>
+    <string name="imagehost_error_auth_rejected">NodeImage did not accept this authorization — make sure you are signed in and try again</string>
+    <string name="imagehost_error_account_mismatch">The authorized NodeImage account does not match your current forum account</string>
+    <string name="imagehost_error_account_changed">The signed-in account changed — connect again</string>
 
     <string name="composer_upload_not_configured">No image host connected — pick one and fill in its key under Me › Account settings › Image host</string>
     <string name="composer_upload_invalid_key">The image host key is invalid — enter it again under Account settings › Image host</string>

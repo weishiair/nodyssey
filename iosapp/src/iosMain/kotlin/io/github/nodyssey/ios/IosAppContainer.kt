@@ -84,6 +84,7 @@ import io.github.nodyssey.data.dns.resolvesOverHttps
 import io.github.nodyssey.data.imagehost.DataStoreImageHostSettings
 import io.github.nodyssey.data.imagehost.DefaultImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.NodeImageAuthSession
 import io.github.nodyssey.data.local.createNodeSeekDatabase
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.lottery.LotteryStore
@@ -143,6 +144,7 @@ import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.SiteHtmlClient
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.core.net.WebUrl
+import io.github.plaza.core.net.appleEphemeralUrlSession
 import io.github.plaza.core.net.appleUrlSession
 import io.github.plaza.core.net.deviceAcceptLanguage
 import io.github.plaza.core.readAppVersion
@@ -649,11 +651,53 @@ class IosAppContainer(
         )
     }
 
+    private val forumAuthorizationSession by lazy {
+        ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.FORUM)) { proxy ->
+            appleUrlSession(
+                userAgent = userAgent.value,
+                acceptLanguage = acceptLanguage,
+                referer = "${NodeSeekSite.BASE_URL}/",
+                proxy = proxy,
+                followRedirects = false,
+            )
+        }
+    }
+
+    private val forumAuthorizationTransport by lazy {
+        val encryptedNoRedirect = AppleEchTransport(
+            fallback = NSUrlSessionTransport { forumAuthorizationSession.current },
+            config = { dohPolicy.currentConfig() },
+            usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
+            userAgent = userAgent.value,
+            acceptLanguage = acceptLanguage,
+            referer = "${NodeSeekSite.BASE_URL}/",
+            sessionCookies = sessionCookies,
+            byteSession = { forumAuthorizationSession.current },
+            followRedirects = false,
+        )
+        accountRequests.guard(CookieScrubbingTransport(encryptedNoRedirect, sessionCookies))
+    }
+
     override val imageHostRepository: ImageHostRepository by lazy {
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(secretStore("imagehost"), secretCipher),
             http = NSUrlSessionTransport { imageHostSession.current },
             dispatchers = dispatchers,
+            forumAuthorizationHttp = forumAuthorizationTransport,
+            createNodeImageAuthSession = {
+                val session = appleEphemeralUrlSession(
+                    userAgent = userAgent.value,
+                    acceptLanguage = acceptLanguage,
+                    proxy = imageHostSession.currentRoute,
+                    followRedirects = false,
+                )
+                object : NodeImageAuthSession {
+                    override val http = NSUrlSessionTransport { session }
+                    override fun close() {
+                        session.finishTasksAndInvalidate()
+                    }
+                }
+            },
         )
     }
 

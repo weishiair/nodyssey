@@ -151,6 +151,9 @@ class ProxiedUrlSession(
      */
     val current: NSURLSession get() = state.value.session
 
+    /** The proxy route currently backing [current], for short-lived ephemeral sessions to mirror. */
+    val currentRoute: ProxyRoute? get() = state.value.through
+
     /** The owner cancels the route collector before closing a short-lived isolated graph. */
     fun invalidate() {
         sessions.value.forEach { it.invalidateAndCancel() }

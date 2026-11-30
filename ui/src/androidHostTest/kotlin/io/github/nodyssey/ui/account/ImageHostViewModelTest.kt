@@ -1,5 +1,9 @@
 package io.github.nodyssey.ui.account
 
+import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.Site
+import io.github.nodyssey.data.ProfileRepository
+import io.github.nodyssey.data.UserProfile
 import io.github.nodyssey.data.imagehost.ConfigProblem
 import io.github.nodyssey.data.imagehost.CustomHostFields
 import io.github.nodyssey.data.imagehost.HostedImage
@@ -9,12 +13,21 @@ import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostUpload
+import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.imagehost_connected_notice
+import io.github.nodyssey.ui.resources.imagehost_error_account_changed
+import io.github.nodyssey.ui.resources.imagehost_error_account_mismatch
 import io.github.nodyssey.ui.resources.imagehost_key_not_stored
+import io.github.plaza.core.net.SessionCookieStore
+import io.github.plaza.core.net.SessionCookies
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -268,6 +281,99 @@ class ImageHostViewModelTest {
         assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
     }
 
+    @Test
+    fun `one-tap NodeImage connect stores masked credential, loads images and announces success`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        repository.autoConnectKey = KEY
+        repository.images = listOf(item("abc"))
+        val session = fakeSession(signedIn = true)
+        val profile = fakeProfile(uid = 42L)
+        val viewModel = ImageHostViewModel(repository, session, profile, Site.NODESEEK)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.supportsAutoConnect)
+        viewModel.toggleManualKey()
+        assertTrue(viewModel.uiState.value.manualKeyExpanded)
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(42L, repository.lastExpectedUid)
+        assertTrue(state.connected)
+        assertFalse(state.isConnectingNodeImage)
+        assertFalse(state.manualKeyExpanded)
+        assertEquals("0123……cdef", state.credentialMask)
+        assertFalse(state.toString().contains(KEY))
+        assertEquals(1, state.images.size)
+        assertEquals(AccountMessage.Info(Res.string.imagehost_connected_notice), state.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect asks to sign in when forum session is signed out`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = false), fakeProfile(uid = null), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(0, repository.autoConnectCalls)
+        assertEquals(AccountMessage.Failure(SiteError.LoginRequired), viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect forwards Cloudflare challenge and account mismatch errors`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val challenge = SiteError.Cloudflare("https://www.nodeseek.com/connect?target=NodeImage")
+        repository.autoConnectFailure = SiteException(challenge)
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = true), fakeProfile(uid = 42L), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(AccountMessage.Failure(challenge), viewModel.uiState.value.message)
+        assertFalse(viewModel.uiState.value.isConnectingNodeImage)
+
+        repository.autoConnectFailure = ImageHostException(ImageHostError.AccountMismatch)
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(AccountMessage.Info(Res.string.imagehost_error_account_mismatch), viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect aborts if forum session changes mid-flight`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val session = fakeSession(signedIn = true)
+        repository.onBeforeAutoConnectCheck = { session.beginAccountChange() }
+        val viewModel = ImageHostViewModel(repository, session, fakeProfile(uid = 42L), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.connected)
+        assertEquals(AccountMessage.Info(Res.string.imagehost_error_account_changed), viewModel.uiState.value.message)
+    }
+
+    private fun fakeSession(signedIn: Boolean): SessionRepository {
+        val store = object : SessionCookieStore {
+            override fun cookieHeader(url: String): String? = if (signedIn) "session=abc" else null
+            override fun setCookie(url: String, cookie: String) = Unit
+            override suspend fun removeAll() = Unit
+            override fun flush() = Unit
+        }
+        return SessionRepository(SessionCookies(NodeSeekSite.configFor(Site.NODESEEK), store))
+    }
+
+    private fun fakeProfile(uid: Long?): ProfileRepository = object : ProfileRepository {
+        override val selfUid: StateFlow<Long?> = MutableStateFlow(uid)
+        override suspend fun profile(refresh: Boolean): UserProfile = throw UnsupportedOperationException()
+        override suspend fun profile(uid: Long): UserProfile = throw UnsupportedOperationException()
+    }
+
     private fun item(id: String) = HostedImage(
         id = id,
         fileName = "$id.webp",
@@ -285,12 +391,32 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     var images: List<HostedImage> = emptyList()
     var failure: ImageHostException? = null
+    var autoConnectSupported = false
+    var autoConnectKey: String = KEY
+    var autoConnectFailure: Throwable? = null
+    var autoConnectCalls = 0
+    var lastExpectedUid: Long? = null
+    var onBeforeAutoConnectCheck: (() -> Unit)? = null
 
     /** A device whose Keystore turns every write down. See [save]. */
     var keyStoreRefuses = false
     val deleted = mutableListOf<String>()
     val saved = mutableListOf<ImageHostConfig>()
     var imagesCalls = 0
+
+    override val supportsNodeImageAutoConnect: Boolean get() = autoConnectSupported
+
+    override suspend fun connectNodeImage(expectedUid: Long?, checkCurrent: () -> Unit): ImageHostConfig {
+        autoConnectCalls++
+        lastExpectedUid = expectedUid
+        autoConnectFailure?.let { throw it }
+        onBeforeAutoConnectCheck?.invoke()
+        checkCurrent()
+        val config = ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = autoConnectKey)
+        save(config)
+        select(ImageHostProvider.NODE_IMAGE)
+        return config
+    }
 
     /** Seeds a host as if it had been configured on a previous visit. */
     fun store(config: ImageHostConfig) {

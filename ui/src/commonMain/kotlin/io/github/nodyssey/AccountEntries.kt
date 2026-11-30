@@ -65,6 +65,8 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
         ImageHostRoute(
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
+            onSignIn = { backStack.add(SignInKey) },
+            onVerify = { url -> backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE)) },
             // Every image host is a different site with a different session; the in-app web
             // view exists to carry NodeSeek's cookies and has no business holding these.
             onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } },
