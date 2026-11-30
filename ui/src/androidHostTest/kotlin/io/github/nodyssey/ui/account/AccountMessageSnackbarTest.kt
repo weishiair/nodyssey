@@ -42,6 +42,7 @@ class AccountMessageSnackbarTest {
     private var verifiedUrl: String? = null
     private var verified = false
     private var browserUrl: String? = null
+    private var externalBrowserUrl: String? = null
     private var signedIn = false
     private var retried = false
 
@@ -49,6 +50,8 @@ class AccountMessageSnackbarTest {
         message: AccountMessage?,
         onRetry: (() -> Unit)? = null,
         onOpenBrowser: ((String) -> Unit)? = null,
+        onOpenExternalBrowser: ((String) -> Unit)? = null,
+        embeddedWebViewSupportsSecurityCheck: Boolean = true,
     ) {
         composeRule.setContent {
             PlazaTheme {
@@ -68,6 +71,8 @@ class AccountMessageSnackbarTest {
                         },
                         onRetry = onRetry,
                         onOpenBrowser = onOpenBrowser,
+                        onOpenExternalBrowser = onOpenExternalBrowser,
+                        embeddedWebViewSupportsSecurityCheck = embeddedWebViewSupportsSecurityCheck,
                     )
                 }
             }
@@ -117,6 +122,27 @@ class AccountMessageSnackbarTest {
         composeRule.onNodeWithText("在网页中打开").performClick()
 
         assertEquals(NodeSeekSite.BASE_URL, browserUrl)
+        assertFalse(verified)
+        assertFalse(retried)
+    }
+
+    @Test
+    fun `a site security check on iOS uses external browser recovery instead of embedded web view`() {
+        setMessage(
+            AccountMessage.Failure(SiteError.SecurityCheck(NodeImageSite.NODESEEK_AUTHORIZATION_CHALLENGE)),
+            onRetry = { retried = true },
+            onOpenBrowser = { browserUrl = it },
+            onOpenExternalBrowser = { externalBrowserUrl = NodeImageSite.SITE_URL },
+            embeddedWebViewSupportsSecurityCheck = false,
+        )
+
+        composeRule.onNodeWithText("论坛正在进行安全检查").assertIsDisplayed()
+        composeRule.onNodeWithText("在网页中打开").assertDoesNotExist()
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
+        composeRule.onNodeWithText("用浏览器打开").performClick()
+
+        assertEquals(NodeImageSite.SITE_URL, externalBrowserUrl)
+        assertEquals(null, browserUrl)
         assertFalse(verified)
         assertFalse(retried)
     }

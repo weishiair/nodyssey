@@ -16,6 +16,7 @@ import io.github.nodyssey.data.imagehost.ImageHostError
 import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.normalizedSiteUrl
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.resources.Res
@@ -102,6 +103,9 @@ class ImageHostViewModel(
 
     fun toggleManualKey() =
         _uiState.update { it.copy(manualKeyExpanded = !it.manualKeyExpanded) }
+
+    fun expandManualKey() =
+        _uiState.update { it.copy(manualKeyExpanded = true) }
 
     fun connectNodeImage() {
         val state = _uiState.value
@@ -200,30 +204,15 @@ class ImageHostViewModel(
         }
         viewModelScope.launch {
             repository.save(config)
-            // Read the credential back rather than assume the write took. A secret goes to disk
-            // through the Android Keystore (iOS stores it as typed, out of backup), and a
-            // device that refuses to encrypt refuses the write rather than storing the credential
-            // in the clear (see `DataStoreImageHostSettings.save`, and the tests that pin it). That
-            // refusal has no other way of being noticed: without this check the screen answers 已保存,
-            // shows a fingerprint of a credential that never landed, and the next visit either says
-            // 未连接 or keeps an older key.
+            // Read the whole record back rather than assume the write took. A secret goes to disk
+            // through the Android Keystore (iOS stores it as typed, out of backup), and a device
+            // that refuses to encrypt aborts the entire edit rather than storing plaintext or
+            // wiping an existing key (see `DataStoreImageHostSettings.save`, and the tests that
+            // pin it). Comparing every persisted field catches both a refused new credential and an
+            // address/custom-field edit aborted because the existing secret beside it could not be
+            // re-encrypted.
             val persisted = repository.config(config.provider).first()
-            val secretRejected =
-                (config.secret.isNotBlank() && persisted.secret != config.secret.trim()) ||
-                    (
-                        config.provider == ImageHostProvider.CUSTOM &&
-                            (
-                                (
-                                    config.custom.headerValue.isNotBlank() &&
-                                        persisted.custom.headerValue != config.custom.headerValue.trim()
-                                    ) ||
-                                    (
-                                        config.custom.formFields.isNotBlank() &&
-                                            persisted.custom.formFields != config.custom.formFields.trim()
-                                        )
-                                )
-                        )
-            if (secretRejected) {
+            if (!config.matchesPersisted(persisted)) {
                 storedToken = persisted.token
                 _uiState.update {
                     it.copy(
@@ -236,14 +225,15 @@ class ImageHostViewModel(
                 }
                 return@launch
             }
-            storedToken = config.token
+            storedToken = persisted.token
             _uiState.update {
                 it.copy(
                     tokenInput = "",
                     manualKeyExpanded = false,
                     connected = true,
-                    credentialMask = config.secret.mask(),
-                    siteUrlInput = config.siteUrl,
+                    credentialMask = persisted.secret.mask(),
+                    siteUrlInput = persisted.siteUrl,
+                    custom = persisted.custom,
                     problem = null,
                     deleting = null,
                     images = emptyList(),
@@ -459,6 +449,18 @@ private fun String.mask(): String? = when {
     isBlank() -> null
     length <= MASK_EDGE * 2 -> "*".repeat(length)
     else -> "${take(MASK_EDGE)}……${takeLast(MASK_EDGE)}"
+}
+
+private fun ImageHostConfig.matchesPersisted(persisted: ImageHostConfig): Boolean {
+    if (persisted.token.trim() != token.trim()) return false
+    if (persisted.siteUrl.normalizedSiteUrl() != siteUrl.normalizedSiteUrl()) return false
+    if (provider != ImageHostProvider.CUSTOM) return true
+    return persisted.custom.fileField.trim() == custom.fileField.trim() &&
+        persisted.custom.headerName.trim() == custom.headerName.trim() &&
+        persisted.custom.headerValue.trim() == custom.headerValue.trim() &&
+        persisted.custom.formFields.trim() == custom.formFields.trim() &&
+        persisted.custom.urlPath.trim() == custom.urlPath.trim() &&
+        persisted.custom.urlPrefix.trim() == custom.urlPrefix.trim()
 }
 
 private const val MASK_EDGE = 4

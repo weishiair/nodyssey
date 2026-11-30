@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.account
 
+import io.github.nodyssey.core.NodeImageSite
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.Site
 import io.github.nodyssey.data.ProfileRepository
@@ -282,6 +283,72 @@ class ImageHostViewModelTest {
         assertNull(state.credentialMask)
         assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
     }
+
+    @Test
+    fun `an aborted site-url edit when the key store refuses is reported rather than announced as saved`() =
+        runTest(dispatcher) {
+            repository.store(
+                ImageHostConfig(ImageHostProvider.LSKY_PRO, siteUrl = "https://old.example.com", token = OTHER_KEY),
+            )
+            repository.select(ImageHostProvider.LSKY_PRO)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.updateSiteUrl("https://new.example.com")
+            viewModel.save()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue("existing working host must remain connected", state.connected)
+            assertEquals("1|ls……imal", state.credentialMask)
+            assertEquals(
+                "https://old.example.com",
+                repository.config(ImageHostProvider.LSKY_PRO).first().siteUrl,
+            )
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
+    @Test
+    fun `an aborted custom host edit when the key store refuses is reported rather than announced as saved`() =
+        runTest(dispatcher) {
+            repository.store(
+                ImageHostConfig(
+                    provider = ImageHostProvider.CUSTOM,
+                    siteUrl = "https://old.example.com/upload",
+                    custom = CustomHostFields(fileField = "file", headerValue = "secret", urlPath = "data.url"),
+                ),
+            )
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.updateCustom { it.copy(urlPath = "data.link") }
+            viewModel.save()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue(state.connected)
+            assertEquals("data.url", repository.config(ImageHostProvider.CUSTOM).first().custom.urlPath)
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
+    @Test
+    fun `iOS security check external recovery opens NodeImage site and expands manual key entry`() =
+        runTest(dispatcher) {
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+            var openedUrl: String? = null
+
+            assertFalse(viewModel.uiState.value.manualKeyExpanded)
+            openNodeImageInExternalBrowser(viewModel) { openedUrl = it }
+            assertEquals(NodeImageSite.SITE_URL, openedUrl)
+            assertTrue(viewModel.uiState.value.manualKeyExpanded)
+
+            openNodeImageInExternalBrowser(viewModel) { openedUrl = it }
+            assertTrue("repeated external recovery must keep manual key expanded", viewModel.uiState.value.manualKeyExpanded)
+        }
 
     @Test
     fun `one-tap NodeImage connect stores masked credential, loads images and announces success`() = runTest(dispatcher) {

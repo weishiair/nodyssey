@@ -203,7 +203,11 @@ fun ImageHostRoute(
         onSignIn = onSignIn,
         onVerify = onVerify,
         onOpenBrowser = onOpenBrowser,
-        onOpenExternalBrowser = onOpenUrl,
+        // On iOS the embedded WKWebView cannot pass NodeSeek's security check and Safari's cookies
+        // never return to the app, so opening nodeseek.com in Safari neither unblocks cAuth nor
+        // yields an API key. Opening nodeimage.com in Safari lets the user finish NodeSeek web auth
+        // there, copy the key, and paste it straight into the expanded manual field here.
+        onOpenExternalBrowser = { openNodeImageInExternalBrowser(viewModel, onOpenUrl) },
         onRetry = if (state.provider == ImageHostProvider.NODE_IMAGE && state.supportsAutoConnect) {
             viewModel::connectNodeImage
         } else {
@@ -237,6 +241,14 @@ fun ImageHostRoute(
         },
         modifier = modifier,
     )
+}
+
+internal fun openNodeImageInExternalBrowser(
+    viewModel: ImageHostViewModel,
+    onOpenUrl: (String) -> Unit,
+) {
+    viewModel.expandManualKey()
+    onOpenUrl(NodeImageSite.SITE_URL)
 }
 
 /**

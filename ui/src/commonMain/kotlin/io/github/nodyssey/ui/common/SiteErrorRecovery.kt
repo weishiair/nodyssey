@@ -73,6 +73,7 @@ fun siteErrorRecovery(
     /** Opens a readable forum page in a regular WebView (`WebViewGoal.MANAGE`) for [SiteError.SecurityCheck]. */
     onOpenBrowser: ((String) -> Unit)? = null,
     onOpenExternalBrowser: ((String) -> Unit)? = null,
+    embeddedWebViewSupportsSecurityCheck: Boolean = embeddedWebViewPassesSiteSecurityCheck,
 ): StatusAction? {
     val verify = stringResource(Res.string.action_verify)
     val signIn = stringResource(Res.string.action_sign_in)
@@ -103,7 +104,7 @@ fun siteErrorRecovery(
         // `WebViewGoal.CHALLENGE` (`onVerify`) — use a regular `WebViewGoal.MANAGE` page on Android
         // (`onOpenBrowser`) or the external browser on iOS (`onOpenExternalBrowser`).
         is SiteError.SecurityCheck ->
-            if (embeddedWebViewPassesSiteSecurityCheck) {
+            if (embeddedWebViewSupportsSecurityCheck) {
                 onOpenBrowser?.let { open -> StatusAction(openInBrowser) { open(error.webViewUrl(NodeSeekSite.BASE_URL)) } }
             } else {
                 onOpenExternalBrowser?.let { open ->

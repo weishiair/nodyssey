@@ -29,6 +29,7 @@ import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.status_sign_in_title
 import io.github.nodyssey.ui.resources.status_unknown_title
 import io.github.nodyssey.ui.resources.status_unparsable_title
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.TonalTagShape
@@ -86,6 +87,7 @@ internal fun AccountMessageSnackbar(
     onRetry: (() -> Unit)? = null,
     onOpenBrowser: ((String) -> Unit)? = null,
     onOpenExternalBrowser: ((String) -> Unit)? = null,
+    embeddedWebViewSupportsSecurityCheck: Boolean = embeddedWebViewPassesSiteSecurityCheck,
 ) {
     val text = message?.let { accountMessageText(it) }
     val error = (message as? AccountMessage.Failure)?.error
@@ -97,6 +99,7 @@ internal fun AccountMessageSnackbar(
             onRetry = onRetry,
             onOpenBrowser = onOpenBrowser,
             onOpenExternalBrowser = onOpenExternalBrowser,
+            embeddedWebViewSupportsSecurityCheck = embeddedWebViewSupportsSecurityCheck,
         )
     }
     LaunchedEffect(message, text) {
