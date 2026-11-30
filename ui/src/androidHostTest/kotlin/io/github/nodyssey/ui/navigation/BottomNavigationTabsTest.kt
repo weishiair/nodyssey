@@ -137,9 +137,10 @@ class BottomNavigationTabsTest {
         compose.onNodeWithText("通知").assertIsDisplayed()
         compose.onNodeWithText("3").assertIsDisplayed()
 
-        // Inspect rendered pixels over the badge area inside the selected liquid-glass droplet:
-        // a whole-row ColorFilter.tint(Color.White) would flatten both the error fill and the "3"
-        // glyph into an untinted monochrome white blob with no red-dominant pixels or digit contrast.
+        // Inspect rendered pixels strictly inside the red badge fill under the selected liquid-glass
+        // droplet: a whole-row ColorFilter.tint(Color.White) removes the red error fill, while a
+        // solid-filled badge with flattened digits would have zero contrasting pixels enclosed
+        // within the red fill's row/column spans (excluding dark bar pixels outside the circle).
         val barBounds = compose.onNodeWithTag("bottom-tabs").fetchSemanticsNode().boundsInRoot
         val badgeTextBounds = compose.onNodeWithText("3").fetchSemanticsNode().boundsInRoot
         val pixels = compose.onNodeWithTag("bottom-tabs").captureToImage().toPixelMap()
@@ -149,28 +150,57 @@ class BottomNavigationTabsTest {
         val right = (ceil(badgeTextBounds.right - barBounds.left).toInt() + pad).coerceIn(left, pixels.width - 1)
         val bottom = (ceil(badgeTextBounds.bottom - barBounds.top).toInt() + pad).coerceIn(top, pixels.height - 1)
 
+        val width = right - left + 1
+        val height = bottom - top + 1
+        val rowMinX = IntArray(height) { Int.MAX_VALUE }
+        val rowMaxX = IntArray(height) { Int.MIN_VALUE }
+        val colMinY = IntArray(width) { Int.MAX_VALUE }
+        val colMaxY = IntArray(width) { Int.MIN_VALUE }
         var redBadgePixels = 0
-        var darkInkPixels = 0
-        var minLuminance = 1f
-        var maxLuminance = 0f
+        var redFillLuminanceSum = 0f
+
         for (y in top..bottom) {
             for (x in left..right) {
                 val c = pixels[x, y]
                 val redDominance = c.red - maxOf(c.green, c.blue)
                 val lum = c.luminance()
-                if (redDominance >= 0.15f) redBadgePixels++
-                if (lum <= 0.25f) darkInkPixels++
-                if (lum < minLuminance) minLuminance = lum
-                if (lum > maxLuminance) maxLuminance = lum
+                if (redDominance >= 0.15f && lum >= 0.35f) {
+                    redBadgePixels++
+                    redFillLuminanceSum += lum
+                    val ry = y - top
+                    val rx = x - left
+                    if (x < rowMinX[ry]) rowMinX[ry] = x
+                    if (x > rowMaxX[ry]) rowMaxX[ry] = x
+                    if (y < colMinY[rx]) colMinY[rx] = y
+                    if (y > colMaxY[rx]) colMaxY[rx] = y
+                }
             }
         }
         assertTrue(
             "Expected red-tinted error badge pixels inside selected monochrome glass tab, found $redBadgePixels",
             redBadgePixels >= 10,
         )
+
+        val avgFillLuminance = redFillLuminanceSum / redBadgePixels
+        var interiorDigitPixels = 0
+        var minInteriorLuminance = 1f
+        for (y in top..bottom) {
+            val ry = y - top
+            val minX = rowMinX[ry]
+            val maxX = rowMaxX[ry]
+            if (minX >= maxX) continue
+            for (x in (minX + 1) until maxX) {
+                val rx = x - left
+                if (y <= colMinY[rx] || y >= colMaxY[rx]) continue
+                val lum = pixels[x, y].luminance()
+                if (lum < minInteriorLuminance) minInteriorLuminance = lum
+                if (lum <= avgFillLuminance - 0.18f) interiorDigitPixels++
+            }
+        }
         assertTrue(
-            "Expected contrasting digit pixels inside unread badge (darkInk=$darkInkPixels, lumRange=${maxLuminance - minLuminance})",
-            darkInkPixels >= 4 && (maxLuminance - minLuminance) >= 0.25f,
+            "Expected contrasting digit pixels strictly inside the red badge fill " +
+                "(interiorDigitPixels=$interiorDigitPixels, avgFillLum=$avgFillLuminance, minInteriorLum=$minInteriorLuminance)",
+            interiorDigitPixels >= 4,
         )
 
         compose.onNodeWithText("我的").performTouchInput { click() }

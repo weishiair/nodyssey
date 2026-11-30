@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,6 +80,7 @@ import io.github.plaza.designsys.component.listAvatarSize
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
+import io.github.plaza.designsys.theme.nativeControls
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -360,8 +362,10 @@ private fun NewConversationSheet(
                 .padding(horizontal = Spacing.lg)
                 .padding(bottom = Spacing.xl)
                 .navigationBarsPadding()
-                // Reuse the sheet keyboard guard so iPad floating keyboards do not crush the sheet.
-                .replySheetKeyboardPadding(),
+                // Only native iOS/iPad sheets need UIKit's keyboardLayoutGuide guard (to ignore
+                // iPad floating keyboards). Compose ModalBottomSheet fallback (including iPad e-ink)
+                // already consumes WindowInsets.ime, so using imePadding() avoids double padding.
+                .then(if (nativeControls) Modifier.replySheetKeyboardPadding() else Modifier.imePadding()),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             OutlinedTextField(
