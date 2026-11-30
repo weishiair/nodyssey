@@ -39,7 +39,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
@@ -103,6 +102,16 @@ import com.kyant.backdrop.shadow.Shadow as BackdropShadow
  * while the user presses or drags across the bar.
  */
 val LocalLiquidGlassTabScale = staticCompositionLocalOf { { 1f } }
+
+/**
+ * Accent colour exposed to tabs rendered inside the hidden magnifying capture layer of
+ * [LiquidGlassBottomTabs]; [Color.Unspecified] outside that layer.
+ *
+ * Tab items apply this to their own icon and label rather than tinting the whole capture row with a
+ * `ColorFilter`, which would flatten multi-colour decorations (such as an unread counter `Badge`)
+ * into a solid accent blob.
+ */
+val LocalLiquidGlassTabAccentColor = staticCompositionLocalOf { Color.Unspecified }
 
 /**
  * Kyant `backdrop` 2.0 liquid-glass bottom tab bar:
@@ -254,12 +263,14 @@ fun LiquidGlassBottomTabs(
         )
 
         // Layer 2: Hidden accent-tinted capture of the bar so the floating droplet magnifies and
-        // refracts the icons underneath it in the active theme's accent colour.
+        // refracts the icons underneath it in the active theme's accent colour while keeping
+        // multi-colour decorations such as unread badges untinted.
         if (hasSelection) {
             CompositionLocalProvider(
                 LocalLiquidGlassTabScale provides {
                     lerp(1f, 1.18f, drag.pressProgress)
                 },
+                LocalLiquidGlassTabAccentColor provides accentColor,
             ) {
                 Row(
                     modifier = Modifier
@@ -296,8 +307,7 @@ fun LiquidGlassBottomTabs(
                         .then(interactiveHighlight.modifier)
                         .fillMaxWidth()
                         .fillMaxHeight()
-                        .padding(BarInnerPadding)
-                        .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
+                        .padding(BarInnerPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     content = content,
                 )
