@@ -369,9 +369,11 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                     }
 
                     loadStates.isSourceRefreshLoading -> {
-                        active.sawSourceLoadingInSettling = true
-                        _timeoutRequests.value = null
-                        snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
+                        if (currentSnapshot.isNotEmpty() || active.lastSnappedSnapshot.isEmpty()) {
+                            active.sawSourceLoadingInSettling = true
+                            _timeoutRequests.value = null
+                            snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
+                        }
                     }
 
                     loadStates.isRefreshIdle -> {
@@ -383,7 +385,10 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                             } else if (active.sawSourceLoadingInSettling) {
                                 clearPending()
                             }
-                        } else if (active.sawSourceLoadingInSettling) {
+                        } else if (
+                            active.sawSourceLoadingInSettling &&
+                            (currentSnapshot.isNotEmpty() || active.lastSnappedSnapshot.isEmpty())
+                        ) {
                             // Post-mediator `source.refresh` ran and returned structurally equal
                             // rows; clear immediately without waiting on the settle timeout.
                             clearPending()

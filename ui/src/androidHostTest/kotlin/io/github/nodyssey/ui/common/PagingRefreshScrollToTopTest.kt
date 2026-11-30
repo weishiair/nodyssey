@@ -320,4 +320,45 @@ class PagingRefreshScrollToTopTest {
 
         assertEquals(0, snaps)
     }
+
+    @Test
+    fun `transient empty snapshot on remount does not overwrite pre-refresh baseline or drop pending snap`() {
+        val initial = snapshot(200, 201, 202)
+        val empty = rowSnapshot(emptyList())
+        val refreshed = snapshot(197, 198, 199, 200, 201, 202)
+        val coordinator = PagingRefreshTopCoordinator(initial, itemKey = Row::id)
+        var snaps = 0
+
+        coordinator.arm(snapshotBefore = initial, errorBeforeRefresh = null, hasMediator = true)
+        coordinator.onCompositionApplied(initial, states(mediatorRefresh = loading), false) { snaps++ }
+        coordinator.onCompositionApplied(initial, states(mediatorRefresh = idle), false) { snaps++ }
+        assertTrue(coordinator.isPending)
+
+        // Returning to a recycled pager page reconnects `collectAsLazyPagingItems()`, which can
+        // emit a transient empty snapshot before the cached page lands.
+        coordinator.onCompositionApplied(empty, states(sourceRefresh = loading, mediatorRefresh = idle), false) { snaps++ }
+        coordinator.onCompositionApplied(empty, states(mediatorRefresh = idle), false) { snaps++ }
+        assertEquals(0, snaps)
+        assertTrue(coordinator.isPending)
+
+        // When the refreshed rows land next, the preserved baseline still detects the new head.
+        coordinator.onCompositionApplied(refreshed, states(mediatorRefresh = idle), false) { snaps++ }
+        assertEquals(1, snaps)
+        assertFalse(coordinator.isPending)
+    }
+
+    @Test
+    fun `short loaded prefix with trailing placeholders preserves top anchor on metadata update`() {
+        val initial = rowSnapshot(listOf(Row(200, views = 10), Row(201, views = 10)), placeholdersAfter = 10)
+        val updated = rowSnapshot(listOf(Row(200, views = 99), Row(201, views = 15)), placeholdersAfter = 10)
+        val coordinator = PagingRefreshTopCoordinator(initial, itemKey = Row::id)
+        var snaps = 0
+
+        coordinator.arm(snapshotBefore = initial, errorBeforeRefresh = null, hasMediator = true)
+        coordinator.onCompositionApplied(initial, states(mediatorRefresh = loading), false) { snaps++ }
+        coordinator.onCompositionApplied(initial, states(mediatorRefresh = idle), false) { snaps++ }
+        coordinator.onCompositionApplied(updated, states(mediatorRefresh = idle), false) { snaps++ }
+
+        assertEquals(0, snaps)
+    }
 }

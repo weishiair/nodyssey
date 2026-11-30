@@ -57,7 +57,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,6 +84,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
@@ -113,6 +113,7 @@ import io.github.nodyssey.ui.common.NavigationBarScrollConnection
 import io.github.nodyssey.ui.common.NavigationDirectionThreshold
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
 import io.github.nodyssey.ui.common.SelectableMenuItem
@@ -121,6 +122,7 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
+import io.github.nodyssey.ui.common.arm
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
@@ -454,17 +456,27 @@ fun PostListScreen(
      * the list had just restored. A tap that happened before the thread was opened is not a request
      * to scroll after returning from it.
      */
-    // Signals a board's `BoardFeed` that chrome outside the pager asked for a refresh-to-top, so
-    // `LazyColumn` drops its key anchor when the refreshed snapshot arrives — even if `scrollToTop`
-    // finished its animation before the network returned. Conversely, explicit pagination via
-    // `goToPage` cancels any settling refresh guard on that board.
-    val refreshToTopTokens = remember { mutableStateMapOf<String?, Int>() }
-    val cancelRefreshTokens = remember { mutableStateMapOf<String?, Int>() }
+    // Holds each board+sort's refresh-to-top coordinator above the HorizontalPager so switching
+    // boards and letting the pager dispose an off-screen `BoardFeed` never drops a pending snap
+    // request (whether triggered from pull-to-refresh inside the page or from outer chrome).
+    val refreshCoordinators =
+        remember { mutableMapOf<Pair<String?, FeedSort>, PagingRefreshTopCoordinator<FeedPost>>() }
+    fun refreshCoordinator(
+        slug: String?,
+        sort: FeedSort,
+        initialSnapshot: ItemSnapshotList<FeedPost>,
+    ): PagingRefreshTopCoordinator<FeedPost> =
+        refreshCoordinators.getOrPut(slug to sort) {
+            PagingRefreshTopCoordinator(
+                initialSnapshot = initialSnapshot,
+                itemKey = { it.summary.postId },
+            )
+        }
     fun markRefreshScrollToTop(slug: String?) {
-        refreshToTopTokens[slug] = (refreshToTopTokens[slug] ?: 0) + 1
+        refreshCoordinator(slug, state.sort, posts.itemSnapshotList).arm(posts)
     }
     fun cancelRefreshScrollToTop(slug: String?) {
-        cancelRefreshTokens[slug] = (cancelRefreshTokens[slug] ?: 0) + 1
+        refreshCoordinators[slug to state.sort]?.cancel()
     }
 
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
@@ -807,12 +819,12 @@ fun PostListScreen(
                     .liquidGlassBackdropSource(feedBackdrop),
             ) { index ->
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
+                val boardPosts = postsFor(board.slug)
                 BoardFeed(
                     board = board,
-                    posts = postsFor(board.slug),
+                    posts = boardPosts,
                     listState = feedStates.listState(board.slug, state.sort),
-                    refreshToTopRequest = refreshToTopTokens[board.slug] ?: 0,
-                    cancelRefreshRequest = cancelRefreshTokens[board.slug] ?: 0,
+                    refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
@@ -900,8 +912,7 @@ private fun BoardFeed(
     board: Board,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
-    refreshToTopRequest: Int,
-    cancelRefreshRequest: Int,
+    refreshCoordinator: PagingRefreshTopCoordinator<FeedPost>,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
@@ -917,8 +928,7 @@ private fun BoardFeed(
             posts = posts,
             listState = listState,
             itemKey = { it.summary.postId },
-            externalRefreshRequest = refreshToTopRequest,
-            cancelRefreshRequest = cancelRefreshRequest,
+            coordinator = refreshCoordinator,
         )
     val refreshState = posts.loadState.refresh
     val appendState = posts.loadState.append

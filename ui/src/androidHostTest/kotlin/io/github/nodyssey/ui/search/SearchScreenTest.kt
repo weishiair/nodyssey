@@ -3,26 +3,38 @@ package io.github.nodyssey.ui.search
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.paging.PagingSource
+import androidx.paging.PagingState
+import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.model.SearchTarget
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -174,5 +186,121 @@ class SearchScreenTest {
         clearQuery()
 
         composeRule.runOnIdle { assertEquals(listOf(true, false), reported) }
+    }
+
+    /**
+     * Regression for review P3: pulling to refresh search results transitions `loadState.refresh`
+     * through `LoadState.Loading`. Keeping `listState` and the refresh coordinator alive across
+     * Loading ensures newly prepended search results surface at the top instead of staying hidden
+     * above the anchored old top row.
+     */
+    @Test
+    fun `pull-to-refresh on search results survives Loading state and reveals new top posts`() {
+        val initial = (200..219L).map { result(it) }
+        val refreshed = listOf(result(197), result(198), result(199)) + initial
+        var loads = 0
+        val refreshGate = CompletableDeferred<Unit>()
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(config = PagingConfig(pageSize = 20, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                                val attempt = ++loads
+                                val rows =
+                                    if (attempt == 1) {
+                                        initial
+                                    } else {
+                                        refreshGate.await()
+                                        refreshed
+                                    }
+                                return LoadResult.Page(data = rows, prevKey = null, nextKey = null)
+                            }
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                SearchScreen(
+                    state = searchedState(),
+                    postResults = pagingFlow.collectAsLazyPagingItems(),
+                    queryState = rememberTextFieldState("轻量"),
+                    onSearch = {},
+                    onTargetChange = {},
+                    onHistoryClick = {},
+                    onRemoveHistory = {},
+                    onClearHistory = {},
+                    onPostClick = {},
+                    onUserClick = {},
+                    onRetry = {},
+                    onSignIn = {},
+                    onVerify = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("result 200").assertIsDisplayed()
+        composeRule.onNode(resultList).performTouchInput {
+            swipeDown(startY = top + 40f, endY = bottom - 40f)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 2 }
+        // While refresh is Loading, existing results remain mounted (coordinator is not disposed).
+        composeRule.onNodeWithText("result 200").assertIsDisplayed()
+
+        refreshGate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("result 197")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("result 197").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2: hoisting `listState` above the refresh load-state branch must
+     * still back it with `rememberSaveable` (`rememberLazyListState`), so opening a result thread
+     * and navigating back — or recreating the UI state — restores the reader's scroll position.
+     */
+    @Test
+    fun `search results restore scroll position across state restoration`() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val pagingData =
+            PagingData.from(
+                data = (1..40L).map { result(it) },
+                sourceLoadStates =
+                LoadStates(
+                    refresh = LoadState.NotLoading(false),
+                    prepend = LoadState.NotLoading(true),
+                    append = LoadState.NotLoading(true),
+                ),
+            )
+
+        restorationTester.setContent {
+            PlazaTheme {
+                SearchScreen(
+                    state = searchedState(),
+                    postResults = remember { flowOf(pagingData) }.collectAsLazyPagingItems(),
+                    queryState = rememberTextFieldState("轻量"),
+                    onSearch = {},
+                    onTargetChange = {},
+                    onHistoryClick = {},
+                    onRemoveHistory = {},
+                    onClearHistory = {},
+                    onPostClick = {},
+                    onUserClick = {},
+                    onRetry = {},
+                    onSignIn = {},
+                    onVerify = {},
+                )
+            }
+        }
+
+        composeRule.onNode(resultList).performScrollToIndex(20)
+        composeRule.onNodeWithText("result 21").assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.onNodeWithText("result 21").assertIsDisplayed()
     }
 }
