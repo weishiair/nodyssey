@@ -364,8 +364,9 @@ fun MessageThreadScreen(
                                 onRetry = onRetryLoad,
                                 // SiteErrorState picks the recovery per error, which is the whole
                                 // reason it takes all three.
-                                onOpenBrowser = { onVerify(state.error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webUrl)) },
                                 onVerify = onVerify,
+                                readablePageUrl = webUrl,
                                 onSignIn = onSignIn,
                             )
                         }

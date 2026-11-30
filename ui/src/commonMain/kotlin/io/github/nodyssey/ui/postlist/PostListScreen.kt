@@ -212,6 +212,8 @@ fun PostListRoute(
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the in-app browser — distinct from [onVerify]'s challenge run. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -238,6 +240,7 @@ fun PostListRoute(
         // wrong in fact — for 综合 that URL is `/`, the one path NodeSeek does not challenge, so
         // 去验证 opened an ordinary home page and no pass was ever issued.
         onRecoverInBrowser = onVerify,
+        onOpenBrowser = onOpenBrowser,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
@@ -267,6 +270,8 @@ fun PostListScreen(
     onSortChange: (FeedSort) -> Unit,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    /** Opens a page to read rather than a challenge to solve — the security check's way out. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * Reloads the feed from a page it is not currently holding. Only 首页翻页栏 calls it, and only
@@ -822,6 +827,7 @@ fun PostListScreen(
                 val boardPosts = postsFor(board.slug)
                 BoardFeed(
                     board = board,
+                    sort = state.sort,
                     posts = boardPosts,
                     listState = feedStates.listState(board.slug, state.sort),
                     refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
@@ -831,6 +837,7 @@ fun PostListScreen(
                     sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
+                    onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
@@ -910,6 +917,7 @@ fun PostListScreen(
 @Composable
 private fun BoardFeed(
     board: Board,
+    sort: FeedSort,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
     refreshCoordinator: PagingRefreshTopCoordinator<FeedPost>,
@@ -917,6 +925,7 @@ private fun BoardFeed(
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
@@ -945,19 +954,22 @@ private fun BoardFeed(
         // rows on screen the failure is not worth losing the content over.
         posts.itemCount == 0 && refreshState is LoadState.Error -> {
             val error = refreshState.error.toSiteError()
+            val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
                 onRetry = refreshPosts,
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //
-                // 去验证 is named rather than left to fall back on [onOpenBrowser]. They
-                // happen to be the same closure here, and the fallback is what let other
-                // screens hand a challenge to a plain reading web view without anything
-                // saying so.
-                onOpenBrowser = { onRecoverInBrowser(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                // 去验证 is named rather than left to fall back on [onOpenBrowser]: a challenge
+                // is solved in the verifying web view, while a security check is only *read* in
+                // the browsing one — the two closures have not been the same thing since.
+                onOpenBrowser = {
+                    onOpenBrowser(error.webViewUrl(boardUrl))
+                },
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
+                readablePageUrl = boardUrl,
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )
@@ -2044,6 +2056,7 @@ private fun PostListScreenPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2063,6 +2076,7 @@ private fun PostListScreenWidePreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2079,6 +2093,7 @@ private fun PostListScreenDarkPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }

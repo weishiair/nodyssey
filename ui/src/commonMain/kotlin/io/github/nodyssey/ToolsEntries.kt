@@ -131,10 +131,12 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { backStack.add(PostDetailKey(it)) },
-            // 加精 asks for a web view in one place only — the error state — so this is a
-            // challenge to be cleared rather than a page to be browsed, and `openWebUrl`'s
-            // MANAGE would have left it open with nothing saying the errand was finished.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page itself is read in MANAGE like every
+            // other screen, while a challenge is solved in CHALLENGE — MANAGE waits for no
+            // cookie, so it would have left the wall open with nothing saying the errand was
+            // finished.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },

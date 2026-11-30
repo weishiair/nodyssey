@@ -143,6 +143,7 @@ class PostListScreenRenderTest {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
             onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         )
     }

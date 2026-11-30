@@ -71,7 +71,10 @@ import io.github.nodyssey.data.composer.ImageUploader
 import io.github.nodyssey.data.composer.PostComposerRepository
 import io.github.nodyssey.data.composer.PostEditor
 import io.github.nodyssey.data.createPreferenceDataStore
+import io.github.nodyssey.data.diagnostics.AppIdentity
+import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
 import io.github.nodyssey.data.diagnostics.NetworkDiagnostics
+import io.github.nodyssey.data.diagnostics.SessionSummary
 import io.github.nodyssey.data.dns.DataStoreDohSettings
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohSettings
@@ -276,8 +279,11 @@ class IosAppContainer(
             referer = "${NodeSeekSite.BASE_URL}/",
             sessionCookies = sessionCookies,
             byteSession = { forumSession.current },
+            forumResponses = ForumResponseDiagnostics(NodeSeekSite.CONFIG, clock, forumFailureStore::save),
         )
     }
+
+    private val cookieScrubbingTransport by lazy { CookieScrubbingTransport(encryptedTransport, sessionCookies) }
 
     internal suspend fun fetchForumImage(url: String, maxBytes: Long = 32L * 1024 * 1024): AppleEchResponse? =
         runCatchingExceptCancellation {
@@ -324,7 +330,7 @@ class IosAppContainer(
         accountRequests.guard(
             RetryingTransport(
                 DynamicSignTransport(
-                    CookieScrubbingTransport(encryptedTransport, sessionCookies),
+                    cookieScrubbingTransport,
                     userAgent.value,
                 ),
             ),
@@ -410,16 +416,25 @@ class IosAppContainer(
         )
     }
 
-    /**
-     * No 网络自检 here yet, and 设置 leaves the row out rather than offering half of one.
-     *
-     * The screen's value is the breakdown — where in a request the time went — and on this platform
-     * that means `NSURLSessionTaskTransactionMetrics`, which arrives on a session delegate rather
-     * than as a return value. `ProxiedUrlSession` builds its sessions per proxy config and none of
-     * them carries such a delegate today, so wiring one is a change to how sessions are made, not a
-     * class to add beside them. Null until that is done.
-     */
-    override val networkDiagnostics: NetworkDiagnostics? = null
+    private val forumFailureStore by lazy { IosForumFailureStore(ActiveSite.current, clock) }
+
+    /** The probes follow the same transport and proxy settings as forum and update reads. */
+    override val networkDiagnostics: NetworkDiagnostics by lazy {
+        IosNetworkDiagnostics(
+            forum = cookieScrubbingTransport,
+            updates = NSUrlSessionTransport { imageHostSession.current },
+            userAgent = userAgent,
+            updatesUrl = UPDATE_MANIFEST_BASE_URL + IosUpdateManifestSource.MANIFEST,
+            appVersion = appVersion.name,
+            proxyConfig = { proxySettings.config.first() },
+            dohConfig = { dohPolicy.currentConfig() },
+            session = {
+                val state = sessionRepository.peek()
+                SessionSummary(state.isSignedIn, state.hasClearance, sessionCookies.cookieNames(), AppIdentity("WKWebView", "WebKit"))
+            },
+            failures = forumFailureStore,
+        )
+    }
 
     /**
      * Start the policy at construction so WebKit receives the effective resolver before a native
@@ -722,7 +737,7 @@ class IosAppContainer(
         val repository = "weishiair/nodyssey"
         val source = IosUpdateManifestSource(
             transport = NSUrlSessionTransport { imageHostSession.current },
-            manifestBaseUrl = "https://weishiair.github.io/nodyssey/",
+            manifestBaseUrl = UPDATE_MANIFEST_BASE_URL,
             repository = repository,
         )
         ExternalAppUpdateRepository(
@@ -743,6 +758,8 @@ class IosAppContainer(
     override val crashReportStore: CrashReportStore get() = NoCrashReports
 
     private companion object {
+        const val UPDATE_MANIFEST_BASE_URL = "https://weishiair.github.io/nodyssey/"
+
         /** Sixty seconds, as `DefaultAppContainer` gives its image-host client, and for its reason. */
         const val IMAGE_HOST_TIMEOUT_SECONDS = 60.0
     }

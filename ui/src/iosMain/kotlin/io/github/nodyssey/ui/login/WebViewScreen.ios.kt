@@ -367,6 +367,9 @@ private fun newWebView(
     if (!userAgent.isWebViewDefault) {
         webView.customUserAgent = userAgent.value
     }
+    // iOS 16.4+ only, which is why the selector guard is mandatory rather than a version check:
+    // this app still supports 15.x, where the property does not exist at all.
+    trackWebViewInspection(webView)
     webView.navigationDelegate = delegate
     webView.UIDelegate = delegate
     return webView

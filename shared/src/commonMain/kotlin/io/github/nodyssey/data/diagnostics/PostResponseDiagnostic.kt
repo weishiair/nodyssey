@@ -23,4 +23,7 @@ data class PostResponseDiagnostic(
     val routeEchBytes: Int?,
     /** `Server-Timing`'s `cfOrigin` duration; 0 means the edge answered on its own. Null on older records. */
     val cfOriginMillis: Int? = null,
+    val connectionEngine: String? = null,
+    /** Cookies eligible at request time when the transport does not expose its actual request header. */
+    val availableCookieNames: List<String>? = null,
 )

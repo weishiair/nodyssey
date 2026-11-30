@@ -196,6 +196,13 @@ class PostResponseDiagnosticsTest {
         PostResponseDiagnosticStore(preferences, clock).save(original)
         val reopened = PostResponseDiagnosticStore(preferences, clock)
         assertEquals(original, reopened.read())
+        val searchFailure = original.copy(requestedUrl = "https://www.nodeseek.com/search", statusCode = 503)
+        reopened.save(searchFailure, ForumRequestKind.SEARCH)
+        assertEquals(original, reopened.read())
+        assertEquals(searchFailure, reopened.read(ForumRequestKind.SEARCH))
+        reopened.clear(ForumRequestKind.SEARCH)
+        assertNull(reopened.read(ForumRequestKind.SEARCH))
+        assertEquals(original, reopened.read())
         now += TimeUnit.DAYS.toMillis(7) + 1
         assertNull(reopened.read())
         assertTrue(preferences.all.isEmpty())
@@ -208,7 +215,9 @@ class PostResponseDiagnosticsTest {
     }
 
     private fun observer(origin: String, save: (PostResponseDiagnostic) -> Unit) =
-        PostResponseDiagnosticsInterceptor(NodeSeekSite.CONFIG.copy(baseUrl = origin, sessionUrls = listOf(origin)), AppClock { 1_000L }, save)
+        PostResponseDiagnosticsInterceptor(
+            ForumResponseDiagnostics(NodeSeekSite.CONFIG.copy(baseUrl = origin, sessionUrls = listOf(origin)), AppClock { 1_000L }) { _, record -> save(record) },
+        )
 
     private fun client(observer: PostResponseDiagnosticsInterceptor) = OkHttpClient.Builder()
         .addInterceptor(observer)

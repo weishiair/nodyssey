@@ -66,6 +66,8 @@ fun CreditRoute(
     viewModel: CreditViewModel,
     onBack: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read above. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -80,6 +82,7 @@ fun CreditRoute(
             // retrying only the list would leave a stale "—" over freshly loaded rows.
         },
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -101,6 +104,8 @@ fun CreditScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -124,6 +129,7 @@ fun CreditScreen(
             rows = rows,
             onRetry = onRetry,
             onOpenBrowser = onOpenBrowser,
+            onVerify = onVerify,
             onSignIn = onSignIn,
             modifier =
             Modifier
@@ -178,6 +184,7 @@ private fun CreditLedger(
     rows: LazyPagingItems<CreditEntry>,
     onRetry: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -198,17 +205,18 @@ private fun CreditLedger(
                             onRetry()
                             rows.retry()
                         },
-                        // Named rather than left to [SiteErrorState]'s fallback. This screen asks for a
-                        // web view in one place only, so the two are the same closure — and a challenge
-                        // reaching it by fallback is exactly how other screens ended up handing one to a
-                        // plain reading view without anything in the code saying so.
+                        // The two browsers are not the same errand: a security check is *read*
+                        // here in the plain reading view, while a challenge is solved in the
+                        // verifying one — MANAGE waits for no cookie, so it would sit there after
+                        // the wall came down and leave the reader to work out they were done.
                         onOpenBrowser = {
                             onOpenBrowser(
                                 refresh.error.toSiteError()
                                     .webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.CREDIT_PATH),
                             )
                         },
-                        onVerify = onOpenBrowser,
+                        onVerify = onVerify,
+                        readablePageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.CREDIT_PATH,
                         onSignIn = onSignIn,
                         modifier = stateModifier,
                     )
@@ -326,6 +334,7 @@ private fun CreditPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -341,6 +350,7 @@ private fun CreditDarkPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -366,6 +376,7 @@ private fun CreditSignInPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

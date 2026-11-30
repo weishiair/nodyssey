@@ -9,3 +9,5 @@ internal actual val platformHasPredictiveBack: Boolean = true
 
 @Composable
 internal actual fun rememberPadLayoutOptionAvailable(): Boolean = false
+
+internal actual val embeddedWebViewPassesSiteSecurityCheck: Boolean = true

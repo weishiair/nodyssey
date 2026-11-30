@@ -105,11 +105,12 @@ open class NodysseyApp :
     override fun onCreate() {
         super.onCreate()
         BundledEch.install()
+        val webViewNetworkState = { webViewProxy.state }
         sites = SiteSwitchController(
-            initial = DefaultAppContainer(this, databases = databases),
+            initial = DefaultAppContainer(this, databases = databases, webViewNetworkState = webViewNetworkState),
             siteOf = { it.site },
             install = ActiveSite::install,
-            build = { DefaultAppContainer(this, databases = databases) },
+            build = { DefaultAppContainer(this, databases = databases, webViewNetworkState = webViewNetworkState) },
             retire = { it.shutdown() },
             store = { AndroidActiveSite.store(this, it) },
         )

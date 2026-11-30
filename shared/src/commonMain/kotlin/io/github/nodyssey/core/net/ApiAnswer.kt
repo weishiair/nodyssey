@@ -7,6 +7,7 @@ import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.htmlTitle
 import io.github.plaza.core.net.isChallengeAnswer
 import io.github.plaza.core.net.isHtmlAnswer
+import io.github.plaza.core.net.isSiteSecurityCheckAnswer
 
 /**
  * Throws when Cloudflare answered instead of the site.
@@ -24,6 +25,13 @@ internal fun throwIfChallenge(
     path: String,
     response: HttpResponse,
 ) {
+    // The site's own check first, for the same reason [ChallengeDetector] checks it first: the
+    // page can carry challenge-looking scripts, and its recovery — wait, or read in a browser — is
+    // not the verify-and-return a Cloudflare wall earns. One call, one decision, shared with the
+    // detector and the diagnostics report.
+    if (isSiteSecurityCheckAnswer(response.code, response.body, response.header("cf-mitigated"), NodeSeekSite.CONFIG.markers)) {
+        throw SiteException(SiteError.SecurityCheck(NodeSeekSite.absoluteUrl(path) ?: NodeSeekSite.BASE_URL))
+    }
     if (isChallengeAnswer(response.code, response.body, response.header("cf-mitigated"), NodeSeekSite.CONFIG.markers)) {
         // The refused address, not the site's front door: see [SiteError.Cloudflare] for the zone
         // rule that makes the difference between a web view that can clear this and one that cannot.

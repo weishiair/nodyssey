@@ -58,6 +58,7 @@ class BookmarksScreenRenderTest {
                 onBack = {},
                 onPostClick = {},
                 onOpenBrowser = {},
+                webPageUrl = "",
                 onRetry = {},
                 onLoadMore = {},
                 onSignIn = {},

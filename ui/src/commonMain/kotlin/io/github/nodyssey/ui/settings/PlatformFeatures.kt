@@ -20,3 +20,13 @@ internal expect val platformHasPredictiveBack: Boolean
  */
 @Composable
 internal expect fun rememberPadLayoutOptionAvailable(): Boolean
+
+/**
+ * Whether the in-app web view passes the site's own security check.
+ *
+ * Android's WebView is a real Chromium and passes; iOS's WKWebView is the one the check page names
+ * — 「不支持iOS的应用内嵌浏览器」 — which decides which sentence [SiteError.SecurityCheck]'s state
+ * shows. The desktop answers as Android does: there is no embedded browser there at all, so the
+ * copy that offers the page in a browser is the honest one.
+ */
+internal expect val embeddedWebViewPassesSiteSecurityCheck: Boolean

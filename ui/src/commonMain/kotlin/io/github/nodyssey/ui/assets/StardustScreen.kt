@@ -130,6 +130,8 @@ fun StardustRoute(
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge on the ledger, then comes back to the transfer form. */
     onVerify: (String) -> Unit,
+    /** The member's own ledger page — null until the profile answers who they are. */
+    webPageUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -169,6 +171,7 @@ fun StardustRoute(
         onBack = onBack,
         onRetry = viewModel::refresh,
         onOpenBrowser = onOpenBrowser,
+        webPageUrl = webPageUrl,
         onSignIn = onSignIn,
         onVerify = onVerify,
         onOpenTransfer = viewModel::openTransfer,
@@ -218,6 +221,7 @@ fun StardustScreen(
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge on the ledger; see [StardustRoute] for why it is its own. */
     onVerify: (String) -> Unit,
+    webPageUrl: String? = null,
     onOpenTransfer: () -> Unit,
     onDismissTransfer: () -> Unit,
     onRequestConfirm: () -> Unit,
@@ -260,6 +264,7 @@ fun StardustScreen(
             onOpenBrowser = onOpenBrowser,
             onSignIn = onSignIn,
             onVerify = onVerify,
+            webPageUrl = webPageUrl,
             modifier =
             Modifier
                 .padding(padding)
@@ -335,6 +340,7 @@ private fun StardustLedger(
     state: StardustUiState,
     rows: LazyPagingItems<StardustEntry>,
     onRetry: () -> Unit,
+    webPageUrl: String? = null,
     onOpenBrowser: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
@@ -361,6 +367,7 @@ private fun StardustLedger(
                         onOpenBrowser = onOpenBrowser,
                         onSignIn = onSignIn,
                         onVerify = onVerify,
+                        readablePageUrl = webPageUrl,
                         modifier = stateModifier,
                     )
 

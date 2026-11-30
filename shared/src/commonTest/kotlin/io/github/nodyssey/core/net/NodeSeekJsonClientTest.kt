@@ -56,6 +56,22 @@ class NodeSeekJsonClientTest {
     }
 
     @Test
+    fun `a message mentioning a security check still loads`() = runTest {
+        val body = """{"success":true,"data":[{"content":"Security Check"}]}"""
+
+        assertEquals(body, client(httpResponse(body)).getJson(NodeSeekJsonClient.messageThreadPath(42)))
+    }
+
+    @Test
+    fun `the site's HTML check on a JSON endpoint asks to open the browser`() = runTest {
+        val error = errorFrom(
+            httpResponse(body = "<html><head><title>Security Check</title></head></html>", code = 403),
+        )
+
+        assertEquals(SiteError.SecurityCheck(NodeSeekSite.BASE_URL + PATH), error.error)
+    }
+
+    @Test
     fun `the tagged header is a challenge`() = runTest {
         val error = errorFrom(
             httpResponse(
@@ -168,5 +184,58 @@ class NodeSeekJsonClientTest {
     private companion object {
         /** Not one of the session-scoped families, whose 500 means something else entirely. */
         const val PATH = "/api/content/list-categories"
+    }
+
+    /** The generic English wording means nothing once the edge claims the answer as its own. */
+    @Test
+    fun `a security check body under the challenge header is cloudflare's`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><head><title>Security Check</title></head><body>Security Check</body></html>",
+                code = 403,
+                headers = mapOf("cf-mitigated" to "challenge"),
+            ),
+        )
+
+        assertTrue(error.error is SiteError.Cloudflare)
+    }
+
+    /** The site's own Chinese sentences classify even embedded in an API answer. */
+    @Test
+    fun `the site's own security check is itself rather than a wall`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>正在进行安全检查 请稍候，我们正在验证您的浏览器请求是否合法。</body></html>",
+                code = 403,
+            ),
+        )
+
+        assertEquals(SiteError.SecurityCheck(NodeSeekSite.BASE_URL + PATH), error.error)
+    }
+
+    /** A 429 is the throttle whatever waiting-room wording the page wears — the API path names it Http. */
+    @Test
+    fun `a 429 carrying please wait a moment is the throttle and not the check`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>Please wait a moment...</body></html>",
+                code = 429,
+            ),
+        )
+
+        assertEquals(SiteError.Http(429), error.error)
+    }
+
+    /** The WAF block page is Cloudflare's even when it quotes the waiting room. */
+    @Test
+    fun `a block page carrying security check wording is cloudflare's`() = runTest {
+        val error = errorFrom(
+            httpResponse(
+                body = "<html><body>Sorry, you have been blocked Security Check</body></html>",
+                code = 403,
+            ),
+        )
+
+        assertTrue(error.error is SiteError.Cloudflare)
     }
 }

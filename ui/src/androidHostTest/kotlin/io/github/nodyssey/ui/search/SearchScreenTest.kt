@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -29,10 +30,14 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
+import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
+import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.model.SearchTarget
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
@@ -95,16 +100,18 @@ class SearchScreenTest {
     private fun setScreen(
         initial: SearchUiState,
         onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
+        refresh: LoadState = LoadState.NotLoading(false),
+        onOpenBrowser: (String) -> Unit = {},
     ): () -> Unit {
         var state by mutableStateOf(initial)
         composeRule.setContent {
             PlazaTheme {
                 val pagingData =
                     PagingData.from(
-                        data = (1..40L).map { result(it) },
+                        data = if (refresh is LoadState.Error) emptyList() else (1..40L).map { result(it) },
                         sourceLoadStates =
                         LoadStates(
-                            refresh = LoadState.NotLoading(false),
+                            refresh = refresh,
                             prepend = LoadState.NotLoading(true),
                             append = LoadState.NotLoading(true),
                         ),
@@ -122,6 +129,7 @@ class SearchScreenTest {
                     onUserClick = {},
                     onRetry = {},
                     onSignIn = {},
+                    onOpenBrowser = onOpenBrowser,
                     onVerify = {},
                     onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
                 )
@@ -141,6 +149,42 @@ class SearchScreenTest {
             target = SearchTarget.POSTS,
             boards = boards,
         )
+
+    @Test
+    fun `web fallback after a search 403 opens the same query and filters`() {
+        val opened = mutableListOf<String>()
+        setScreen(
+            initial = searchedState().copy(selectedBoard = "tech", sort = FeedSort.POST_TIME),
+            refresh = LoadState.Error(SiteException(SiteError.Http(403))),
+            onOpenBrowser = opened::add,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(listOf("${NodeSeekSite.BASE_URL}/search?q=%E8%BD%BB%E9%87%8F&category=tech&sortBy=postTime"), opened)
+        }
+    }
+
+    @Test
+    fun `web fallback after a user search security check opens the member results page`() {
+        val opened = mutableListOf<String>()
+        setScreen(
+            initial = searchedState().copy(
+                target = SearchTarget.USERS,
+                userLoadState = SearchLoadState.Error(
+                    SiteError.SecurityCheck(NodeSeekSite.BASE_URL + NodeSeekSite.userSearchApiPath("轻量")),
+                ),
+            ),
+            onOpenBrowser = opened::add,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(listOf("${NodeSeekSite.BASE_URL}/member?q=%E8%BD%BB%E9%87%8F"), opened)
+        }
+    }
 
     /**
      * Going back to the setup screen has to unfold it.
@@ -237,6 +281,7 @@ class SearchScreenTest {
                     onUserClick = {},
                     onRetry = {},
                     onSignIn = {},
+                    onOpenBrowser = {},
                     onVerify = {},
                 )
             }
@@ -291,6 +336,7 @@ class SearchScreenTest {
                     onUserClick = {},
                     onRetry = {},
                     onSignIn = {},
+                    onOpenBrowser = {},
                     onVerify = {},
                 )
             }
