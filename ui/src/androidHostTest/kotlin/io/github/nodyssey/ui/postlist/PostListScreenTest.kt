@@ -21,19 +21,23 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.paging.ExperimentalPagingApi
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
+import androidx.paging.LoadType
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import androidx.paging.RemoteMediator
 import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -47,6 +51,7 @@ import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -1098,6 +1103,1009 @@ class PostListScreenTest {
 
         composeRule.onNodeWithContentDescription("第 3 / 12 页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("刷新").assertDoesNotExist()
+    }
+
+    /**
+     * Regression for the pull-to-refresh anchoring bug: `LazyColumn` records `lastKnownFirstItemKey`
+     * even at `(0, 0)`, so prepending new posts on refresh shifted the viewport down to keep the old
+     * top post pinned and hid the new posts above the screen until another manual scroll.
+     */
+    @Test
+    fun `pull-to-refresh after swiping to another board reveals newly prepended posts at the top`() {
+        val frontPosts = (1..30).map { feedPost(it.toLong(), "front post $it", page = 1) }
+        val dailyInitial = (200..225).map { feedPost(it.toLong(), "daily post $it", page = 1) }
+        val dailyRefreshed =
+            listOf(
+                feedPost(197, "daily new 1", page = 1),
+                feedPost(198, "daily new 2", page = 1),
+                feedPost(199, "daily new 3", page = 1),
+            ) + dailyInitial
+        val refreshGate = CompletableDeferred<Unit>()
+        var dailyLoads = 0
+        val feedStates = HomeFeedStates()
+        var uiState by mutableStateOf(PostListUiState(boards = boards))
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val frontFeed =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 30, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = frontPosts, prevKey = null, nextKey = null)
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            val dailyFeed =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 30, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                                dailyLoads++
+                                return if (dailyLoads == 1) {
+                                    LoadResult.Page(data = dailyInitial, prevKey = null, nextKey = null)
+                                } else {
+                                    refreshGate.await()
+                                    LoadResult.Page(data = dailyRefreshed, prevKey = null, nextKey = null)
+                                }
+                            }
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = uiState,
+                    postsFor = { slug ->
+                        (if (slug == "daily") dailyFeed else frontFeed).collectAsLazyPagingItems()
+                    },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = { slug -> uiState = uiState.copy(categorySlug = slug) },
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        val frontList =
+            composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("front post 1"))).onLast()
+        frontList.performScrollToIndex(20)
+        composeRule.onNodeWithText("front post 21").assertIsDisplayed()
+
+        // Swipe left from 综合 to 日常.
+        composeRule
+            .onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("front post ", substring = true)))
+            .onLast()
+            .performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { uiState.categorySlug == "daily" && dailyLoads == 1 }
+        composeRule.onNodeWithText("daily post 200").assertIsDisplayed()
+
+        val dailyListState = feedStates.listState("daily", FeedSort.LAST_REPLY)
+        composeRule.runOnIdle { assertEquals(0, dailyListState.firstVisibleItemIndex) }
+
+        val dailyList =
+            composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("daily post 200"))).onLast()
+        dailyList.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { dailyLoads == 2 }
+
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(0, dailyListState.firstVisibleItemIndex)
+            assertEquals(0, dailyListState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("daily new 1").assertIsDisplayed()
+    }
+
+    /**
+     * When the reader starts scrolling down while a pull-to-refresh is still in flight, the refresh
+     * landing afterwards must not yank the viewport back to the top.
+     */
+    @Test
+    fun `pull-to-refresh does not snap back to top after the reader scrolls down while loading`() {
+        val initialPosts = (200..240).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "new post 1", page = 1),
+                feedPost(198, "new post 2", page = 1),
+                feedPost(199, "new post 3", page = 1),
+            ) + initialPosts
+        val refreshGate = CompletableDeferred<Unit>()
+        var loads = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 50, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                                loads++
+                                return if (loads == 1) {
+                                    LoadResult.Page(data = initialPosts, prevKey = null, nextKey = null)
+                                } else {
+                                    refreshGate.await()
+                                    LoadResult.Page(data = refreshedPosts, prevKey = null, nextKey = null)
+                                }
+                            }
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = PostListUiState(boards = boards),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 1 }
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 2 }
+
+        // User scrolls down to read older posts before the slow refresh finishes.
+        list.performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top + 100f) }
+        composeRule.waitForIdle()
+        val indexBeforeArrival = listState.firstVisibleItemIndex
+        assertTrue("expected list to have scrolled off the top", indexBeforeArrival > 0)
+
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue("expected reading position to stay below top", listState.firstVisibleItemIndex >= indexBeforeArrival)
+        }
+    }
+
+    /**
+     * Background Room invalidations (such as writing a read mark when opening a thread) are not
+     * user-triggered refreshes and must continue preserving the reader's position by post ID.
+     */
+    @Test
+    fun `background source invalidation while scrolled down preserves the reading position`() {
+        val initialPosts = (200..240).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val updatedPosts =
+            listOf(
+                feedPost(197, "new post 1", page = 1),
+                feedPost(198, "new post 2", page = 1),
+                feedPost(199, "new post 3", page = 1),
+            ) + initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        var loads = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 50, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                                loads++
+                                return LoadResult.Page(
+                                    data = if (loads == 1) initialPosts else updatedPosts,
+                                    prevKey = null,
+                                    nextKey = null,
+                                )
+                            }
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = PostListUiState(boards = boards),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 1 }
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performScrollToIndex(15)
+        composeRule.onNodeWithText("post 215").assertIsDisplayed()
+
+        composeRule.runOnIdle { activeSource?.invalidate() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 2 }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("post 215").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(listState.firstVisibleItemIndex >= 15) }
+    }
+
+    /**
+     * Tapping the collapsed refresh button starts `scrollToTop()` immediately while the network
+     * request is still in flight. Even when `scrollToTop()` lands on the stale row 0 first, the
+     * refreshed page arriving later must still surface newly prepended posts at index 0.
+     */
+    @Test
+    fun `tapping collapsed refresh reveals newly prepended posts when reload finishes after scroll-to-top`() {
+        val initialPosts = (200..240).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "new post 1", page = 1),
+                feedPost(198, "new post 2", page = 1),
+                feedPost(199, "new post 3", page = 1),
+            ) + initialPosts
+        val refreshGate = CompletableDeferred<Unit>()
+        var loads = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 50, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                                loads++
+                                return if (loads == 1) {
+                                    LoadResult.Page(data = initialPosts, prevKey = null, nextKey = null)
+                                } else {
+                                    refreshGate.await()
+                                    LoadResult.Page(data = refreshedPosts, prevKey = null, nextKey = null)
+                                }
+                            }
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { loads == 1 }
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top + 120f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("刷新").assertIsDisplayed().performClick()
+
+        // Let the scroll-to-top animation finish on the stale list so LazyColumn re-records
+        // `lastKnownFirstItemKey = 200L` before the refreshed page arrives.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            loads == 2 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("new post 1").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P1: while `RemoteMediator` is still fetching a refresh, a local cache
+     * write can publish a new snapshot before the mediator finishes, and Room's invalidation for the
+     * refreshed rows can land a frame after `mediator.refresh` flips to `NotLoading`. The guard must
+     * wait through that gap and still reveal the newly prepended posts at `(0, 0)`.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `pull-to-refresh reveals new posts even when local cache updates during mediator refresh`() {
+        val initialPosts = (200..225).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val cacheUpdatedPosts =
+            listOf(
+                initialPosts.first().let { it.copy(summary = it.summary.copy(viewCount = 999)) },
+            ) + initialPosts.drop(1)
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "mediator new 1", page = 1),
+                feedPost(198, "mediator new 2", page = 1),
+                feedPost(199, "mediator new 3", page = 1),
+            ) + initialPosts
+        var backingRows = initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        val mediatorGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 30, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType != LoadType.REFRESH) {
+                                    return MediatorResult.Success(endOfPaginationReached = true)
+                                }
+                                mediatorRefreshes++
+                                mediatorGate.await()
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = PostListUiState(boards = boards),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Local cache updates while mediator refresh is still in flight.
+        composeRule.runOnIdle {
+            backingRows = cacheUpdatedPosts
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        // Mediator finishes before Room's InvalidationTracker delivers the refreshed rows.
+        mediatorGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Now Room invalidation delivers the newly prepended rows.
+        composeRule.runOnIdle {
+            backingRows = refreshedPosts
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("mediator new 1").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2: when a pull-to-refresh returns identical content, Compose's
+     * `structuralEqualityPolicy()` keeps the old `ItemSnapshotList` reference. The guard must still
+     * clear after refresh completes so a subsequent non-drag pagination (`下一页`) never snaps back
+     * to index 0 when page 2 appends.
+     */
+    @Test
+    fun `pull-to-refresh returning identical content does not snap back to top on next-page append`() {
+        val pageOne = (200..229).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val pageTwo = (230..259).map { feedPost(it.toLong(), "post $it", page = 2) }
+        val refreshGate = CompletableDeferred<Unit>()
+        var pageOneLoads = 0
+        var pageTwoLoads = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(PagingConfig(pageSize = 30, prefetchDistance = 5, enablePlaceholders = false)) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                when (val page = params.key ?: 1) {
+                                    1 -> {
+                                        pageOneLoads++
+                                        if (pageOneLoads > 1) refreshGate.await()
+                                        LoadResult.Page(data = pageOne, prevKey = null, nextKey = 2)
+                                    }
+
+                                    2 -> {
+                                        pageTwoLoads++
+                                        LoadResult.Page(data = pageTwo, prevKey = 1, nextKey = null)
+                                    }
+
+                                    else -> LoadResult.Page(data = emptyList(), prevKey = page - 1, nextKey = null)
+                                }
+                        }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                    onFindPageRow = { page ->
+                        when {
+                            page == 1 -> 0
+                            page == 2 && pageTwoLoads > 0 -> 30
+                            else -> null
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pageOneLoads == 1 }
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pageOneLoads == 2 }
+
+        // Complete the refresh with the exact same page-one posts.
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Advance to page two via 翻页栏 (programmatic scroll, no DragInteraction).
+        composeRule.onNodeWithContentDescription("下一页").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pageTwoLoads == 1 && listState.firstVisibleItemIndex >= 20 }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "appending page two must not yank the list back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= 20,
+            )
+        }
+    }
+
+    /**
+     * Regression for review P1 (second pass): when `RemoteMediator.load(REFRESH)` completes with
+     * `endOfPaginationReached = false`, Paging can immediately resume `APPEND` before Room's
+     * `InvalidationTracker` delivers the refreshed page-one rows. Resumed pagination must not
+     * cancel the pending snap-to-top guard.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `pull-to-refresh still reveals new posts when mediator append resumes before refreshed rows arrive`() {
+        val initialPosts = (200..209).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "resumed new 1", page = 1),
+                feedPost(198, "resumed new 2", page = 1),
+                feedPost(199, "resumed new 3", page = 1),
+            ) + initialPosts
+        var backingRows = initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        val refreshGate = CompletableDeferred<Unit>()
+        val appendGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var mediatorAppends = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 10, prefetchDistance = 5, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult =
+                                when (loadType) {
+                                    LoadType.REFRESH -> {
+                                        mediatorRefreshes++
+                                        refreshGate.await()
+                                        MediatorResult.Success(endOfPaginationReached = false)
+                                    }
+
+                                    LoadType.APPEND -> {
+                                        mediatorAppends++
+                                        appendGate.await()
+                                        MediatorResult.Success(endOfPaginationReached = true)
+                                    }
+
+                                    LoadType.PREPEND -> MediatorResult.Success(endOfPaginationReached = true)
+                                }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = PostListUiState(boards = boards),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Mediator refresh returns `endOfPaginationReached = false`, immediately resuming `APPEND`
+        // while Room's invalidation for the refreshed page has not yet landed.
+        refreshGate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorAppends >= 1 }
+        composeRule.waitForIdle()
+
+        // Room invalidation now delivers the refreshed page with 3 newly prepended posts.
+        composeRule.runOnIdle {
+            backingRows = refreshedPosts
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+        appendGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("resumed new 1").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2 (second pass): with `enablePlaceholders = true`, fast pagination
+     * immediately after an identical-content mediator refresh (inside the settle window) can shift
+     * the loaded window forward (`placeholdersBefore > 0`) or materialize placeholders at the same
+     * total size while updating leading metadata — none of which may yank the list back to row 0.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `fast pagination with placeholders after identical mediator refresh does not snap back to top`() {
+        val pageOne = (200..229).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val pageTwo = (230..259).map { feedPost(it.toLong(), "post $it", page = 2) }
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        var windowItems = pageOne
+        var windowBefore = 0
+        var windowAfter = 30
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 30, enablePlaceholders = true),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(
+                                    data = windowItems,
+                                    prevKey = null,
+                                    nextKey = null,
+                                    itemsBefore = windowBefore,
+                                    itemsAfter = windowAfter,
+                                )
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Complete mediator refresh with identical page-one rows; coordinator enters SETTLING_MEDIATOR.
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Rapidly jump deeper into the list without dragging and shift the placeholder window forward
+        // (`itemsBefore = 30`, index 0 is now `null`) inside the settle window.
+        list.performScrollToIndex(35)
+        composeRule.runOnIdle {
+            windowBefore = 30
+            windowItems = pageTwo
+            windowAfter = 0
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "fast placeholder window shift must not snap back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= 30,
+            )
+        }
+        composeRule.onNodeWithText("post 235").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2 (third pass): an `APPEND` whose rows already exist in `feed_positions`
+     * adds zero new rows (`size` and loaded count unchanged) while `upsertPosts` updates metadata
+     * such as `viewCount`. That same-size metadata-only snapshot must not yank a scrolled list back
+     * to row 0.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `pagination updating only existing post metadata does not snap back to top`() {
+        val pageOne = (200..229).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val metadataUpdatedPageOne =
+            pageOne.mapIndexed { index, post ->
+                if (index == 0) post.copy(summary = post.summary.copy(viewCount = 555)) else post
+            }
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        var backingRows = pageOne
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 30, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Complete mediator refresh with identical rows; coordinator enters SETTLING_MEDIATOR.
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Scroll down programmatically (no DragInteraction) and emit a same-size metadata-only
+        // update from a duplicate-page `APPEND` (`upsertPosts` without adding `feed_positions`).
+        list.performScrollToIndex(20)
+        composeRule.onNodeWithText("post 220").assertIsDisplayed()
+        composeRule.runOnIdle {
+            backingRows = metadataUpdatedPageOne
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "same-size metadata-only update must not snap back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= 20,
+            )
+        }
+        composeRule.onNodeWithText("post 220").assertIsDisplayed()
+    }
+
+    /**
+     * Regression for review P2: switching to another board lets `HorizontalPager` dispose the
+     * off-screen `BoardFeed`. Returning to the original board while its refresh is still in flight
+     * (or after its refreshed rows arrive) must preserve the pending snap-to-top guard.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `switching boards while a refresh is in flight preserves snap-to-top on return`() {
+        val initialPosts = (200..219).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "board-return new 1", page = 1),
+                feedPost(198, "board-return new 2", page = 1),
+                feedPost(199, "board-return new 3", page = 1),
+            ) + initialPosts
+        val techPosts = (300..309).map { feedPost(it.toLong(), "tech $it", page = 1) }
+        var backingRows = initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var uiState by mutableStateOf(pagedState())
+        val feedStates = HomeFeedStates()
+        val frontListState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val frontFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 20, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            val otherFlow = remember { flowOf(PagingData.from(techPosts)) }
+            PlazaTheme {
+                PostListScreen(
+                    state = uiState,
+                    postsFor = { slug ->
+                        if (slug == null) frontFlow.collectAsLazyPagingItems() else otherFlow.collectAsLazyPagingItems()
+                    },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = { slug -> uiState = uiState.copy(categorySlug = slug) },
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Switch away to a distant board so HorizontalPager disposes the front page's BoardFeed.
+        composeRule.runOnIdle { uiState = uiState.copy(categorySlug = "tech") }
+        composeRule.onNodeWithText("tech 300").assertIsDisplayed()
+
+        // Switch back to the front page, then deliver the refreshed posts with 3 new top rows.
+        composeRule.runOnIdle { uiState = uiState.copy(categorySlug = null) }
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        composeRule.runOnIdle {
+            backingRows = refreshedPosts
+            activeSource?.invalidate()
+            refreshGate.complete(Unit)
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            frontListState.firstVisibleItemIndex == 0 &&
+                composeRule.onAllNodes(hasText("board-return new 1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("board-return new 1").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(0, frontListState.firstVisibleItemIndex)
+            assertEquals(0, frontListState.firstVisibleItemScrollOffset)
+        }
+    }
+
+    /**
+     * Regression for review P2: scrolling down via mouse wheel emits no `DragInteraction`, yet
+     * indicates the reader has moved away from the top to read. A pending refresh arriving later
+     * must not yank them back to row 0.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `scrolling down with mouse wheel during refresh cancels snap-to-top`() {
+        val initialPosts = (200..239).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val refreshedPosts =
+            listOf(
+                feedPost(197, "wheel new 1", page = 1),
+                feedPost(198, "wheel new 2", page = 1),
+                feedPost(199, "wheel new 3", page = 1),
+            ) + initialPosts
+        var backingRows = initialPosts
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 40, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Scroll down with a mouse wheel (no DragInteraction) while the refresh is still in flight.
+        list.performMouseInput {
+            moveTo(center)
+            scroll(12f)
+        }
+        composeRule.waitForIdle()
+        val indexAfterWheel =
+            composeRule.runOnIdle {
+                assertTrue(
+                    "mouse wheel should scroll away from top, got index=${listState.firstVisibleItemIndex} offset=${listState.firstVisibleItemScrollOffset}",
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0,
+                )
+                listState.firstVisibleItemIndex
+            }
+
+        composeRule.runOnIdle {
+            backingRows = refreshedPosts
+            activeSource?.invalidate()
+            refreshGate.complete(Unit)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "refresh landing after mouse wheel scroll must not yank back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= indexAfterWheel &&
+                    (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0),
+            )
+        }
     }
 
     private companion object {
