@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.core.NodeSeekSite
@@ -126,6 +127,17 @@ class MessageBubbleActionsTest {
         composeRule.onNodeWithText(post).performTouchInput { click(center) }
         composeRule.onNodeWithText("另一篇帖子").performTouchInput { click(center) }
         assertEquals(listOf(NodeSeekSite.InternalRoute.Post(42, 2), NodeSeekSite.InternalRoute.Post(96, 3)), opened)
+    }
+
+    @Test
+    fun `a system notification comment link opens the numbered floor`() {
+        val opened = mutableListOf<NodeSeekSite.InternalRoute?>()
+        setScreen(markdown = "您的 [评论](https://www.nodeseek.com/post-1094756-3#24) 被用户星辰点赞") {
+            opened += NodeSeekSite.parseInternalRoute(it)
+        }
+
+        composeRule.onNodeWithText("您的 评论 被用户星辰点赞", useUnmergedTree = true).performFirstLinkClick()
+        assertEquals(listOf(NodeSeekSite.InternalRoute.Post(1094756, 3, "#24")), opened)
     }
 
     @Test

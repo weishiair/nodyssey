@@ -10,7 +10,7 @@ class ClipboardPostLinkTest {
     fun `a thread link is offered in its canonical spelling`() {
         val offer = clipboardPostToOffer("http://nodeseek.com/post-123456-2#7", lastOffered = null)
 
-        assertEquals(ClipboardPost("https://www.nodeseek.com/post-123456-2", 123456, 2), offer)
+        assertEquals(ClipboardPost("https://www.nodeseek.com/post-123456-2#7", 123456, 2, "#7"), offer)
     }
 
     @Test
@@ -36,14 +36,24 @@ class ClipboardPostLinkTest {
     }
 
     @Test
-    fun `the same thread copied twice is offered once`() {
+    fun `links to the same floor are deduplicated across spellings`() {
         var lastOffered: String? = null
         val offers =
-            listOf("https://www.nodeseek.com/post-42-1", "https://nodeseek.com/post-42-1#3").mapNotNull { text ->
+            listOf("https://www.nodeseek.com/post-42-1#3", "http://nodeseek.com/post-42-1#03").mapNotNull { text ->
                 clipboardPostToOffer(text, lastOffered)?.also { lastOffered = it.url }
             }
 
         assertEquals(1, offers.size)
+    }
+
+    @Test
+    fun `different floors on the same page are each offered`() {
+        var lastOffered: String? = null
+        val offers = listOf("", "#24", "#25").mapNotNull { floor ->
+            clipboardPostToOffer("https://www.nodeseek.com/post-42-3$floor", lastOffered)?.also { lastOffered = it.url }
+        }
+
+        assertEquals(listOf(null, "#24", "#25"), offers.map { it.floor })
     }
 
     @Test

@@ -507,7 +507,7 @@ fun PostDetailScreen(
     /** The floor 分享为图片 is drawing, from the panel's tap until the share sheet has it. */
     var shareImageOf by remember { mutableStateOf<PostContent?>(null) }
     var showPageSheet by remember { mutableStateOf(false) }
-    var highlightedFloor by remember { mutableStateOf<String?>(null) }
+    var highlightedFloor by remember { mutableStateOf<FloorHighlight?>(null) }
     LaunchedEffect(highlightedFloor) {
         if (highlightedFloor != null) {
             delay(1800)
@@ -675,7 +675,7 @@ fun PostDetailScreen(
     // Keyed on the pages themselves rather than on how many comments there are: a jump swaps one page
     // of ten floors for another page of ten floors, so a count would not change and the effect would
     // never re-run against the content it was waiting for.
-    LaunchedEffect(state.pendingScroll, state.commentPages, state.isLoading) {
+    LaunchedEffect(state.pendingScroll, state.commentPages, state.isLoading, state.body != null) {
         val target = state.pendingScroll ?: return@LaunchedEffect
         // A notification can name a new reply on an already cached page. The cached rows are
         // readable while refreshing, but must not consume the jump before the new snapshot lands.
@@ -688,15 +688,17 @@ fun PostDetailScreen(
         // about a floor on page 1 used to be answered against a list with nothing in it — scrolled to
         // the top, marked handled, and gone by the time the floors arrived. Waiting for a comment
         // from that page or later covers the deleted-page case too, where its own never turn up.
-        if (state.commentPages.none { it >= target.page }) return@LaunchedEffect
+        val floor = NodeSeekSite.parseFloorNumber(target.floor)
+        val openingPostReady = floor == 0 && state.body != null && !state.onlyAuthor
+        if (!openingPostReady && state.commentPages.none { it >= target.page }) return@LaunchedEffect
         // The floor when the site named one and it is on the page; otherwise the page's own start.
         // A floor can be missing from the page it was computed for — it was deleted, or the thread
         // was renumbered under it — and landing on the right page beats not moving at all.
-        val index = target.floor?.let { state.indexAtOrAfterFloor(it, target.page) }
+        val index = floor?.let { state.indexAtOrAfterFloor(it, target.page) }
             ?: state.firstIndexOfPage(target.page)
             ?: (state.headerItemCount + state.comments.size - 1).coerceAtLeast(0)
         listState.scrollToItem(index)
-        highlightedFloor = target.floor
+        highlightedFloor = floor?.let(::FloorHighlight)
         onScrollHandled()
     }
     /**
@@ -767,11 +769,12 @@ fun PostDetailScreen(
                 state.pendingScroll == null && prependAnchor == null && !pendingBottom,
         )
     fun jumpToFloor(floor: String) {
-        val index = if (floor == "#0" && state.firstLoadedPage == 1 && !state.onlyAuthor) 0 else state.indexOfFloor(floor)
+        val number = NodeSeekSite.parseFloorNumber(floor) ?: return
+        val index = state.indexOfFloor(number)
         if (index != null) {
             scope.launch {
                 listState.animateScrollToItem(index)
-                highlightedFloor = floor
+                highlightedFloor = FloorHighlight(number)
             }
         } else {
             onJumpToFloor(floor)
@@ -928,7 +931,7 @@ fun PostDetailScreen(
                                         onLoadPrevious = ::loadPrevious,
                                         onToggleOnlyAuthor = onToggleOnlyAuthor,
                                         onRetryAuthor = onRetry,
-                                        highlightedFloor = highlightedFloor,
+                                        highlightedFloor = highlightedFloor?.number,
                                         onOpenBrowser = onLinkClick,
                                         onImageClick = onImageClick,
                                         onJumpToFloor = ::jumpToFloor,
@@ -1140,6 +1143,29 @@ private fun threadPageColor(style: PostReplyStyle = PostReplyStyle.CARDS): Color
     if (style == PostReplyStyle.ORIGINAL) return layers.page
     if (style == PostReplyStyle.FLAT) return layers.card
     return if (layers.page == layers.card && !LocalEinkMode.current) layers.inset else layers.page
+}
+
+/** A new landing restarts the highlight timer even when the same floor is tapped twice. */
+private class FloorHighlight(val number: Int)
+
+@Composable
+private fun floorBackground(highlighted: Boolean, resting: Color): Color {
+    val scheme = MaterialTheme.colorScheme
+    val darkTheme = LocalPlazaDarkTheme.current
+    val einkMode = LocalEinkMode.current
+    val motionScheme = MaterialTheme.motionScheme
+    val target =
+        if (highlighted) {
+            floorHighlightContainerColor(resting, scheme.primary, darkTheme, einkMode)
+        } else {
+            resting
+        }
+    if (einkMode) return target
+    return animateColorAsState(
+        targetValue = target,
+        animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
+        label = "floorHighlight",
+    ).value
 }
 
 /**
@@ -1532,7 +1558,7 @@ private fun ThreadList(
     onLoadPrevious: () -> Unit,
     onToggleOnlyAuthor: () -> Unit,
     onRetryAuthor: () -> Unit,
-    highlightedFloor: String?,
+    highlightedFloor: Int?,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
     onJumpToFloor: (String) -> Unit,
@@ -1584,6 +1610,7 @@ private fun ThreadList(
          */
         item(key = "body") {
             val body = state.body
+            val showOpeningPost = state.firstLoadedPage == 1 && !state.onlyAuthor
             // The opening post is always on page 1, wherever the reader currently is.
             val onEdit = body?.commentId
                 ?.takeIf { body.isMine }
@@ -1636,7 +1663,8 @@ private fun ThreadList(
                     voteContent = voteContent,
                     stardustContent = stardustContent,
                     onTitleBottom = onTitleBottom,
-                    showOpeningPost = state.firstLoadedPage == 1 && !state.onlyAuthor,
+                    showOpeningPost = showOpeningPost,
+                    highlighted = showOpeningPost && highlightedFloor == 0,
                 )
             } else {
                 ThreadOpeningPost(
@@ -1666,10 +1694,11 @@ private fun ThreadList(
                     voteContent = voteContent,
                     stardustContent = stardustContent,
                     onTitleBottom = onTitleBottom,
-                    showOpeningPost = state.firstLoadedPage == 1 && !state.onlyAuthor,
+                    showOpeningPost = showOpeningPost,
+                    highlighted = showOpeningPost && highlightedFloor == 0,
                 )
             }
-            if (state.firstLoadedPage == 1 && !state.onlyAuthor) lotteryContent()
+            if (showOpeningPost) lotteryContent()
             if (state.postReplyStyle == PostReplyStyle.FLAT) {
                 Spacer(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainer))
             }
@@ -1718,7 +1747,7 @@ private fun ThreadList(
             // Inside this floor's own item rather than an item of its own, so every index helper
             // below that mirrors the list's order stays one comment, one row.
             if (state.startsNewReplies(index)) NewRepliesDivider()
-            val highlighted = comment.floor == highlightedFloor && highlightedFloor != null
+            val highlighted = highlightedFloor != null && state.matchesFloor(index, highlightedFloor)
             if (original) {
                 BlockAware(content = comment, revealed = state.showBlockedContent, original = true) {
                     OriginalCommentRow(
@@ -2052,6 +2081,7 @@ private fun ThreadOpeningPost(
     onTitleBottom: (Int) -> Unit = {},
     /** A retained body belongs to page 1; it must never be repeated above a later-page window. */
     showOpeningPost: Boolean = true,
+    highlighted: Boolean = false,
     showAuthorAccountInfo: Boolean = true,
     /** 通栏 lets the opening post run to the screen edges; 轻卡片 keeps it on its card. */
     replyStyle: PostReplyStyle = PostReplyStyle.CARDS,
@@ -2071,7 +2101,7 @@ private fun ThreadOpeningPost(
         modifier = Modifier
             .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else 12.dp)
             .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
-            .background(LocalPlazaLayers.current.card)
+            .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
@@ -2219,6 +2249,7 @@ private fun OriginalOpeningPost(
     onTitleBottom: (Int) -> Unit = {},
     /** A retained body belongs to page 1; it must never be repeated above a later-page window. */
     showOpeningPost: Boolean = true,
+    highlighted: Boolean = false,
 ) {
     // See [ThreadOpeningPost] on why the blocked state is handled inside the shared card rather
     // than by wrapping this composable: the title and its shared elements must stay put.
@@ -2232,6 +2263,7 @@ private fun OriginalOpeningPost(
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
+        containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
         contentPadding = OriginalOpeningPadding,
         verticalArrangement = Arrangement.spacedBy(OriginalOpeningGap),
     ) {
@@ -3798,10 +3830,8 @@ private fun NewRepliesDivider() {
 }
 
 /** A deleted floor lands on the next surviving reply instead of the start of its server page. */
-private fun PostDetailUiState.indexAtOrAfterFloor(floor: String, page: Int): Int? {
-    val number = NodeSeekSite.parseFloorNumber(floor) ?: return null
-    if (number == 0) return 0.takeIf { firstLoadedPage == 1 && !onlyAuthor }
-    val exact = indexOfFloor(floor, page)
+private fun PostDetailUiState.indexAtOrAfterFloor(number: Int, page: Int): Int? {
+    val exact = indexOfFloor(number)
     if (exact != null) return exact
     val next = comments.indices.asSequence()
         .filter { !isCrossPageHotCopy(it) && (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
@@ -3814,12 +3844,9 @@ private fun PostDetailUiState.indexAtOrAfterFloor(floor: String, page: Int): Int
 }
 
 /** Mirrors [ThreadList]'s item order so a quote reference can scroll to the floor it points at. */
-private fun PostDetailUiState.indexOfFloor(floor: String, page: Int? = null): Int? {
-    val matching = comments.indices.asSequence().filter { comments[it].floor == floor }
-    val position = page?.let { matching.firstOrNull { index -> (commentPages.getOrNull(index) ?: firstLoadedPage) == it } }
-        ?: matching.firstOrNull { !isCrossPageHotCopy(it) }
-        ?: if (page == null) matching.firstOrNull() else null
-    return position?.plus(headerItemCount)
+private fun PostDetailUiState.indexOfFloor(number: Int): Int? {
+    if (number == 0) return 0.takeIf { firstLoadedPage == 1 && !onlyAuthor }
+    return comments.indices.firstOrNull { matchesFloor(it, number) }?.plus(headerItemCount)
 }
 
 /**

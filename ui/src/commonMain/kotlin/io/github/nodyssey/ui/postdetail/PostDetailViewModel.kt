@@ -607,14 +607,19 @@ class PostDetailViewModel(
      * A link back to the thread being read — most often the author's signature pointing at their own
      * post — used to push a second copy of this destination onto the stack. The copy looked exactly
      * like the screen under it, so the tap seemed to do nothing, and Back then took one press per
-     * tap before anything changed. Answered here instead as the jump the link asks for: the page it
+     * tap before anything changed. Answered here instead as the jump the link asks for: the floor or page it
      * names, which for a bare `/post-<id>-1` is the top of the thread.
      */
     fun openLinkInPlace(url: String): Boolean {
         val route = NodeSeekSite.parseInternalRoute(url) as? NodeSeekSite.InternalRoute.Post ?: return false
         if (route.postId != postId) return false
-        if (sourceState.value.onlyAuthor) leaveAuthorFilter()
-        loadPage(route.page)
+        val floor = route.floor
+        if (floor != null) {
+            jumpToFloor(floor)
+        } else {
+            if (sourceState.value.onlyAuthor) leaveAuthorFilter()
+            loadPage(route.page)
+        }
         return true
     }
 
@@ -645,7 +650,16 @@ class PostDetailViewModel(
     fun jumpToFloor(floor: String) {
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         if (sourceState.value.onlyAuthor) leaveAuthorFilter()
-        bringIntoView(NodeSeekSite.pageOfFloor(number), floor = floor)
+        val page = NodeSeekSite.pageOfFloor(number)
+        val state = sourceState.value
+        if (page in state.firstLoadedPage..state.lastLoadedPage) {
+            val hasFloor = if (number == 0) state.body != null else state.comments.indices.any { state.matchesFloor(it, number) }
+            if (!hasFloor) {
+                load(page, replacesWindow = false, scrollTo = PendingScroll(page, floor), tail = page == state.lastLoadedPage)
+                return
+            }
+        }
+        bringIntoView(page, floor = floor)
     }
 
     /**
@@ -1165,6 +1179,10 @@ internal fun PostDetailUiState.isCrossPageHotCopy(index: Int): Boolean {
     return comment.isHot && !comment.isPinned && sourcePage(index) == 1 &&
         (NodeSeekSite.parseFloorNumber(comment.floor) ?: 0) > NodeSeekSite.COMMENTS_PER_PAGE
 }
+
+/** Scrolling and highlighting both target the original row of a numbered floor. */
+internal fun PostDetailUiState.matchesFloor(index: Int, number: Int): Boolean =
+    NodeSeekSite.parseFloorNumber(comments[index].floor) == number && !isCrossPageHotCopy(index)
 
 /** Ordinary rows retain their keys when the original page joins the reading window. */
 internal fun PostDetailUiState.commentKey(index: Int): Any {

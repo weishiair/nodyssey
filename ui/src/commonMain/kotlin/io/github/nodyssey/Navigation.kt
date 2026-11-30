@@ -401,7 +401,7 @@ fun MainNavigation(
                 }
                 when (route) {
                     is NodeSeekSite.InternalRoute.Post ->
-                        homeStack.add(PostDetailKey(route.postId, page = route.page))
+                        homeStack.add(PostDetailKey(route.postId, floor = route.floor, page = route.page))
 
                     is NodeSeekSite.InternalRoute.Space -> openSpaceOnHome(route.uid)
 
@@ -504,7 +504,7 @@ fun MainNavigation(
                     duration = SnackbarDuration.Long,
                 )
             if (result == SnackbarResult.ActionPerformed) {
-                currentBackStack.add(PostDetailKey(post.postId, page = post.page))
+                currentBackStack.add(PostDetailKey(post.postId, floor = post.floor, page = post.page))
             }
         }
     }
@@ -857,7 +857,7 @@ internal fun destinationProvider(
     val openContentUrl: (String) -> Unit = { url ->
         when (val route = NodeSeekSite.parseInternalRoute(url)) {
             is NodeSeekSite.InternalRoute.Post ->
-                backStack.add(PostDetailKey(route.postId, page = route.page))
+                backStack.add(PostDetailKey(route.postId, floor = route.floor, page = route.page))
 
             is NodeSeekSite.InternalRoute.Space -> openSpace(route.uid)
 
