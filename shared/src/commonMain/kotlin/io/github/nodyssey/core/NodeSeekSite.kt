@@ -666,7 +666,7 @@ object NodeSeekSite {
 
     /** A link into the site that the app can open on a screen of its own. */
     sealed interface InternalRoute {
-        data class Post(val postId: Long, val page: Int) : InternalRoute
+        data class Post(val postId: Long, val page: Int, val floor: String? = null) : InternalRoute
         data class Space(val uid: Long) : InternalRoute
 
         /** An `@mention` links `/member?t=<name>`, so only the name is known until it is resolved. */
@@ -701,7 +701,8 @@ object NodeSeekSite {
         val unwrapped = unwrapJumpUrl(url)
         if (unwrapped != url) return parseInternalRoute(unwrapped)
         POST_PATH.matchEntire(parsed.path.orEmpty().trimEnd('/'))?.toPostRoute()?.let {
-            return InternalRoute.Post(it.postId, it.page)
+            val floor = parseFloorHash(parsed.fragment)?.takeIf { number -> number >= 0 }?.let { number -> "#$number" }
+            return InternalRoute.Post(it.postId, it.page, floor)
         }
         parseUid(url)?.let { return InternalRoute.Space(it) }
         parseMemberName(url)?.let { return InternalRoute.Member(it) }

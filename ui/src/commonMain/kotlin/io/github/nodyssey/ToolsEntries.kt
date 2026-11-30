@@ -182,7 +182,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { postId, floor ->
-                backStack.add(PostDetailKey(postId, floor = floor?.toString()))
+                backStack.add(PostDetailKey(postId, floor = floor?.let { "#$it" }))
             },
             onUserClick = openSpace,
             onOpenBrowser = openWebUrl,

@@ -25,7 +25,7 @@ internal expect val clipboardPostPromptSupported: Boolean
 internal expect fun rememberNewClipboardText(): () -> String?
 
 /** A thread link found on the clipboard, in the one spelling the app stores and opens. */
-internal data class ClipboardPost(val url: String, val postId: Long, val page: Int)
+internal data class ClipboardPost(val url: String, val postId: Long, val page: Int, val floor: String? = null)
 
 /**
  * The thread worth offering for [text], or null when there is none.
@@ -43,7 +43,7 @@ internal fun clipboardPostToOffer(text: String?, lastOffered: String?): Clipboar
     val route = NodeSeekSite.parseInternalRoute(url) as? NodeSeekSite.InternalRoute.Post ?: return null
     val canonical = NodeSeekSite.BASE_URL + NodeSeekSite.postPath(route.postId, route.page)
     if (canonical == lastOffered) return null
-    return ClipboardPost(url = canonical, postId = route.postId, page = route.page)
+    return ClipboardPost(url = canonical, postId = route.postId, page = route.page, floor = route.floor)
 }
 
 /** A link pasted mid-sentence still counts; a clipboard holding a whole article is not scanned to its end. */

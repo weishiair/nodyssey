@@ -10,7 +10,7 @@ class ClipboardPostLinkTest {
     fun `a thread link is offered in its canonical spelling`() {
         val offer = clipboardPostToOffer("http://nodeseek.com/post-123456-2#7", lastOffered = null)
 
-        assertEquals(ClipboardPost("https://www.nodeseek.com/post-123456-2", 123456, 2), offer)
+        assertEquals(ClipboardPost("https://www.nodeseek.com/post-123456-2", 123456, 2, "#7"), offer)
     }
 
     @Test

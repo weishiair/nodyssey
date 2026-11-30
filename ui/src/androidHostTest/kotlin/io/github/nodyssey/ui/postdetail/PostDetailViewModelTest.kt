@@ -200,11 +200,11 @@ class PostDetailViewModelTest {
 
     @Test
     fun `hot floors keep site order and later pages retain their original rows`() = runTest(dispatcher) {
-        val laterReply = FakePostRemoteDataSource.content("original reply").copy(commentId = 12, floor = "#12")
+        val laterReply = FakePostRemoteDataSource.content("original reply").copy(commentId = 12, floor = "12")
         val thirdReply = FakePostRemoteDataSource.content("third reply").copy(commentId = 3, floor = "#3", isHot = true)
         val firstReply = FakePostRemoteDataSource.content("first reply").copy(commentId = 1, floor = "#1", isHot = true)
         val regularReply = FakePostRemoteDataSource.content("ordinary reply").copy(commentId = 2, floor = "#2")
-        val featured = laterReply.copy(isHot = true)
+        val featured = laterReply.copy(floor = "#12", isHot = true)
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
                 comments = if (page == 1) listOf(regularReply, featured, thirdReply, firstReply) else listOf(laterReply),
@@ -222,6 +222,7 @@ class PostDetailViewModelTest {
         val state = vm.uiState.value
         assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        assertEquals(listOf(laterReply), state.comments.filterIndexed { index, _ -> state.matchesFloor(index, 12) })
         assertEquals(listOf(1, 1, 1, 1, 2), state.commentPages)
         assertEquals(state.comments.size, state.comments.indices.map(state::commentKey).toSet().size)
     }
@@ -1283,6 +1284,25 @@ class PostDetailViewModelTest {
             assertEquals(30, vm.uiState.value.firstLoadedPage)
             assertEquals(PendingScroll(page = 30), vm.uiState.value.pendingScroll)
         }
+
+    @Test
+    fun `a same-thread comment link scrolls to its floor even when the page is already loaded`() = runTest(dispatcher) {
+        val reply = FakePostRemoteDataSource.content("target reply").copy(floor = "#24")
+        remote.detailResult = { postId, page ->
+            val detail = FakePostRemoteDataSource.detail(postId, page, totalPages = 3)
+            if (page == 3) detail.copy(comments = listOf(reply)) else detail
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        repeat(2) {
+            assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+            advanceUntilIdle()
+            assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
+            assertEquals(listOf(reply), vm.uiState.value.comments)
+            vm.onScrollHandled()
+        }
+    }
 
     /**
      * Regression: the page control sits in the bar at the foot of the list, which is exactly where

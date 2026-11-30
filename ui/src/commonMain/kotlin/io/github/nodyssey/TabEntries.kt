@@ -93,7 +93,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 backStack.openFromList(key, PostDetailKey(post.summary.postId, preview = post.threadPreview(searchOrigin(key.query))), isListDetailExpanded())
             },
             onOpenPostLink = { post ->
-                val detail = PostDetailKey(post.postId, page = post.page)
+                val detail = PostDetailKey(post.postId, floor = post.floor, page = post.page)
                 if (backStack.lastOrNull() != detail) {
                     // The feed can already have opened this link before search was pushed on a wide window.
                     backStack.remove(detail)
