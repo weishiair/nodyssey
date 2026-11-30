@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -687,6 +689,7 @@ fun PageJumpSheet(
         Column(
             modifier = Modifier
                 .padding(start = SheetPadding, end = SheetPadding, bottom = Spacing.xl)
+                .then(if (nativeControls) Modifier else Modifier.navigationBarsPadding().imePadding())
                 // The sheet no longer prints a heading — the design spends that line on the tiles —
                 // so its name reaches a screen reader as the pane title instead.
                 .semantics { paneTitle = title },

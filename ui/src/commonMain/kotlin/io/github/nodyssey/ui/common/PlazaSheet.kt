@@ -73,6 +73,7 @@ internal fun PlazaSheet(
                 containerColor = panelColor,
                 dragHandle = dragHandle,
             ) {
+                ConfigureModalSheetWindow()
                 SheetBody(title, subtitle, action, content)
             }
         },

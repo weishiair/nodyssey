@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +50,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.nativeControls
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,7 +81,8 @@ internal fun MailAliasDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = LayerPageGutter)
-                .padding(bottom = Spacing.xxl),
+                .padding(bottom = Spacing.xxl)
+                .then(if (nativeControls) Modifier else Modifier.navigationBarsPadding().imePadding()),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             val created = state.created
