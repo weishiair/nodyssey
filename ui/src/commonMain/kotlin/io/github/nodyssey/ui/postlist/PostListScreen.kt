@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
@@ -112,6 +113,7 @@ import io.github.nodyssey.ui.common.NavigationBarScrollConnection
 import io.github.nodyssey.ui.common.NavigationDirectionThreshold
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
 import io.github.nodyssey.ui.common.SelectableMenuItem
@@ -120,6 +122,7 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
+import io.github.nodyssey.ui.common.arm
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
@@ -128,6 +131,7 @@ import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
@@ -208,6 +212,8 @@ fun PostListRoute(
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the in-app browser — distinct from [onVerify]'s challenge run. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -234,6 +240,7 @@ fun PostListRoute(
         // wrong in fact — for 综合 that URL is `/`, the one path NodeSeek does not challenge, so
         // 去验证 opened an ordinary home page and no pass was ever issued.
         onRecoverInBrowser = onVerify,
+        onOpenBrowser = onOpenBrowser,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
@@ -263,6 +270,8 @@ fun PostListScreen(
     onSortChange: (FeedSort) -> Unit,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    /** Opens a page to read rather than a challenge to solve — the security check's way out. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * Reloads the feed from a page it is not currently holding. Only 首页翻页栏 calls it, and only
@@ -452,6 +461,29 @@ fun PostListScreen(
      * the list had just restored. A tap that happened before the thread was opened is not a request
      * to scroll after returning from it.
      */
+    // Holds each board+sort's refresh-to-top coordinator above the HorizontalPager so switching
+    // boards and letting the pager dispose an off-screen `BoardFeed` never drops a pending snap
+    // request (whether triggered from pull-to-refresh inside the page or from outer chrome).
+    val refreshCoordinators =
+        remember { mutableMapOf<Pair<String?, FeedSort>, PagingRefreshTopCoordinator<FeedPost>>() }
+    fun refreshCoordinator(
+        slug: String?,
+        sort: FeedSort,
+        initialSnapshot: ItemSnapshotList<FeedPost>,
+    ): PagingRefreshTopCoordinator<FeedPost> =
+        refreshCoordinators.getOrPut(slug to sort) {
+            PagingRefreshTopCoordinator(
+                initialSnapshot = initialSnapshot,
+                itemKey = { it.summary.postId },
+            )
+        }
+    fun markRefreshScrollToTop(slug: String?) {
+        refreshCoordinator(slug, state.sort, posts.itemSnapshotList).arm(posts)
+    }
+    fun cancelRefreshScrollToTop(slug: String?) {
+        refreshCoordinators[slug to state.sort]?.cancel()
+    }
+
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -461,6 +493,7 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
         }
@@ -523,6 +556,7 @@ fun PostListScreen(
         if (resetToFirstPage) {
             onGoToPage(FIRST_PAGE)
         } else {
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
         }
         scope.launch { scrollToTop() }
@@ -567,7 +601,10 @@ fun PostListScreen(
                 error = error,
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
-                onRetry = posts::refresh,
+                onRetry = {
+                    markRefreshScrollToTop(state.categorySlug)
+                    posts.refresh()
+                },
             )
         }
     LaunchedEffect(staleRefreshMessage) {
@@ -632,6 +669,9 @@ fun PostListScreen(
      * Anything else — a jump, and a jump is what it gets.
      */
     fun goToPage(target: Int) {
+        if (target > FIRST_PAGE) {
+            cancelRefreshScrollToTop(state.categorySlug)
+        }
         scope.launch {
             onFindPageRow(target)?.takeIf { it < posts.itemCount }?.let { index ->
                 listState.animateScrollToItem(index)
@@ -784,16 +824,20 @@ fun PostListScreen(
                     .liquidGlassBackdropSource(feedBackdrop),
             ) { index ->
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
+                val boardPosts = postsFor(board.slug)
                 BoardFeed(
                     board = board,
-                    posts = postsFor(board.slug),
+                    sort = state.sort,
+                    posts = boardPosts,
                     listState = feedStates.listState(board.slug, state.sort),
+                    refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
                     sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
+                    onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
@@ -873,18 +917,28 @@ fun PostListScreen(
 @Composable
 private fun BoardFeed(
     board: Board,
+    sort: FeedSort,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
+    refreshCoordinator: PagingRefreshTopCoordinator<FeedPost>,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+            coordinator = refreshCoordinator,
+        )
     val refreshState = posts.loadState.refresh
     val appendState = posts.loadState.append
     val showSkeleton = posts.itemCount == 0 && refreshState is LoadState.Loading
@@ -900,19 +954,22 @@ private fun BoardFeed(
         // rows on screen the failure is not worth losing the content over.
         posts.itemCount == 0 && refreshState is LoadState.Error -> {
             val error = refreshState.error.toSiteError()
+            val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
-                onRetry = posts::refresh,
+                onRetry = refreshPosts,
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //
-                // 去验证 is named rather than left to fall back on [onOpenBrowser]. They
-                // happen to be the same closure here, and the fallback is what let other
-                // screens hand a challenge to a plain reading web view without anything
-                // saying so.
-                onOpenBrowser = { onRecoverInBrowser(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                // 去验证 is named rather than left to fall back on [onOpenBrowser]: a challenge
+                // is solved in the verifying web view, while a security check is only *read* in
+                // the browsing one — the two closures have not been the same thing since.
+                onOpenBrowser = {
+                    onOpenBrowser(error.webViewUrl(boardUrl))
+                },
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
+                readablePageUrl = boardUrl,
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )
@@ -939,7 +996,7 @@ private fun BoardFeed(
                 isRefreshing = refreshState is LoadState.Loading,
                 onRefresh = {
                     pressHaptics.refreshTriggered()
-                    posts.refresh()
+                    refreshPosts()
                 },
             ) {
                 LazyColumn(
@@ -1999,6 +2056,7 @@ private fun PostListScreenPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2018,6 +2076,7 @@ private fun PostListScreenWidePreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2034,6 +2093,7 @@ private fun PostListScreenDarkPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }

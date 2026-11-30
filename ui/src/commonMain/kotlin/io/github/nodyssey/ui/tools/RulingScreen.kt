@@ -283,9 +283,11 @@ fun RulingScreen(
                     SiteErrorState(
                         error = state.error,
                         onRetry = onRetry,
-                        onOpenBrowser = { onOpenBrowser(1) },
-                        onVerify = { onVerify(1) },
+                        // The page on screen, not the first: the check refused this one.
+                        onOpenBrowser = { onOpenBrowser(visiblePage) },
+                        onVerify = { onVerify(visiblePage) },
                         onSignIn = onSignIn,
+                        readablePageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.rulingPath(visiblePage),
                         modifier = Modifier.fillMaxSize(),
                     )
 

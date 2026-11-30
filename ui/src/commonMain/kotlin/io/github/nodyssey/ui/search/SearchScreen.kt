@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -58,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -107,9 +109,9 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.TabPager
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.labelRes
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.searchOrigin
-import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_back
@@ -175,6 +177,7 @@ fun SearchRoute(
     onUserClick: (Long) -> Unit,
     onBack: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -201,7 +204,7 @@ fun SearchRoute(
         onBack = onBack,
         onRetry = viewModel::retryUsers,
         onSignIn = onSignIn,
-        // The address comes off the failure now, not from a rebuilt search URL.
+        onOpenBrowser = onOpenBrowser,
         onVerify = onVerify,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
@@ -236,6 +239,7 @@ fun SearchScreen(
     onUserClick: (Long) -> Unit,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
@@ -401,6 +405,7 @@ fun SearchScreen(
                             postResults = postResults,
                             onRetry = onRetry,
                             onSignIn = onSignIn,
+                            onOpenBrowser = onOpenBrowser,
                             onVerify = onVerify,
                         )
                     }
@@ -739,6 +744,7 @@ private fun SearchResults(
     postResults: LazyPagingItems<FeedPost>?,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
 ) {
     // NodeSeek searches only for a signed-in account, so there is nothing to ask for signed out:
@@ -756,14 +762,17 @@ private fun SearchResults(
             SearchLoadState.Loading,
             -> LoadingState()
 
-            is SearchLoadState.Error ->
+            is SearchLoadState.Error -> {
+                val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.userSearchPath(state.submittedQuery.orEmpty())
                 SiteErrorState(
                     error = loadState.error,
                     onRetry = onRetry,
-                    onOpenBrowser = { onVerify(loadState.error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                    onOpenBrowser = { onOpenBrowser(searchUrl) },
                     onSignIn = onSignIn,
                     onVerify = onVerify,
+                    readablePageUrl = searchUrl,
                 )
+            }
 
             SearchLoadState.Success -> {
                 if (state.userResults.isEmpty()) {
@@ -792,32 +801,54 @@ private fun SearchResults(
     // out once the swipe settles. What the pager holds until then is an older answer or none.
     if (state.postResultsQuery != state.submittedQuery) return LoadingState()
     val posts = postResults ?: return LoadingState()
-    when (val refresh = posts.loadState.refresh) {
-        LoadState.Loading -> LoadingState()
+    // Keep listState and the refresh-to-top coordinator above the load-state branch so a pull-to-
+    // refresh transitioning through `LoadState.Loading` never disposes either one, while still
+    // using `rememberLazyListState()` so leaving for a thread and returning restores reading position.
+    val listState =
+        key(state.submittedQuery, state.selectedBoard, state.sort.name) {
+            rememberLazyListState()
+        }
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+        )
+    val refresh = posts.loadState.refresh
+    when {
+        refresh is LoadState.Loading && posts.itemCount == 0 -> LoadingState()
 
-        is LoadState.Error ->
+        refresh is LoadState.Error -> {
+            val searchUrl =
+                NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
+                    query = state.submittedQuery.orEmpty(),
+                    categorySlug = state.selectedBoard,
+                    sort = state.sort,
+                )
             SiteErrorState(
                 error = refresh.error.toSiteError(),
                 onRetry = posts::retry,
-                onOpenBrowser = { onVerify(refresh.error.toSiteError().webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(searchUrl) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = searchUrl,
             )
-
-        is LoadState.NotLoading -> {
-            if (posts.itemCount == 0) {
-                Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
-            } else {
-                PostResults(
-                    posts = posts,
-                    highlight = state.submittedQuery,
-                    onPostClick = onPostClick,
-                    threadOrigin = threadOrigin,
-                    // 设置 › 外观 › 搜索结果显示头像 decides both; off means the old slimmer card.
-                    avatarSize = state.searchAvatarSize.dp.takeIf { state.showSearchAvatar },
-                )
-            }
         }
+
+        refresh is LoadState.NotLoading && posts.itemCount == 0 ->
+            Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
+
+        else ->
+            PostResults(
+                posts = posts,
+                listState = listState,
+                refreshPosts = refreshPosts,
+                highlight = state.submittedQuery,
+                onPostClick = onPostClick,
+                threadOrigin = threadOrigin,
+                // 设置 › 外观 › 搜索结果显示头像 decides both; off means the old slimmer card.
+                avatarSize = state.searchAvatarSize.dp.takeIf { state.showSearchAvatar },
+            )
     }
 }
 
@@ -825,12 +856,13 @@ private fun SearchResults(
 @Composable
 private fun PostResults(
     posts: LazyPagingItems<FeedPost>,
+    listState: LazyListState,
+    refreshPosts: () -> Unit,
     highlight: String?,
     onPostClick: (FeedPost) -> Unit,
     threadOrigin: String,
     avatarSize: Dp?,
 ) {
-    val listState = rememberLazyListState()
     if (avatarSize != null) {
         // The same warm-up the feed does: one page hands over fifty addresses, not fifty pictures.
         PrefetchAvatars(
@@ -845,7 +877,7 @@ private fun PostResults(
         isRefreshing = posts.loadState.refresh is LoadState.Loading,
         onRefresh = {
             pressHaptics.refreshTriggered()
-            posts.refresh()
+            refreshPosts()
         },
     ) {
         LazyColumn(
@@ -1253,6 +1285,7 @@ private fun SearchPreview() {
             onUserClick = {},
             onRetry = {},
             onSignIn = {},
+            onOpenBrowser = {},
             onVerify = {},
         )
     }

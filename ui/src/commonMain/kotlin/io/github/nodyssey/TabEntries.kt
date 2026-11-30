@@ -74,6 +74,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = {
                     backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNavigationBarHiddenChanged = { hidden ->
                     if (!isListDetailExpanded()) onTabBarHiddenByScroll(hidden)
                 },
@@ -104,6 +105,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             onUserClick = openSpace,
             onBack = { backStack.closeList(key) },
             onSignIn = { backStack.add(SignInKey) },
+            onOpenBrowser = openWebUrl,
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
             // No `onNavigationBarHiddenChanged`: 搜索 is not a tab root any more, so on a phone the
             // bar is already gone while it is open and there is nothing for the scroll to hide.
@@ -132,6 +134,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = { url ->
                     backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNotificationClick = { notification ->
                     notification.postId?.let {
                         backStack.openFromList(key, PostDetailKey(it, notification.floor), isListDetailExpanded())

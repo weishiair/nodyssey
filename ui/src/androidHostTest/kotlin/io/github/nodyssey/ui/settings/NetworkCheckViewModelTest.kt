@@ -2,6 +2,11 @@ package io.github.nodyssey.ui.settings
 
 import io.github.nodyssey.data.diagnostics.AppIdentity
 import io.github.nodyssey.data.diagnostics.DeviceIdentity
+import io.github.nodyssey.data.diagnostics.EgressComparison
+import io.github.nodyssey.data.diagnostics.EgressFailure
+import io.github.nodyssey.data.diagnostics.EgressSide
+import io.github.nodyssey.data.diagnostics.EgressTrace
+import io.github.nodyssey.data.diagnostics.IpFamily
 import io.github.nodyssey.data.diagnostics.NetworkDiagnostics
 import io.github.nodyssey.data.diagnostics.NetworkEnvironment
 import io.github.nodyssey.data.diagnostics.NetworkTransport
@@ -55,6 +60,37 @@ class NetworkCheckViewModelTest {
     }
 
     @Test
+    fun `the egress comparison lands in state when the platform supports it`() = runTest(dispatcher) {
+        diagnostics.egressSupported = true
+        diagnostics.egress =
+            EgressComparison(
+                native = EgressSide.Failed(EgressFailure.HTTP, 403),
+                webView = EgressSide.Answered(EgressTrace(IpFamily.V6, "HKG", "HK", "http/2", "TLSv1.3")),
+                sameAddress = null,
+            )
+        val viewModel = NetworkCheckViewModel(diagnostics)
+        advanceUntilIdle()
+        diagnostics.answer(ProbeTarget.FORUM)
+        advanceUntilIdle()
+        diagnostics.answer(ProbeTarget.UPDATES)
+        advanceUntilIdle()
+
+        assertEquals(diagnostics.egress, viewModel.uiState.value.egress)
+    }
+
+    @Test
+    fun `egress is null where the platform has no implementation`() = runTest(dispatcher) {
+        val viewModel = NetworkCheckViewModel(diagnostics)
+        advanceUntilIdle()
+        diagnostics.answer(ProbeTarget.FORUM)
+        advanceUntilIdle()
+        diagnostics.answer(ProbeTarget.UPDATES)
+        advanceUntilIdle()
+
+        assertEquals(null, viewModel.uiState.value.egress)
+    }
+
+    @Test
     fun `asking again while a run is in flight does not start a second one`() = runTest(dispatcher) {
         val viewModel = NetworkCheckViewModel(diagnostics)
         advanceUntilIdle()
@@ -99,6 +135,11 @@ private class FakeNetworkDiagnostics : NetworkDiagnostics {
         started += target
         return pending.getOrPut(target) { CompletableDeferred() }.await()
     }
+
+    var egress: EgressComparison? = null
+    var egressSupported = false
+
+    override suspend fun egressComparison(): EgressComparison? = egress.takeIf { egressSupported }
 
     fun answer(target: ProbeTarget) {
         pending.getOrPut(target) { CompletableDeferred() }.complete(ANSWER)

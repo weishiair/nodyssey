@@ -15,10 +15,8 @@ import io.github.nodyssey.data.proxy.ProxyType
  *
  * The interface is here and the implementation is not, for the reason the four other interfaces in
  * this position have: what it needs is *bytes and the times they arrived at*, and `HttpTransport`
- * hands back decoded text with no clock attached. Measuring a transfer means naming an HTTP client,
- * so the measuring lives in the module that has one — see `OkHttpNetworkDiagnostics` in `:app`,
- * which reads its numbers off OkHttp's own `EventListener` rather than timing the call from outside
- * and guessing which layer the time went to.
+ * hands back decoded text with no clock attached. Android uses OkHttp's `EventListener` for
+ * individual timings. iOS measures the complete call through the configured transport.
  *
  * Null on `AppContainer` where a platform has no implementation, exactly as `DohSupport` is: 设置
  * does not draw the row that leads here, and the destination draws nothing if it is reached anyway.
@@ -42,6 +40,17 @@ interface NetworkDiagnostics {
     suspend fun recentPostFailure(): PostResponseDiagnostic? = null
 
     suspend fun clearPostFailure() = Unit
+
+    suspend fun recentSearchFailure(): PostResponseDiagnostic? = null
+
+    suspend fun clearSearchFailure() = Unit
+
+    /**
+     * 出口对比 — the native stack and the in-app web view read against the forum's own trace
+     * endpoint, so a "passes in the browser, refused in the app" report can say what the edge saw
+     * differently. Null where a platform cannot drive a web view off-screen.
+     */
+    suspend fun egressComparison(): EgressComparison? = null
 }
 
 /**
@@ -88,8 +97,8 @@ data class NetworkEnvironment(
     val device: DeviceIdentity,
     val appVersion: String,
     val transport: NetworkTransport,
-    val vpnActive: Boolean,
-    val metered: Boolean,
+    val vpnActive: Boolean?,
+    val metered: Boolean?,
     val proxy: ProxySummary?,
     val dohServers: List<DohServer>,
     val customTabsProvider: AppIdentity?,
@@ -119,6 +128,7 @@ data class SessionSummary(
     val hasClearance: Boolean,
     val cookieNames: List<String>,
     val webView: AppIdentity?,
+    val webViewCookieNames: List<String>? = null,
 )
 
 /**
@@ -232,15 +242,15 @@ data class ProbeDnsAnswer(
  *
  * @property connectMillis the TCP handshake alone; [tlsMillis] is counted separately rather than
  *   folded in, because a slow TLS handshake on a fast TCP one is a middlebox and worth seeing.
- * @property firstByteMillis from the call starting to the response headers arriving, so it contains
- *   the three above.
+ * @property firstByteMillis from the call starting to the response headers arriving. Null when the
+ *   platform measured only the complete call.
  * @property totalMillis to the last byte of the body.
  */
 data class ProbeTiming(
     val dnsMillis: Long?,
     val connectMillis: Long?,
     val tlsMillis: Long?,
-    val firstByteMillis: Long,
+    val firstByteMillis: Long?,
     val totalMillis: Long,
     val bytes: Long,
 )
@@ -260,7 +270,7 @@ data class ProbeTiming(
  */
 fun ProbeTiming.bodyBytesPerSecond(): Long? {
     if (bytes <= 0) return null
-    val transferMillis = totalMillis - firstByteMillis
+    val transferMillis = totalMillis - (firstByteMillis ?: return null)
     if (transferMillis < MIN_TRANSFER_MILLIS) return null
     return bytes * MILLIS_PER_SECOND / transferMillis
 }

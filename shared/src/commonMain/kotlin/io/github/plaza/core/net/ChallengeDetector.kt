@@ -47,7 +47,19 @@ class ChallengeDetector(private val markers: PageMarkers) {
         if (markers.usablePage.any { html.contains(it) }) return null
 
         val normalized = headers.mapKeys { it.key.lowercase() }
+        // The header is the edge's own authoritative signal and always wins — over both security
+        // checks below, because a response Cloudflare claims as its challenge is its challenge
+        // whatever the body says.
         if (normalized["cf-mitigated"]?.lowercase() == "challenge") return SiteError.Cloudflare(url)
+
+        // Before the challenge markers, not after: the page is the site's own rather than the
+        // edge's, and it can embed a Turnstile script of its own, which the challenge markers below
+        // would read as a wall there is no pass for. One call for both marker groups — the
+        // decision of what counts as the site's check is [isSiteSecurityCheckAnswer]'s alone.
+        if (isSiteSecurityCheckAnswer(statusCode, html, normalized["cf-mitigated"], markers)) {
+            return SiteError.SecurityCheck(url)
+        }
+
         if (markers.challenge.any { html.contains(it) }) return SiteError.Cloudflare(url)
 
         // After the Cloudflare checks, before the generic status handling: a 429 that carried a
@@ -86,3 +98,47 @@ fun isEdgeBlock(
     body: String,
     markers: PageMarkers,
 ): Boolean = statusCode == 403 && markers.edgeBlock.any(body::contains)
+
+/**
+ * Whether the body is the site's own browser security check — see [PageMarkers.siteSecurityCheck].
+ *
+ * Real content still wins: a page carrying the site's own frame is the site talking, whatever its
+ * text discusses. Not checked against a status code — the check page is edge-served as a 403 but
+ * the sentences classify it wherever they arrive, and requiring the status would only narrow the
+ * test to the one serving measured today.
+ */
+fun isSiteSecurityCheck(body: String, markers: PageMarkers): Boolean =
+    isHtmlAnswer(body) && markers.usablePage.none(body::contains) && markers.siteSecurityCheck.any(body::contains)
+
+/**
+ * The one decision of what counts as the site's own security check — the detector, the API path
+ * and the diagnostics report all answer through here, so the three can never drift apart.
+ *
+ * The edge's own header outranks everything. The site's own Chinese sentences classify even over
+ * embedded challenge scripts, for the reason [isSiteSecurityCheck] gives. The generic English
+ * wording counts only when nothing more specific — a challenge marker, the throttle, the block
+ * page — is present; [isGenericSiteSecurityCheck] carries those guards.
+ */
+fun isSiteSecurityCheckAnswer(statusCode: Int, body: String, cfMitigated: String?, markers: PageMarkers): Boolean {
+    if (cfMitigated.equals("challenge", ignoreCase = true)) return false
+    if (isSiteSecurityCheck(body, markers)) return true
+    if (markers.challenge.any(body::contains)) return false
+    return isGenericSiteSecurityCheck(statusCode, body, markers)
+}
+
+/**
+ * The same test against the generic English wording — see [PageMarkers.siteSecurityCheckGeneric].
+ *
+ * Callers must run this only after every Cloudflare signal has been ruled out: the sentences are a
+ * waiting room anybody can wear, including the edge itself.
+ */
+fun isGenericSiteSecurityCheck(statusCode: Int, body: String, markers: PageMarkers): Boolean =
+    isHtmlAnswer(body) &&
+        // The throttle and the block page both outrank the generic wording: a 429 can wear a
+        // waiting room, and a WAF block page can quote one, and either shape is more specific than
+        // "please wait" — so any of them present means this is not the site's own check.
+        statusCode != 429 &&
+        markers.rateLimit.none(body::contains) &&
+        !isEdgeBlock(statusCode, body, markers) &&
+        markers.usablePage.none(body::contains) &&
+        markers.siteSecurityCheckGeneric.any(body::contains)

@@ -188,6 +188,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setPostReplyStyle(value) }
     }
 
+    fun setReplyActionsSpread(value: Boolean) {
+        viewModelScope.launch { settings.setReplyActionsSpread(value) }
+    }
+
     fun setAccountBadgeStyle(value: AccountBadgeStyle) {
         viewModelScope.launch { settings.setAccountBadgeStyle(value) }
     }

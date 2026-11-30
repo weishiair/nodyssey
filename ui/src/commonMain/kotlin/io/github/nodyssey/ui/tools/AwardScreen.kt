@@ -75,6 +75,8 @@ fun AwardRoute(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -87,6 +89,7 @@ fun AwardRoute(
         onPostClick = onPostClick,
         onGoToPage = viewModel::goToPage,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -110,6 +113,7 @@ fun AwardScreen(
     /** Starts the list afresh at a page; see [AwardViewModel.goToPage] for when this is the answer. */
     onGoToPage: (Int) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -207,15 +211,15 @@ fun AwardScreen(
 
                 posts.itemCount == 0 && refresh is LoadState.Error -> {
                     val error = refresh.error.toSiteError()
+                    val awardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)
                     SiteErrorState(
                         error = error,
                         onRetry = posts::retry,
                         // Named rather than reached by fallback; see the same note in `AssetsScreen`.
-                        onOpenBrowser = {
-                            onOpenBrowser(error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)))
-                        },
-                        onVerify = onOpenBrowser,
+                        onOpenBrowser = { onOpenBrowser(error.webViewUrl(awardUrl)) },
+                        onVerify = onVerify,
                         onSignIn = onSignIn,
+                        readablePageUrl = awardUrl,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -400,6 +404,7 @@ private fun AwardPreview() {
             onPostClick = {},
             onGoToPage = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

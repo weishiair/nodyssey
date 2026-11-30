@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,6 +51,7 @@ import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.composer.replySheetKeyboardPadding
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.messages_draft_preview
 import io.github.nodyssey.ui.resources.messages_empty
@@ -77,6 +80,7 @@ import io.github.plaza.designsys.component.listAvatarSize
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
+import io.github.plaza.designsys.theme.nativeControls
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -354,7 +358,14 @@ private fun NewConversationSheet(
         subtitle = stringResource(Res.string.messages_new_conversation_intro),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = Spacing.lg).padding(bottom = Spacing.xl),
+            modifier = Modifier
+                .padding(horizontal = Spacing.lg)
+                .padding(bottom = Spacing.xl)
+                .navigationBarsPadding()
+                // Only native iOS/iPad sheets need UIKit's keyboardLayoutGuide guard (to ignore
+                // iPad floating keyboards). Compose ModalBottomSheet fallback (including iPad e-ink)
+                // already consumes WindowInsets.ime, so using imePadding() avoids double padding.
+                .then(if (nativeControls) Modifier.replySheetKeyboardPadding() else Modifier.imePadding()),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             OutlinedTextField(

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -132,11 +133,23 @@ class PostDetailViewModel(
 
     init {
         settings
-            .distinctUntilChangedBy { it.postReplyStyle to it.showAuthorAccountInfo }
-            .onEach { values ->
-                updateState { it.copy(postReplyStyle = values.postReplyStyle, showAuthorAccountInfo = values.showAuthorAccountInfo) }
+            .map { it.postReplyStyle to it.replyActionsSpread }
+            .distinctUntilChanged()
+            .onEach { (replyStyle, replyActionsSpread) ->
+                updateState {
+                    it.copy(
+                        postReplyStyle = replyStyle,
+                        replyActionsSpread = replyActionsSpread,
+                    )
+                }
+            }.launchIn(viewModelScope)
+        settings
+            .map { it.showAuthorAccountInfo }
+            .distinctUntilChanged()
+            .onEach { showAuthorAccountInfo ->
+                updateState { it.copy(showAuthorAccountInfo = showAuthorAccountInfo) }
                 accountSettingsReady.complete(Unit)
-                if (values.showAuthorAccountInfo) {
+                if (showAuthorAccountInfo) {
                     loadAuthorProfileIfNeeded(sourceState.value.body?.authorUid)
                     loadVisibleAuthors(visibleAuthorUids)
                 } else {
@@ -1104,6 +1117,7 @@ data class PostDetailUiState(
     val loadingAuthorUids: Set<Long> = emptySet(),
     val showAuthorAccountInfo: Boolean = true,
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    val replyActionsSpread: Boolean = false,
     val replyCount: Int? = null,
     /** Original thread floor extent, retained when only-author replaces the reply count. */
     val lastFloor: Int? = null,

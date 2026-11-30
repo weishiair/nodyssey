@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.OfflineFailure
 import io.github.nodyssey.data.OfflineSettings
 import io.github.nodyssey.data.OfflineState
@@ -64,6 +63,7 @@ import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
 import io.github.nodyssey.ui.common.snackbarDuration
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_sort
@@ -127,6 +127,7 @@ fun BookmarksRoute(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    webPageUrl: String,
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge and returns; 收藏 hits one like any other authenticated list. */
     onVerify: (String) -> Unit,
@@ -139,6 +140,7 @@ fun BookmarksRoute(
         onBack = onBack,
         onPostClick = onPostClick,
         onOpenBrowser = onOpenBrowser,
+        webPageUrl = webPageUrl,
         onSignIn = onSignIn,
         onVerify = onVerify,
         onRetry = viewModel::refresh,
@@ -187,6 +189,7 @@ fun BookmarksScreen(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    webPageUrl: String,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onSignIn: () -> Unit,
@@ -365,6 +368,7 @@ fun BookmarksScreen(
                         state = state,
                         onPostClick = onPostClick,
                         onOpenBrowser = onOpenBrowser,
+                        webPageUrl = webPageUrl,
                         onRetry = onRetry,
                         onStartSelection = { postId ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -413,6 +417,7 @@ private fun BookmarkList(
     onOpenBrowser: (String) -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    webPageUrl: String,
     onRetry: () -> Unit,
     onStartSelection: (Long) -> Unit,
     onToggleSelection: (Long) -> Unit,
@@ -427,9 +432,10 @@ private fun BookmarkList(
             SiteErrorState(
                 error = state.error,
                 onRetry = onRetry,
-                onOpenBrowser = { onOpenBrowser(NodeSeekSite.BASE_URL) },
+                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webPageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = webPageUrl,
                 modifier = modifier,
             )
 
@@ -895,6 +901,7 @@ private fun BookmarksPreviewHost(
             onBack = {},
             onPostClick = {},
             onOpenBrowser = {},
+            webPageUrl = "",
             onRetry = {},
             onLoadMore = {},
             onSignIn = {},

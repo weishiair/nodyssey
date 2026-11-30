@@ -684,17 +684,36 @@
 
     <string name="network_check_section_forum">论坛首页探测</string>
     <string name="network_check_post_failure_title">最近一次帖子请求失败</string>
+    <string name="network_check_search_failure_title">最近一次搜索请求失败</string>
+    <string name="network_check_web_view_cookie_names">内置网页的 Cookie 名称</string>
+    <string name="network_check_post_failure_available_cookies">请求时可用的 Cookie 名称（系统 Cookie 库）</string>
+    <string name="network_check_total_time">总耗时</string>
     <string name="network_check_post_failure_none">尚无记录</string>
-    <string name="network_check_post_failure_hint">帖子请求返回 HTTP 4xx/5xx 时自动保存最近一条脱敏记录，保留 7 天，恢复访问和重启后仍可复制。只记录固定响应特征，不保存 Cookie 值或正文。首页探测成功不代表帖子可访问。</string>
-    <string name="network_check_post_failure_clear">清除帖子失败记录</string>
+    <string name="network_check_post_failure_hint">帖子和搜索请求返回 HTTP 4xx/5xx 时，各保存最近一条脱敏记录，保留 7 天。搜索词、Cookie 值和正文不会保存。首页探测成功不代表帖子或搜索可访问。</string>
+    <string name="network_check_post_failure_clear">清除失败记录</string>
     <string name="network_check_post_failure_time">发生时间（UTC）</string>
-    <string name="network_check_post_failure_request">帖子地址</string>
+    <string name="network_check_post_failure_request">请求地址</string>
     <string name="network_check_post_failure_final">最终地址</string>
     <string name="network_check_post_failure_headers">响应特征</string>
     <string name="network_check_post_failure_body">错误页特征</string>
     <string name="network_check_post_failure_sent_cookies">请求 Cookie 名称</string>
     <string name="network_check_post_failure_received_cookies">响应 Cookie 名称</string>
     <string name="network_check_post_failure_connection">当时的连接</string>
+    <string name="network_check_section_egress">出口对比</string>
+    <string name="network_check_egress_native">原生请求</string>
+    <string name="network_check_egress_webview">内置网页</string>
+    <string name="network_check_egress_same_address">出口地址</string>
+    <string name="network_check_egress_same">相同</string>
+    <string name="network_check_egress_different">不同</string>
+    <string name="network_check_egress_incomparable">无法比较</string>
+    <string name="network_check_egress_failed">失败：%1$s</string>
+    <string name="network_check_egress_failure_timeout">超时</string>
+    <string name="network_check_egress_failure_network">网络错误</string>
+    <string name="network_check_egress_failure_unreadable">无法读取</string>
+    <string name="network_check_egress_failure_unavailable">不可用</string>
+    <string name="network_check_webview_inspect_title">允许电脑调试内置网页</string>
+    <string name="network_check_webview_inspect_subtitle_chrome">仅本次运行有效。打开后用电脑 Chrome 访问 chrome://inspect 查看内置网页；会暴露网页里的登录状态，排查完请关闭。</string>
+    <string name="network_check_webview_inspect_subtitle_safari">仅本次运行有效（iOS 16.4 及以上）。打开后在 Mac Safari 的「开发」菜单中检查内置网页；排查完请关闭。</string>
     <string name="network_check_section_updates">更新源</string>
     <string name="network_check_status">结果</string>
     <string name="network_check_stage">最远连接阶段</string>
@@ -1003,6 +1022,9 @@
     <string name="status_challenge_body">%1$s 开启了访问保护。在浏览器里点一下验证，马上就能回来继续刷。</string>
     <string name="status_challenge_footnote">验证在应用内置浏览器中完成，通过后自动返回列表</string>
 
+    <string name="status_security_check_title">论坛正在进行安全检查</string>
+    <string name="status_security_check_body_webview">%1$s 临时开启了浏览器安全检查，App 的直接请求暂时过不去。可以先在网页中打开阅读，或稍后再试。</string>
+    <string name="status_security_check_body_external">%1$s 临时开启了浏览器安全检查，App 内置网页也不被支持。可以用浏览器打开阅读，或稍后再试。</string>
     <string name="status_sign_in_title">需要登录后查看</string>
     <string name="status_sign_in_title_board">「%1$s」需要登录后查看</string>
     <string name="status_sign_in_body">登录 %1$s 账号后即可浏览本版块的内容。登录成功会自动返回并重新加载。</string>
@@ -2038,6 +2060,9 @@
     <string name="settings_post_reply_style_flat">通栏</string>
     <string name="settings_post_reply_style_cards">轻卡片</string>
     <string name="settings_post_reply_style_original">原版</string>
+    <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
+    <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
+    <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>
     <string name="settings_show_author_account_info_hint">在主帖和回复中显示作者等级与注册天数</string>
     <string name="settings_account_badge_style">等级徽章颜色</string>

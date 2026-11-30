@@ -64,6 +64,7 @@ import io.github.nodyssey.ui.resources.tab_home
 import io.github.nodyssey.ui.resources.tab_notifications
 import io.github.nodyssey.ui.resources.tab_profile
 import io.github.plaza.designsys.component.LiquidGlassBottomTabs
+import io.github.plaza.designsys.component.LocalLiquidGlassTabAccentColor
 import io.github.plaza.designsys.component.LocalLiquidGlassTabScale
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
@@ -319,12 +320,14 @@ private fun RowScope.FloatingTabItem(
 ) {
     val scheme = MaterialTheme.colorScheme
     val dropletScale = LocalLiquidGlassTabScale.current
+    val dropletAccentColor = LocalLiquidGlassTabAccentColor.current
     val inactiveColor = scheme.onSurface.copy(alpha = if (darkTheme) 0.72f else 0.68f)
-    val contentColor by animateColorAsState(
+    val animatedContentColor by animateColorAsState(
         targetValue = if (selected) scheme.primary else inactiveColor,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "glassNavTabContent",
     )
+    val contentColor = if (dropletAccentColor != Color.Unspecified) dropletAccentColor else animatedContentColor
     val label = stringResource(destination.label)
 
     Column(
