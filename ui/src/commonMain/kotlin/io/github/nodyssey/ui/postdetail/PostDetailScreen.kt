@@ -1,6 +1,8 @@
 package io.github.nodyssey.ui.postdetail
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -85,7 +87,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
@@ -110,6 +114,7 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1136,6 +1141,47 @@ private fun threadPageColor(style: PostReplyStyle = PostReplyStyle.CARDS): Color
 }
 
 /**
+ * Subtle accent tint for a jumped-to floor.
+ *
+ * Replacing the floor surface with `primaryContainer` broke contrast on monochrome dark schemes
+ * (where `primaryContainer` is a bright light grey while meta text stays `onSurfaceVariant`) and
+ * flashed harshly on coloured themes. Blending a low share of `primary` into the existing surface
+ * preserves `onSurface` and `onSurfaceVariant` readability in every palette; e-ink stays on paper
+ * and relies on the crisp outline / leading accent bar instead of a dithered wash.
+ */
+internal fun floorHighlightContainerColor(
+    baseColor: Color,
+    primary: Color,
+    darkTheme: Boolean,
+    einkMode: Boolean,
+): Color =
+    if (einkMode) {
+        baseColor
+    } else {
+        lerp(baseColor, primary, floorHighlightTintFraction(darkTheme))
+    }
+
+private fun floorHighlightTintFraction(darkTheme: Boolean): Float = if (darkTheme) 0.12f else 0.10f
+
+private fun floorHighlightAccentAlpha(
+    darkTheme: Boolean,
+    einkMode: Boolean,
+): Float =
+    when {
+        einkMode -> 1f
+        darkTheme -> 0.42f
+        else -> 0.35f
+    }
+
+private fun Modifier.drawLeadingFloorAccent(color: Color): Modifier =
+    drawWithContent {
+        drawContent()
+        val barWidth = 3.dp.toPx()
+        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+        drawRect(color = color, topLeft = Offset(left, 0f), size = Size(barWidth, size.height))
+    }
+
+/**
  * The container one reply sits in for the two layouts added in 1.3.4 — 通栏's full-width row, or
  * 轻卡片's symmetric 16dp card. 原版 does not use this: its floors run flat with the avatar beside
  * the whole reply, so [OriginalCommentRow] draws its own row and hairline.
@@ -1146,6 +1192,27 @@ private fun ReplySurface(
     highlighted: Boolean,
     content: @Composable () -> Unit,
 ) {
+    val layers = LocalPlazaLayers.current
+    val scheme = MaterialTheme.colorScheme
+    val darkTheme = LocalPlazaDarkTheme.current
+    val einkMode = LocalEinkMode.current
+    val motionScheme = MaterialTheme.motionScheme
+    val containerColor by animateColorAsState(
+        targetValue =
+        if (highlighted) {
+            floorHighlightContainerColor(layers.card, scheme.primary, darkTheme, einkMode)
+        } else {
+            layers.card
+        },
+        animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
+        label = "floorHighlightContainer",
+    )
+    val accentAlpha by animateFloatAsState(
+        targetValue = if (highlighted) floorHighlightAccentAlpha(darkTheme, einkMode) else 0f,
+        animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
+        label = "floorHighlightAccent",
+    )
+    val accentColor = scheme.primary
     Surface(
         modifier =
         Modifier
@@ -1153,9 +1220,18 @@ private fun ReplySurface(
                 start = if (cards) 12.dp else 0.dp,
                 end = if (cards) 12.dp else 0.dp,
                 bottom = if (cards) 9.dp else 0.dp,
-            ).fillMaxWidth(),
+            ).fillMaxWidth()
+            .then(
+                if (!cards && accentAlpha > 0.01f) {
+                    Modifier.drawLeadingFloorAccent(accentColor.copy(alpha = accentAlpha))
+                } else {
+                    Modifier
+                },
+            ),
         shape = if (cards) RoundedCornerShape(16.dp) else RectangleShape,
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else LocalPlazaLayers.current.card,
+        color = containerColor,
+        contentColor = scheme.onSurface,
+        border = if (cards && accentAlpha > 0.01f) BorderStroke(1.dp, accentColor.copy(alpha = accentAlpha)) else null,
     ) {
         content()
     }
@@ -2530,11 +2606,32 @@ private fun OriginalCommentRow(
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     highlighted: Boolean,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val darkTheme = LocalPlazaDarkTheme.current
+    val einkMode = LocalEinkMode.current
+    val motionScheme = MaterialTheme.motionScheme
+    val tintAlpha by animateFloatAsState(
+        targetValue = if (highlighted && !einkMode) floorHighlightTintFraction(darkTheme) else 0f,
+        animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
+        label = "originalFloorHighlightTint",
+    )
+    val accentAlpha by animateFloatAsState(
+        targetValue = if (highlighted) floorHighlightAccentAlpha(darkTheme, einkMode) else 0f,
+        animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
+        label = "originalFloorHighlightAccent",
+    )
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .background(if (tintAlpha > 0.001f) scheme.primary.copy(alpha = tintAlpha) else Color.Transparent)
+                .then(
+                    if (accentAlpha > 0.01f) {
+                        Modifier.drawLeadingFloorAccent(scheme.primary.copy(alpha = accentAlpha))
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(
                     start = OriginalFloorInset,
                     end = OriginalFloorInset,
