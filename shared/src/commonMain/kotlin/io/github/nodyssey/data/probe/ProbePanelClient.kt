@@ -43,7 +43,8 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             ProbeLatency(
                 target = response.probes[key].orEmpty().ifBlank { key },
                 milliseconds = latest.latency?.takeIf { it >= 0 },
-                lossPercent = response.loss?.let { it[key] ?: 0.0 }?.takeIf { it in 0.0..100.0 },
+                lossPercent = response.loss?.let { it[key] ?: 0.0 }?.finitePercent(),
+                targetId = taskId,
             )
         }
     }
@@ -70,12 +71,14 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
                 ProbeKind.MONITOR -> {
                     val response = read<MonitorHistoryResponse>(
-                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=180&series=metrics"),
+                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=metrics"),
                     )
+                    val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
+                        ?: monitorDefaultBucketMillis(range)
                     ProbeHistory(
                         endAt = endAt,
                         resources = response.metrics.map(MonitorResourceRecord::toResourceRecord).sortedBy { it.timestamp },
-                        resourceIntervalMillis = response.step?.takeIf { it > 0 }?.times(1_000),
+                        resourceIntervalMillis = intervalMillis,
                     )
                 }
 
@@ -95,8 +98,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
                 ProbeKind.MONITOR -> {
                     val response = read<MonitorLatency>(
-                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=180&series=ping"),
+                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=ping"),
                     )
+                    val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
+                        ?: monitorDefaultBucketMillis(range)
                     val latency = response.ping.groupBy { it.taskId }.map { (id, points) ->
                         ProbeLatencyHistory(
                             targetId = id,
@@ -104,7 +109,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                             records = points.map {
                                 ProbeLatencyRecord(Instant.fromEpochSeconds(it.timestamp).toEpochMilliseconds(), it.latency?.takeIf { value -> value >= 0 })
                             }.sortedBy { it.timestamp },
-                            intervalMillis = response.step?.takeIf { it > 0 }?.times(1_000),
+                            intervalMillis = intervalMillis,
                         )
                     }
                     ProbeHistory(endAt, latency = latency)
@@ -173,15 +178,12 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             .filterNot { it.hidden == true }
             .mapIndexed { index, node ->
                 val report = reports[node.id]
-                val totalConnections = when {
-                    report?.connections != null || report?.connectionsUdp != null ->
-                        (report.connections ?: 0) + (report.connectionsUdp ?: 0)
-
-                    else -> null
-                }
+                // Komari's `connections` already represents the total (TCP + UDP); only fall back to `connections_udp` when absent.
+                val totalConnections = report?.connections?.takeIf { it >= 0 }
+                    ?: report?.connectionsUdp?.takeIf { it >= 0 }
                 val plan = buildPlan(
                     expiresAtMillis = parseDateMillis(node.expiredAt),
-                    price = node.price,
+                    price = node.price?.finiteOrNull(),
                     currency = node.currency,
                     billingCycle = node.billingCycle?.asScalarString(),
                     trafficLimitBytes = node.trafficLimit?.takeIf { it > 0L },
@@ -195,7 +197,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                     group = node.group?.trim()?.takeIf { it.isNotEmpty() },
                     online = report?.online,
                     sampledAt = report?.time?.let(Instant::parseOrNull)?.toEpochMilliseconds(),
-                    cpuPercent = report?.cpu?.takeIf { it in 0.0..100.0 },
+                    cpuPercent = report?.cpu?.finitePercent(),
                     memoryUsed = report?.memoryUsed?.takeIf { it >= 0L },
                     memoryTotal = report?.memoryTotal?.takeIf { it > 0L } ?: node.memoryTotal?.takeIf { it > 0L },
                     diskUsed = report?.diskUsed?.takeIf { it >= 0L },
@@ -206,7 +208,8 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                         ProbeLatency(
                             target = measurement.name.ifBlank { id },
                             milliseconds = measurement.latest?.takeIf { it >= 0 },
-                            lossPercent = measurement.loss?.takeIf { it in 0.0..100.0 },
+                            lossPercent = measurement.loss?.finitePercent(),
+                            targetId = id.toLongOrNull(),
                         )
                     },
                     weight = node.weight ?: 0,
@@ -219,12 +222,12 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                     swapTotal = report?.swapTotal?.takeIf { it > 0L } ?: node.swapTotal?.takeIf { it > 0L },
                     netTotalIn = report?.netTotalDown?.takeIf { it >= 0L },
                     netTotalOut = report?.netTotalUp?.takeIf { it >= 0L },
-                    load1 = report?.load1?.takeIf { it >= 0.0 },
-                    load5 = report?.load5?.takeIf { it >= 0.0 },
-                    load15 = report?.load15?.takeIf { it >= 0.0 },
+                    load1 = report?.load1?.finiteNonNegative(),
+                    load5 = report?.load5?.finiteNonNegative(),
+                    load15 = report?.load15?.finiteNonNegative(),
                     uptimeSeconds = report?.uptime?.takeIf { it > 0L },
                     processCount = report?.processCount?.takeIf { it >= 0 },
-                    connectionCount = totalConnections?.takeIf { it >= 0 },
+                    connectionCount = totalConnections,
                     trafficIn = report?.netTotalDown?.takeIf { it >= 0L },
                     trafficOut = report?.netTotalUp?.takeIf { it >= 0L },
                     tags = ProbePlan.parseTags(node.tags),
@@ -244,16 +247,17 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
     private suspend fun cfsmNodes(origin: String, nowMillis: Long): List<ProbeNode> {
         val response = read<CfsmServersResponse>(HttpRequest("$origin/api/servers"))
+        val visibility = response.sysConfig
         return response.servers
             .filterNot { it.isHidden?.asScalarString() == "1" || it.isHidden?.asBooleanValue() == true }
-            .mapIndexed { index, server -> index to server.toNode(nowMillis) }
+            .mapIndexed { index, server -> index to server.toNode(nowMillis, visibility) }
             .sortedWith(compareBy<Pair<Int, ProbeNode>> { it.second.weight }.thenBy { it.first })
             .map { it.second }
     }
 
     private fun komariFailure(error: RpcError?): ProbeException = ProbeException(
         when (error?.code) {
-            -32041 -> ProbeError.ACCESS
+            -32040, -32041 -> ProbeError.ACCESS
             -32603 -> ProbeError.NETWORK
             else -> ProbeError.UNSUPPORTED
         },
@@ -261,6 +265,9 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
     private suspend inline fun <reified T> read(request: HttpRequest): T {
         val response = http.execute(request.copy(headers = request.headers + ("Cache-Control" to "no-cache, no-store")))
+        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true) {
+            throw ProbeException(ProbeError.CHALLENGE)
+        }
         when (response.code) {
             401 -> throw ProbeException(ProbeError.ACCESS)
 
@@ -366,7 +373,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             val timestamp = Instant.parseOrNull(time)?.toEpochMilliseconds() ?: return null
             return ProbeResourceRecord(
                 timestamp,
-                cpu?.takeIf { it in 0.0..100.0 },
+                cpu?.finitePercent(),
                 ram?.takeIf { it >= 0 },
                 disk?.takeIf { it >= 0 },
                 downloadRate?.takeIf { it >= 0 },
@@ -401,7 +408,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     ) {
         fun toResourceRecord() = ProbeResourceRecord(
             Instant.fromEpochSeconds(timestamp).toEpochMilliseconds(),
-            cpu?.takeIf { it in 0.0..100.0 },
+            cpu?.finitePercent(),
             memoryUsed?.takeIf { it >= 0 },
             diskUsed?.takeIf { it >= 0 },
             downloadRate?.takeIf { it >= 0 },
@@ -437,11 +444,15 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val online: Boolean,
         @SerialName("last_seen") val lastSeen: Long = 0,
         val os: String? = null,
+        @SerialName("cpu_name") val cpuName: String? = null,
         @SerialName("cpu_cores") val cpuCores: Int? = null,
         val virt: String? = null,
         val arch: String? = null,
         @SerialName("mem_total") val memoryTotal: Long? = null,
+        @SerialName("swap_total") val swapTotal: Long? = null,
         @SerialName("disk_total") val diskTotal: Long? = null,
+        @SerialName("total_rx") val totalRx: Long? = null,
+        @SerialName("total_tx") val totalTx: Long? = null,
         @SerialName("public_remark") val publicRemark: String? = null,
         @SerialName("expires_at") val expiresAt: JsonElement? = null,
         val price: Double? = null,
@@ -461,7 +472,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             }
             val plan = buildPlan(
                 expiresAtMillis = parseDateMillis(expiresAt?.asScalarString()),
-                price = price,
+                price = price?.finiteOrNull(),
                 currency = currency,
                 billingCycle = billingCycle?.asScalarString(),
                 trafficLimitBytes = trafficLimit?.takeIf { it > 0L },
@@ -475,7 +486,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 group = group?.trim()?.takeIf { it.isNotEmpty() },
                 online = online,
                 sampledAt = lastSeen.takeIf { it > 0 }?.let { Instant.fromEpochSeconds(it).toEpochMilliseconds() },
-                cpuPercent = metrics?.cpu?.takeIf { it in 0.0..100.0 },
+                cpuPercent = metrics?.cpu?.finitePercent(),
                 memoryUsed = metrics?.memoryUsed?.takeIf { it >= 0L },
                 memoryTotal = metrics?.memoryTotal?.takeIf { it > 0L } ?: memoryTotal?.takeIf { it > 0L },
                 diskUsed = metrics?.diskUsed?.takeIf { it >= 0L },
@@ -484,16 +495,17 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 uploadRate = metrics?.uploadRate?.takeIf { it >= 0L },
                 weight = sort ?: 0,
                 os = os?.trim()?.takeIf { it.isNotEmpty() },
+                cpuName = cpuName?.trim()?.takeIf { it.isNotEmpty() },
                 cpuCores = cpuCores?.takeIf { it > 0 },
                 virtualization = virt?.trim()?.takeIf { it.isNotEmpty() },
                 arch = arch?.trim()?.takeIf { it.isNotEmpty() },
                 swapUsed = metrics?.swapUsed?.takeIf { it >= 0L },
-                swapTotal = metrics?.swapTotal?.takeIf { it > 0L },
-                netTotalIn = metrics?.totalRx?.takeIf { it >= 0L },
-                netTotalOut = metrics?.totalTx?.takeIf { it >= 0L },
-                load1 = metrics?.load?.getOrNull(0)?.takeIf { it >= 0.0 },
-                load5 = metrics?.load?.getOrNull(1)?.takeIf { it >= 0.0 },
-                load15 = metrics?.load?.getOrNull(2)?.takeIf { it >= 0.0 },
+                swapTotal = metrics?.swapTotal?.takeIf { it > 0L } ?: swapTotal?.takeIf { it > 0L },
+                netTotalIn = metrics?.totalRx?.takeIf { it >= 0L } ?: totalRx?.takeIf { it >= 0L },
+                netTotalOut = metrics?.totalTx?.takeIf { it >= 0L } ?: totalTx?.takeIf { it >= 0L },
+                load1 = metrics?.load?.getOrNull(0)?.finiteNonNegative(),
+                load5 = metrics?.load?.getOrNull(1)?.finiteNonNegative(),
+                load15 = metrics?.load?.getOrNull(2)?.finiteNonNegative(),
                 uptimeSeconds = metrics?.uptime?.takeIf { it > 0L },
                 processCount = metrics?.procs?.takeIf { it >= 0 },
                 connectionCount = totalConnections?.takeIf { it >= 0 },
@@ -526,7 +538,17 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     )
 
     @Serializable
-    private data class CfsmServersResponse(val servers: List<CfsmServer>)
+    private data class CfsmServersResponse(
+        val servers: List<CfsmServer>,
+        val sysConfig: CfsmSysConfig? = null,
+    )
+
+    @Serializable
+    private data class CfsmSysConfig(
+        @SerialName("show_price") val showPrice: Boolean? = null,
+        @SerialName("show_expire") val showExpire: Boolean? = null,
+        @SerialName("show_tf") val showTraffic: Boolean? = null,
+    )
 
     @Serializable
     private data class CfsmServer(
@@ -567,31 +589,40 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         @SerialName("net_tx_monthly") val netTxMonthly: Long? = null,
         val tags: String? = null,
     ) {
-        fun toNode(nowMillis: Long): ProbeNode {
+        fun toNode(nowMillis: Long, visibility: CfsmSysConfig?): ProbeNode {
             val sampled = lastUpdated?.let(::normalizeEpochMillis)
-            val online = sampled?.let { nowMillis - it <= CFSM_FRESHNESS_MILLIS }
+            // Upstream CFSM counts missing or stale timestamps as offline; also reject timestamps far in the future.
+            val online = sampled != null && (nowMillis - sampled) in -MAX_FUTURE_SKEW_MILLIS..CFSM_FRESHNESS_MILLIS
             val bootMillis = bootTime?.asLongValue()?.let(::normalizeEpochMillis)
             val uptimeSeconds = bootMillis?.let { ((nowMillis - it) / 1_000L).takeIf { seconds -> seconds > 0L } }
-            val loads = loadAvg
+            val loadTokens = loadAvg
                 ?.trim()
+                ?.takeIf { it.isNotEmpty() }
                 ?.split(Regex("""\s+"""))
-                ?.mapNotNull { it.toDoubleOrNull()?.takeIf { value -> value >= 0.0 } }
                 .orEmpty()
             val totalConnections = when {
                 tcpConn != null || udpConn != null -> (tcpConn ?: 0) + (udpConn ?: 0)
                 else -> null
             }
-            val limitBytes = trafficLimitGb?.asDoubleValue()
-                ?.takeIf { it > 0.0 }
-                ?.let { (it * BYTES_PER_GIB).roundToLong() }
+            val showPrice = visibility?.showPrice != false
+            val showExpire = visibility?.showExpire != false
+            val showTraffic = visibility?.showTraffic != false
+            val limitBytes = if (showTraffic) {
+                trafficLimitGb?.asDoubleValue()
+                    ?.finiteNonNegative()
+                    ?.takeIf { it > 0.0 }
+                    ?.let { (it * BYTES_PER_GIB).roundToLong() }
+            } else {
+                null
+            }
             val plan = buildPlan(
-                expiresAtMillis = parseDateMillis(expireDate),
-                price = price?.asDoubleValue(),
-                currency = currency,
-                billingCycle = billingCycle?.asScalarString(),
+                expiresAtMillis = if (showExpire) parseDateMillis(expireDate) else null,
+                price = if (showPrice) price?.asDoubleValue()?.finiteOrNull() else null,
+                currency = if (showPrice) currency else null,
+                billingCycle = if (showPrice) billingCycle?.asScalarString() else null,
                 trafficLimitBytes = limitBytes,
-                trafficMode = trafficCalcType,
-                trafficResetDay = resetDay?.takeIf { it in 1..31 },
+                trafficMode = if (showTraffic) trafficCalcType else null,
+                trafficResetDay = if (showTraffic) resetDay?.takeIf { it in 1..31 } else null,
             )
             return ProbeNode(
                 id = id,
@@ -600,7 +631,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 group = serverGroup?.trim()?.takeIf { it.isNotEmpty() },
                 online = online,
                 sampledAt = sampled,
-                cpuPercent = cpu?.takeIf { it in 0.0..100.0 },
+                cpuPercent = cpu?.finitePercent(),
                 memoryUsed = ramUsedMb?.mbToBytes(),
                 memoryTotal = ramTotalMb?.mbToBytes()?.takeIf { it > 0L },
                 diskUsed = diskUsedMb?.mbToBytes(),
@@ -615,14 +646,14 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 swapTotal = swapTotalMb?.mbToBytes()?.takeIf { it > 0L },
                 netTotalIn = netRx?.takeIf { it >= 0L },
                 netTotalOut = netTx?.takeIf { it >= 0L },
-                load1 = loads.getOrNull(0),
-                load5 = loads.getOrNull(1),
-                load15 = loads.getOrNull(2),
+                load1 = loadTokens.getOrNull(0)?.toDoubleOrNull()?.finiteNonNegative(),
+                load5 = loadTokens.getOrNull(1)?.toDoubleOrNull()?.finiteNonNegative(),
+                load15 = loadTokens.getOrNull(2)?.toDoubleOrNull()?.finiteNonNegative(),
                 uptimeSeconds = uptimeSeconds,
                 processCount = processes?.takeIf { it >= 0 },
                 connectionCount = totalConnections?.takeIf { it >= 0 },
-                trafficIn = netRxMonthly?.takeIf { it >= 0L },
-                trafficOut = netTxMonthly?.takeIf { it >= 0L },
+                trafficIn = if (showTraffic) netRxMonthly?.takeIf { it >= 0L } else null,
+                trafficOut = if (showTraffic) netTxMonthly?.takeIf { it >= 0L } else null,
                 tags = ProbePlan.parseTags(tags),
                 plan = plan,
             )
@@ -642,7 +673,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             val epochMillis = normalizeEpochMillis(timestamp) ?: return null
             return ProbeResourceRecord(
                 timestamp = epochMillis,
-                cpuPercent = cpu?.takeIf { it in 0.0..100.0 },
+                cpuPercent = cpu?.finitePercent(),
                 memoryBytes = ramUsedMb?.mbToBytes(),
                 diskBytes = diskUsedMb?.mbToBytes(),
                 downloadBytesPerSecond = netInSpeed?.takeIf { it >= 0L },
@@ -655,10 +686,15 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         const val BYTES_PER_MIB = 1_048_576.0
         const val BYTES_PER_GIB = 1_073_741_824.0
         const val CFSM_FRESHNESS_MILLIS = 300_000L
+        const val MAX_FUTURE_SKEW_MILLIS = 60_000L
+        const val MONITOR_HISTORY_POINTS = 180
         const val EPOCH_SECONDS_FLOOR = 1_000_000_000L
         const val EPOCH_MILLIS_FLOOR = 100_000_000_000L
 
         val json = Json { ignoreUnknownKeys = true }
+
+        fun monitorDefaultBucketMillis(range: ProbeHistoryRange): Long =
+            (range.hours * 3_600_000L) / MONITOR_HISTORY_POINTS
 
         fun normalizeEpochMillis(raw: Long): Long? = when {
             raw >= EPOCH_MILLIS_FLOOR -> raw
@@ -666,7 +702,13 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             else -> null
         }
 
-        fun Double.mbToBytes(): Long? = takeIf { it >= 0.0 }?.let { (it * BYTES_PER_MIB).roundToLong() }
+        fun Double.finiteOrNull(): Double? = takeIf { it.isFinite() }
+
+        fun Double.finiteNonNegative(): Double? = takeIf { it.isFinite() && it >= 0.0 }
+
+        fun Double.finitePercent(): Double? = takeIf { it.isFinite() && it in 0.0..100.0 }
+
+        fun Double.mbToBytes(): Long? = finiteNonNegative()?.let { (it * BYTES_PER_MIB).roundToLong() }
 
         fun JsonElement.asScalarString(): String? = (this as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -694,7 +736,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             trafficMode: String?,
             trafficResetDay: Int?,
         ): ProbePlan? {
-            val normalizedPrice = price?.takeIf { it > 0.0 || it == -1.0 }
+            val normalizedPrice = price?.finiteOrNull()?.takeIf { it > 0.0 || it == -1.0 }
             val plan = ProbePlan(
                 expiresAtMillis = expiresAtMillis,
                 price = normalizedPrice,

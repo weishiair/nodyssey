@@ -14,6 +14,7 @@ import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,6 +25,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 internal data class ProbeEditorState(
     val panel: ProbePanel?,
@@ -53,13 +58,19 @@ internal data class ProbeUiState(
     val storageError: Boolean = false,
     val editor: ProbeEditorState? = null,
     val monitorLatencies: List<ProbeLatency> = emptyList(),
+    val monitorLatenciesLoading: Boolean = false,
     val monitorLatencyError: ProbeError? = null,
+    val historyRevision: Int = 0,
     val history: Map<ProbeHistoryKey, ProbeHistoryUiState> = emptyMap(),
 )
 
 internal class ProbeViewModel(private val repository: ProbeRepository) : ViewModel() {
     private val state = MutableStateFlow(ProbeUiState())
     private val refreshMutex = Mutex()
+    private val coordMutex = Mutex()
+    private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
+    private var pendingUserRefresh = false
+    private var completedNodeRefresh = false
     val uiState = state.asStateFlow()
 
     private var observer = observePanels()
@@ -78,36 +89,104 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     }
 
     suspend fun refresh(panelId: String? = null, nodeId: String? = null, userInitiated: Boolean = false) {
-        if (!refreshMutex.tryLock()) return
+        val acquiredImmediately = refreshMutex.tryLock()
+        if (!acquiredImmediately) {
+            if (!userInitiated) return
+            val queued = coordMutex.withLock {
+                if (state.value.userRefreshing || pendingUserRefresh) {
+                    false
+                } else {
+                    pendingUserRefresh = true
+                    state.update { it.copy(userRefreshing = true) }
+                    true
+                }
+            }
+            if (!queued) return
+            try {
+                refreshMutex.lock()
+            } catch (cancelled: Throwable) {
+                withContext(NonCancellable) {
+                    coordMutex.withLock {
+                        pendingUserRefresh = false
+                        state.update { it.copy(userRefreshing = false) }
+                    }
+                }
+                throw cancelled
+            }
+        }
+
         try {
+            if (!acquiredImmediately) {
+                coordMutex.withLock { pendingUserRefresh = false }
+            }
             val panels = repository.panels.first().filter { panelId == null || it.id == panelId }
-            if (panels.isNotEmpty() || userInitiated) {
-                state.update { it.copy(refreshing = true, userRefreshing = userInitiated) }
+            val shouldBumpHistory = nodeId != null && (userInitiated || completedNodeRefresh)
+            if (nodeId != null) completedNodeRefresh = true
+            if (panels.isNotEmpty() || userInitiated || shouldBumpHistory) {
+                state.update { current ->
+                    current.copy(
+                        refreshing = panels.isNotEmpty() || userInitiated,
+                        userRefreshing = userInitiated || current.userRefreshing,
+                        historyRevision = if (shouldBumpHistory) current.historyRevision + 1 else current.historyRevision,
+                    )
+                }
             }
+            val monitorPanel = if (nodeId != null) {
+                panels.firstOrNull { it.id == panelId && it.kind == ProbeKind.MONITOR }
+            } else {
+                null
+            }
+            val cachedMonitorNode = monitorPanel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
             coroutineScope {
-                panels.map { panel -> async { repository.refresh(panel) } }.awaitAll()
+                val panelJobs = panels.map { panel ->
+                    async {
+                        refreshSemaphore.withPermit {
+                            repository.refresh(panel)
+                        }
+                    }
+                }
+                val latencyJob = if (monitorPanel != null && cachedMonitorNode != null) {
+                    async { refreshMonitorLatencies(monitorPanel, cachedMonitorNode) }
+                } else {
+                    null
+                }
+                panelJobs.awaitAll()
+                latencyJob?.await()
             }
-            if (nodeId != null && panels.any { it.kind == ProbeKind.MONITOR }) {
-                val panel = repository.panels.first().firstOrNull { it.id == panelId && it.kind == ProbeKind.MONITOR }
-                val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
-                if (panel != null && node != null) refreshMonitorLatencies(panel, node)
+            if (monitorPanel != null && cachedMonitorNode == null) {
+                val refreshedPanel = repository.panels.first().firstOrNull { it.id == panelId && it.kind == ProbeKind.MONITOR }
+                val refreshedNode = refreshedPanel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
+                if (refreshedPanel != null && refreshedNode != null) {
+                    refreshMonitorLatencies(refreshedPanel, refreshedNode)
+                }
             }
             if (!observer.isActive) observer = observePanels()
             state.update { it.copy(storageError = false) }
         } catch (_: ProbeException) {
             state.update { it.copy(storageError = true) }
         } finally {
-            state.update { it.copy(refreshing = false, userRefreshing = false) }
-            refreshMutex.unlock()
+            try {
+                withContext(NonCancellable) {
+                    coordMutex.withLock {
+                        val keepUserSpinner = pendingUserRefresh
+                        state.update { it.copy(refreshing = keepUserSpinner, userRefreshing = keepUserSpinner) }
+                    }
+                }
+            } finally {
+                refreshMutex.unlock()
+            }
         }
     }
 
     private suspend fun refreshMonitorLatencies(panel: ProbePanel, node: ProbeNode) {
+        state.update { it.copy(monitorLatenciesLoading = true) }
         try {
             val latencies = repository.monitorLatencies(panel, node)
             state.update { it.copy(monitorLatencies = latencies, monitorLatencyError = null) }
         } catch (failure: ProbeException) {
             state.update { it.copy(monitorLatencyError = failure.error) }
+        } finally {
+            state.update { it.copy(monitorLatenciesLoading = false) }
         }
     }
 
@@ -161,6 +240,8 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     }
 
     companion object {
+        private const val MAX_CONCURRENT_PANEL_REFRESHES = 4
+
         fun factory(repository: ProbeRepository) = viewModelFactory { initializer { ProbeViewModel(repository) } }
     }
 }

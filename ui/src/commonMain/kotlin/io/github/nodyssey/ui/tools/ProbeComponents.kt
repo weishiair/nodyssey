@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nodyssey.data.probe.ProbeBillingCycle
 import io.github.nodyssey.data.probe.ProbeError
+import io.github.nodyssey.data.probe.ProbeHeroHealth
 import io.github.nodyssey.data.probe.ProbeHeroSummary
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeNode
@@ -81,6 +82,7 @@ import io.github.nodyssey.ui.resources.probe_monitor_kind
 import io.github.nodyssey.ui.resources.probe_no_data
 import io.github.nodyssey.ui.resources.probe_offline
 import io.github.nodyssey.ui.resources.probe_online
+import io.github.nodyssey.ui.resources.probe_online_alerting
 import io.github.nodyssey.ui.resources.probe_online_suffix
 import io.github.nodyssey.ui.resources.probe_plan_days_left
 import io.github.nodyssey.ui.resources.probe_plan_expired_days
@@ -96,6 +98,7 @@ import io.github.nodyssey.ui.resources.probe_status_alert_count
 import io.github.nodyssey.ui.resources.probe_status_all_online
 import io.github.nodyssey.ui.resources.probe_status_error
 import io.github.nodyssey.ui.resources.probe_status_offline_count
+import io.github.nodyssey.ui.resources.probe_status_unknown_count
 import io.github.nodyssey.ui.resources.probe_traffic_mode_down
 import io.github.nodyssey.ui.resources.probe_traffic_mode_max
 import io.github.nodyssey.ui.resources.probe_traffic_mode_min
@@ -255,7 +258,11 @@ internal fun ProbeStatusPill(
     ) {
         ProbeStatusDot(online = online, alerting = alerting, dimmed = stale, size = 6.dp)
         Text(
-            text = probeAvailability(online),
+            text = if (online == true && alerting && !stale) {
+                stringResource(Res.string.probe_online_alerting)
+            } else {
+                probeAvailability(online)
+            },
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = content,
             maxLines = 1,
@@ -457,28 +464,31 @@ internal fun ProbeHeroCard(
     val extra = LocalPlazaExtraColors.current
     val eink = LocalEinkMode.current
 
-    val healthPill: Triple<String, Color, Color> = when {
-        hasRefreshError && summary.total == 0 ->
+    val health = summary.health(hasRefreshError)
+    val healthPill: Triple<String, Color, Color> = when (health) {
+        ProbeHeroHealth.ERROR ->
             Triple(stringResource(Res.string.probe_status_error), scheme.errorContainer, scheme.onErrorContainer)
 
-        summary.total == 0 ->
+        ProbeHeroHealth.EMPTY ->
             Triple(stringResource(Res.string.probe_no_data), layers.inset, scheme.onSurfaceVariant)
 
-        summary.offline > 0 ->
+        ProbeHeroHealth.OFFLINE ->
             Triple(stringResource(Res.string.probe_status_offline_count, summary.offline), scheme.errorContainer, scheme.onErrorContainer)
 
-        summary.alerts > 0 ->
+        ProbeHeroHealth.ALERT ->
             Triple(stringResource(Res.string.probe_status_alert_count, summary.alerts), extra.warningContainer, extra.onWarningContainer)
 
-        else ->
+        ProbeHeroHealth.UNKNOWN ->
+            Triple(stringResource(Res.string.probe_status_unknown_count, summary.unknown), layers.inset, scheme.onSurfaceVariant)
+
+        ProbeHeroHealth.ALL_ONLINE ->
             Triple(stringResource(Res.string.probe_status_all_online), extra.successContainer, extra.onSuccessContainer)
     }
     val dotColor = when {
         eink -> scheme.onSurface
-        hasRefreshError && summary.total == 0 -> scheme.error
-        summary.total == 0 -> scheme.outline
-        summary.offline > 0 -> scheme.error
-        summary.alerts > 0 -> extra.warning
+        health == ProbeHeroHealth.ERROR || health == ProbeHeroHealth.OFFLINE -> scheme.error
+        health == ProbeHeroHealth.EMPTY || health == ProbeHeroHealth.UNKNOWN -> scheme.outline
+        health == ProbeHeroHealth.ALERT -> extra.warning
         else -> extra.success
     }
 

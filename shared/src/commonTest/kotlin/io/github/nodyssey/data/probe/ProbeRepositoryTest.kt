@@ -3,6 +3,8 @@ package io.github.nodyssey.data.probe
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.nodyssey.core.html.Fixtures
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
@@ -53,7 +55,7 @@ class ProbeRepositoryTest {
         assertEquals(8_589_934_592L, online.memoryTotal)
         assertEquals(1024L, online.downloadRate)
         assertEquals(
-            listOf(ProbeLatency("Tokyo", 23, 2.5), ProbeLatency("Singapore", null, 100.0)),
+            listOf(ProbeLatency("Tokyo", 23, 2.5, targetId = 1L), ProbeLatency("Singapore", null, 100.0, targetId = 2L)),
             online.latencies,
         )
         assertEquals(Instant.parse("2026-11-10T05:53:54.212837449Z").toEpochMilliseconds(), online.sampledAt)
@@ -93,7 +95,7 @@ class ProbeRepositoryTest {
 
         val panel = repo.panels.first().single()
         assertEquals(
-            listOf(ProbeLatency("Tokyo", null, 35.5), ProbeLatency("Singapore", 0, 0.0)),
+            listOf(ProbeLatency("Tokyo", null, 35.5, targetId = 12L), ProbeLatency("Singapore", 0, 0.0, targetId = 14L)),
             repo.monitorLatencies(panel, panel.snapshot.nodes.last()),
         )
         assertEquals("https://probe.example/api/nodes/2/metrics?hours=1&series=ping", transport.last.url)
@@ -287,11 +289,226 @@ class ProbeRepositoryTest {
         assertTrue(repo.panels.first().isEmpty())
     }
 
-    private class Fixture(scope: TestScope, private val transport: HttpTransport) {
+    @Test
+    fun `concurrent refreshes on the same panel coalesce and stale panel callers still persist fresh data after a failure`() = runTest {
+        val firstRefreshStarted = CompletableDeferred<Unit>()
+        val allowFirstRefresh = CompletableDeferred<Unit>()
+        var refreshRequests = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                refreshRequests++
+                return when (refreshRequests) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        firstRefreshStarted.complete(Unit)
+                        allowFirstRefresh.await()
+                        httpResponse("<html>Bad gateway</html>", 502)
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"Fresh","online":true}]}""")
+                }
+            }
+        }
+        val fixture = Fixture(this, transport)
+        val repo = fixture.repository()
+        repo.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        // Two concurrent refreshes of the exact same panel config coalesce to one network request.
+        val firstJob = launch { repo.refresh(initial) }
+        firstRefreshStarted.await()
+        val coalescedJob = launch { repo.refresh(initial) }
+        allowFirstRefresh.complete(Unit)
+        firstJob.join()
+        coalescedJob.join()
+        assertEquals(2, refreshRequests)
+        assertEquals(ProbeError.NETWORK, repo.panels.first().single().refreshError)
+
+        // Another caller holding the pre-error snapshot still succeeds and clears refreshError.
+        fixture.now += 15_000L
+        repo.refresh(initial)
+        val updated = repo.panels.first().single()
+        assertNull(updated.refreshError)
+        assertEquals("Fresh", updated.snapshot.nodes.single().name)
+        assertEquals(fixture.now, updated.snapshot.fetchedAt)
+    }
+
+    @Test
+    fun `Komari connections are not double-counted with connections_udp`() = runTest {
+        val nodesJson = """{"status":"success","data":[{"uuid":"a","name":"A"},{"uuid":"b","name":"B"}]}"""
+        val latestJson = """{
+            "jsonrpc":"2.0","id":1,
+            "result":{
+                "a":{"online":true,"connections":120,"connections_udp":30},
+                "b":{"online":true,"connections_udp":18}
+            }
+        }"""
+        val transport = RecordingTransport(httpResponse(nodesJson), httpResponse(latestJson))
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Komari", "k.example", ProbeKind.KOMARI)
+
+        val nodes = repo.panels.first().single().snapshot.nodes.associateBy { it.id }
+        assertEquals(120, nodes.getValue("a").connectionCount)
+        assertEquals(18, nodes.getValue("b").connectionCount)
+    }
+
+    @Test
+    fun `Monitor preserves top-level hardware and cumulative traffic when offline metrics is null`() = runTest {
+        val monitorJson = """{"nodes":[{
+            "id":7,"name":"OfflineBox","online":false,"metrics":null,
+            "cpu_name":"AMD EPYC 7763","swap_total":2147483648,
+            "total_rx":5000000000,"total_tx":3000000000
+        }]}"""
+        val transport = RecordingTransport(httpResponse(monitorJson))
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Mon", "m.example", ProbeKind.MONITOR)
+
+        val node = repo.panels.first().single().snapshot.nodes.single()
+        assertEquals(false, node.online)
+        assertEquals("AMD EPYC 7763", node.cpuName)
+        assertEquals(2_147_483_648L, node.swapTotal)
+        assertEquals(5_000_000_000L, node.netTotalIn)
+        assertEquals(3_000_000_000L, node.netTotalOut)
+    }
+
+    @Test
+    fun `CFSM honors sysConfig visibility flags and rejects missing or future timestamps and non-finite metrics`() = runTest {
+        val cfsmJson = """{
+            "sysConfig":{"show_price":false,"show_expire":false,"show_tf":false},
+            "servers":[
+                {
+                    "id":"missing-ts","name":"MissingTs","cpu":12.0,
+                    "price":99,"currency":"CNY","billing_cycle":"year",
+                    "expire_date":"2027-01-01","traffic_limit":500,
+                    "net_rx_monthly":1000,"net_tx_monthly":2000
+                },
+                {
+                    "id":"future-ts","name":"FutureTs","last_updated":1800000180,
+                    "load_avg":"bad, Infinity, 0.75","cpu":10.5
+                },
+                {
+                    "id":"edge-ok","name":"EdgeOk","last_updated":1799999760,
+                    "cpu":15.0
+                },
+                {
+                    "id":"edge-stale","name":"EdgeStale","last_updated":1799999759,
+                    "cpu":15.0
+                }
+            ]
+        }"""
+        val transport = RecordingTransport(httpResponse(cfsmJson))
+        val fixture = Fixture(this, transport).apply { now = 1_800_000_060_000L }
+        val repo = fixture.repository()
+        repo.save(null, "CF", "cf.example", ProbeKind.CFSM)
+
+        val nodes = repo.panels.first().single().snapshot.nodes.associateBy { it.id }
+        val missing = nodes.getValue("missing-ts")
+        assertEquals(false, missing.online)
+        assertNull(missing.plan)
+        assertNull(missing.trafficIn)
+        assertNull(missing.trafficOut)
+
+        val future = nodes.getValue("future-ts")
+        assertEquals(false, future.online)
+        assertNull(future.load1)
+        assertNull(future.load5)
+        assertEquals(0.75, future.load15)
+
+        assertEquals(true, nodes.getValue("edge-ok").online)
+        assertEquals(false, nodes.getValue("edge-stale").online)
+    }
+
+    @Test
+    fun `cf-mitigated challenge header, Komari -32040 RPC code, and invalid IPv6 literals classify accurately`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse("<html>Blocked</html>", 403, headers = mapOf("cf-mitigated" to "challenge")),
+            httpResponse("<html>Wait</html>", 503, headers = mapOf("cf-mitigated" to "CHALLENGE")),
+            httpResponse(KOMARI_NODES),
+            httpResponse("""{"jsonrpc":"2.0","id":1,"error":{"code":-32040,"message":"Unauthorized"}}"""),
+            httpResponse("""{"nodes":[]}"""),
+        )
+        val repo = Fixture(this, transport).repository()
+
+        for (bad in listOf("https://[abc]", "https://[2001:db8:::1]", "https://[2001:db8::gggg]")) {
+            assertEquals(ProbeError.ADDRESS, assertFailsWith<ProbeException> { repo.save(null, "", bad, ProbeKind.MONITOR) }.error)
+        }
+        assertTrue(transport.requests.isEmpty())
+
+        assertEquals(ProbeError.CHALLENGE, assertFailsWith<ProbeException> { repo.save(null, "", "cf1.example", ProbeKind.CFSM) }.error)
+        assertEquals(ProbeError.CHALLENGE, assertFailsWith<ProbeException> { repo.save(null, "", "cf2.example", ProbeKind.CFSM) }.error)
+        assertEquals(ProbeError.ACCESS, assertFailsWith<ProbeException> { repo.save(null, "", "k.example", ProbeKind.KOMARI) }.error)
+
+        // Valid IPv6 literal succeeds address validation and hits transport.
+        repo.save(null, "IPv6", "https://[2001:db8::1]:8443", ProbeKind.MONITOR)
+        assertEquals("https://[2001:db8::1]:8443", repo.panels.first().single().address)
+    }
+
+    @Test
+    fun `Monitor history derives default bucket interval when step is omitted`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse(MONITOR_NODES),
+            httpResponse("""{"metrics":[{"ts":1794290040,"cpu":12.0}]}"""),
+            httpResponse("""{"metrics":[],"ping":[{"task_id":12,"ts":1794290040,"latency":20}],"probes":{"12":"Tokyo"}}"""),
+        )
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val panel = repo.panels.first().single()
+        val node = panel.snapshot.nodes.last()
+
+        val resources = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.RESOURCES)
+        assertEquals(480_000L, resources.resourceIntervalMillis)
+
+        val ping = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.LATENCY)
+        assertEquals(480_000L, ping.latency.single().intervalMillis)
+    }
+
+    @Test
+    fun `legacy cached JSON without newer optional fields decodes cleanly`() = runTest {
+        val legacyJson = """[{
+            "id":"legacy-1",
+            "name":"Old Panel",
+            "address":"https://old.example",
+            "kind":"KOMARI",
+            "snapshot":{
+                "fetchedAt":1700000000000,
+                "nodes":[{
+                    "id":"n1",
+                    "name":"Legacy Node",
+                    "region":"HK",
+                    "group":null,
+                    "online":true,
+                    "sampledAt":1699999990000,
+                    "cpuPercent":11.0,
+                    "memoryUsed":100,
+                    "memoryTotal":1000,
+                    "diskUsed":200,
+                    "diskTotal":2000,
+                    "downloadRate":50,
+                    "uploadRate":25,
+                    "latencies":[{"target":"Tokyo","milliseconds":32,"lossPercent":0.0}]
+                }]
+            }
+        }]"""
+        val transport = RecordingTransport(httpResponse("""{"nodes":[]}"""))
+        val fixture = Fixture(this, transport, initial = preferencesOf(stringPreferencesKey("panels") to legacyJson))
+        val panel = fixture.repository().panels.first().single()
+        assertEquals("legacy-1", panel.id)
+        val node = panel.snapshot.nodes.single()
+        assertEquals("Legacy Node", node.name)
+        assertNull(node.plan)
+        assertEquals(listOf(ProbeLatency("Tokyo", 32, 0.0, targetId = null)), node.latencies)
+    }
+
+    private class Fixture(
+        scope: TestScope,
+        private val transport: HttpTransport,
+        initial: Preferences = emptyPreferences(),
+    ) {
         var now = 10_000L
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)
         private val store = object : DataStore<Preferences> {
-            override val data = MutableStateFlow(emptyPreferences())
+            override val data = MutableStateFlow(initial)
             private val mutex = Mutex()
 
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = mutex.withLock {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,7 +52,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -66,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -149,7 +151,6 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardShape
-import io.github.plaza.designsys.component.LayerDivider
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaChipDefaults
@@ -163,15 +164,14 @@ import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.fadingEndEdge
-import io.github.plaza.designsys.component.groupShape
+import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
+import io.github.plaza.designsys.theme.LocalPlazaFontScale
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
-import io.github.plaza.designsys.theme.cardBorderStroke
-import io.github.plaza.designsys.theme.cardShadow
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -329,6 +329,7 @@ internal fun ProbeScreen(
                     onRefresh = onRefresh,
                     modifier = Modifier.padding(padding).fillMaxSize(),
                 ) {
+                    val itemBottomGap = if (compactMode) Spacing.sm else 0.dp
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 310.dp),
                         modifier = Modifier
@@ -341,91 +342,107 @@ internal fun ProbeScreen(
                             top = Spacing.xs,
                             bottom = Spacing.xxl,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(if (compactMode) 0.dp else Spacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     ) {
                         if (state.storageError) {
                             item(key = "storage-error", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRefresh)
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRefresh)
+                                }
                             }
                         }
 
                         if (panels != null && panels.size > 1) {
                             item(key = "panel-switcher", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbePanelSwitcher(
-                                    panels = panels,
-                                    selectedPanelId = effectivePanelId,
-                                    onSelect = { selectedPanelId = it },
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbePanelSwitcher(
+                                        panels = panels,
+                                        selectedPanelId = effectivePanelId,
+                                        onSelect = { selectedPanelId = it },
+                                    )
+                                }
                             }
                         }
 
                         if (activePanels.isNotEmpty()) {
                             item(key = "hero", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeOverviewHero(
-                                    allPanels = panels.orEmpty(),
-                                    activePanels = activePanels,
-                                    summary = summary,
-                                    onEditPanel = { onOpenEditor(it) },
-                                    onOpenNode = onOpenNode,
-                                    onRetry = onRefresh,
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeOverviewHero(
+                                        allPanels = panels.orEmpty(),
+                                        activePanels = activePanels,
+                                        summary = summary,
+                                        onEditPanel = { onOpenEditor(it) },
+                                        onOpenNode = onOpenNode,
+                                        onRetry = onRefresh,
+                                    )
+                                }
                             }
                         }
 
                         val failedPanels = activePanels.filter { it.refreshError != null }
                         if (failedPanels.isNotEmpty() && summary.total > 0) {
                             item(key = "refresh-error", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeErrorBanner(
-                                    error = requireNotNull(failedPanels.first().refreshError),
-                                    onRetry = onRefresh,
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeErrorBanner(
+                                        error = requireNotNull(failedPanels.first().refreshError),
+                                        onRetry = onRefresh,
+                                    )
+                                }
                             }
                         }
 
                         if (searchOpen && hasNodes) {
                             item(key = "search-bar", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeSearchBar(
-                                    query = query,
-                                    onQueryChange = { query = it },
-                                    onClose = {
-                                        query = ""
-                                        searchOpen = false
-                                    },
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeSearchBar(
+                                        query = query,
+                                        onQueryChange = { query = it },
+                                        onClose = {
+                                            query = ""
+                                            searchOpen = false
+                                        },
+                                    )
+                                }
                             }
                         }
 
                         if (allEntries.size > 1) {
                             item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeControlsBar(
-                                    summary = summary,
-                                    filter = filter,
-                                    sort = sort,
-                                    onFilterChange = { filterName = it.name },
-                                    onSortChange = { sortName = it.name },
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeControlsBar(
+                                        summary = summary,
+                                        filter = filter,
+                                        sort = sort,
+                                        onFilterChange = { filterName = it.name },
+                                        onSortChange = { sortName = it.name },
+                                    )
+                                }
                             }
                         }
 
                         if (activePanels.isNotEmpty() && allEntries.isEmpty()) {
                             item(key = "no-nodes", span = { GridItemSpan(maxLineSpan) }) {
-                                LayerCard(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = stringResource(Res.string.probe_no_nodes),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    LayerCard(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = stringResource(Res.string.probe_no_nodes),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         } else if (hasNodes && sections.isEmpty()) {
                             item(key = "no-match", span = { GridItemSpan(maxLineSpan) }) {
-                                ProbeFilteredEmptyCard(
-                                    onClear = {
-                                        filterName = ProbeListFilter.ALL.name
-                                        query = ""
-                                    },
-                                )
+                                Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    ProbeFilteredEmptyCard(
+                                        onClear = {
+                                            filterName = ProbeListFilter.ALL.name
+                                            query = ""
+                                        },
+                                    )
+                                }
                             }
                         } else {
                             val showSectionHeaders = sections.size > 1 ||
@@ -434,26 +451,34 @@ internal fun ProbeScreen(
                                 val collapsed = showSectionHeaders && section.id in collapsedSections
                                 if (showSectionHeaders) {
                                     item(key = "header:${section.id}", span = { GridItemSpan(maxLineSpan) }) {
-                                        ProbeSectionHeader(
-                                            section = section,
-                                            collapsed = collapsed,
-                                            onToggle = {
-                                                val next = if (collapsed) {
-                                                    collapsedSections - section.id
-                                                } else {
-                                                    collapsedSections + section.id
-                                                }
-                                                collapsedSectionKeys = next.joinToString("\n")
-                                            },
-                                        )
+                                        Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                            ProbeSectionHeader(
+                                                section = section,
+                                                collapsed = collapsed,
+                                                onToggle = {
+                                                    val next = if (collapsed) {
+                                                        collapsedSections - section.id
+                                                    } else {
+                                                        collapsedSections + section.id
+                                                    }
+                                                    collapsedSectionKeys = next.joinToString("\n")
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                                 if (!collapsed) {
                                     if (compactMode) {
-                                        item(key = "compact:${section.id}", span = { GridItemSpan(maxLineSpan) }) {
-                                            ProbeCompactSectionGroup(
-                                                entries = section.entries,
-                                                onOpenNode = onOpenNode,
+                                        itemsIndexed(
+                                            items = section.entries,
+                                            key = { _, entry -> "compact:${entry.key}" },
+                                            span = { _, _ -> GridItemSpan(maxLineSpan) },
+                                        ) { index, entry ->
+                                            ProbeCompactNodeRow(
+                                                entry = entry,
+                                                first = index == 0,
+                                                last = index == section.entries.lastIndex,
+                                                onOpen = { onOpenNode(entry.panel.id, entry.node.id) },
                                             )
                                         }
                                     } else {
@@ -1017,34 +1042,6 @@ private fun ProbeNodeCard(
 }
 
 @Composable
-private fun ProbeCompactSectionGroup(
-    entries: List<ProbeNodeEntry>,
-    onOpenNode: (panelId: String, nodeId: String) -> Unit,
-) {
-    val layers = LocalPlazaLayers.current
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .cardShadow(LayerCardShape, layers.shadows),
-        shape = LayerCardShape,
-        color = layers.card,
-        border = layers.cardBorderStroke,
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            entries.forEachIndexed { index, entry ->
-                if (index > 0) LayerDivider(startInset = 14.dp)
-                ProbeCompactNodeRow(
-                    entry = entry,
-                    first = index == 0,
-                    last = index == entries.lastIndex,
-                    onOpen = { onOpenNode(entry.panel.id, entry.node.id) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProbeCompactNodeRow(
     entry: ProbeNodeEntry,
     first: Boolean,
@@ -1052,59 +1049,138 @@ private fun ProbeCompactNodeRow(
     onOpen: () -> Unit,
 ) {
     val node = entry.node
-    val scheme = MaterialTheme.colorScheme
+    val layers = LocalPlazaLayers.current
+    val fontScale = LocalDensity.current.fontScale
+    val plazaFontScale = LocalPlazaFontScale.current
     val dimmed = entry.isDimmed
-    val shape = groupShape(first = first, last = last)
 
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
+            .padding(bottom = if (last) Spacing.sm else 0.dp)
+            .groupSlice(layers, first = first, last = last, dividerInset = 14.dp)
             .clickable(onClick = onOpen)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .alpha(if (dimmed) 0.78f else 1f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        ProbeStatusDot(online = node.online, alerting = entry.isAlerting, dimmed = entry.isStale, size = 7.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val stackedMetrics = maxWidth < 290.dp || fontScale > 1.15f || plazaFontScale > 1.1f
+        if (entry.isOnline && stackedMetrics) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    ProbeStatusDot(online = node.online, alerting = entry.isAlerting, dimmed = entry.isStale, size = 7.dp)
+                    ProbeCompactIdentity(entry = entry, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    ProbeCompactMetricCell(
+                        label = "CPU",
+                        percent = node.cpuPercent,
+                        tone = ProbeMetricTone.CPU,
+                        dimmed = dimmed,
+                        modifier = Modifier.weight(1f),
+                        alignment = Alignment.Start,
+                        fillBar = true,
+                    )
+                    ProbeCompactMetricCell(
+                        label = stringResource(Res.string.probe_memory),
+                        percent = node.memoryPercent,
+                        tone = ProbeMetricTone.MEMORY,
+                        dimmed = dimmed,
+                        modifier = Modifier.weight(1f),
+                        alignment = Alignment.Start,
+                        fillBar = true,
+                    )
+                    ProbeCompactMetricCell(
+                        label = stringResource(Res.string.probe_disk),
+                        percent = node.diskPercent,
+                        tone = ProbeMetricTone.DISK,
+                        dimmed = dimmed,
+                        modifier = Modifier.weight(1f),
+                        alignment = Alignment.Start,
+                        fillBar = true,
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                ProbeStatusDot(online = node.online, alerting = entry.isAlerting, dimmed = entry.isStale, size = 7.dp)
+                ProbeCompactIdentity(entry = entry, modifier = Modifier.weight(1f))
+                if (entry.isOnline) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProbeCompactMetricCell(
+                            label = "CPU",
+                            percent = node.cpuPercent,
+                            tone = ProbeMetricTone.CPU,
+                            dimmed = dimmed,
+                            modifier = Modifier.widthIn(min = 48.dp),
+                        )
+                        ProbeCompactMetricCell(
+                            label = stringResource(Res.string.probe_memory),
+                            percent = node.memoryPercent,
+                            tone = ProbeMetricTone.MEMORY,
+                            dimmed = dimmed,
+                            modifier = Modifier.widthIn(min = 48.dp),
+                        )
+                        ProbeCompactMetricCell(
+                            label = stringResource(Res.string.probe_disk),
+                            percent = node.diskPercent,
+                            tone = ProbeMetricTone.DISK,
+                            dimmed = dimmed,
+                            modifier = Modifier.widthIn(min = 48.dp),
+                        )
+                    }
+                } else {
+                    ProbeStatusPill(online = node.online, alerting = entry.isAlerting, stale = entry.isStale)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProbeCompactIdentity(
+    entry: ProbeNodeEntry,
+    modifier: Modifier = Modifier,
+) {
+    val node = entry.node
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = probeNodeDisplayName(node),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val sub = when {
+            entry.isOffline -> node.sampledAt?.let {
+                "${stringResource(Res.string.probe_last_sample)} ${TimeFormat.clock(it)}"
+            } ?: stringResource(Res.string.probe_offline)
+
+            entry.isStale -> stringResource(Res.string.probe_cached_at, TimeFormat.clock(entry.panel.snapshot.fetchedAt))
+
+            else -> listOfNotNull(
+                probeUptimeShort(node.uptimeSeconds),
+                node.downloadRate?.let { "↓${probeTightRate(it)}" },
+            ).joinToString(" · ")
+        }
+        if (sub.isNotBlank()) {
             Text(
-                text = probeNodeDisplayName(node),
-                style = MaterialTheme.typography.titleSmall,
+                text = sub,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontFeatureSettings = TABULAR_FIGURES),
+                color = if (entry.isOffline) scheme.error else scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val sub = when {
-                entry.isOffline -> node.sampledAt?.let {
-                    "${stringResource(Res.string.probe_last_sample)} ${TimeFormat.clock(it)}"
-                } ?: stringResource(Res.string.probe_offline)
-
-                entry.isStale -> stringResource(Res.string.probe_cached_at, TimeFormat.clock(entry.panel.snapshot.fetchedAt))
-
-                else -> listOfNotNull(
-                    probeUptimeShort(node.uptimeSeconds),
-                    node.downloadRate?.let { "↓${probeTightRate(it)}" },
-                ).joinToString(" · ")
-            }
-            if (sub.isNotBlank()) {
-                Text(
-                    text = sub,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontFeatureSettings = TABULAR_FIGURES),
-                    color = if (entry.isOffline) scheme.error else scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        if (entry.isOnline) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProbeCompactMetricCell("CPU", node.cpuPercent, ProbeMetricTone.CPU, dimmed)
-                ProbeCompactMetricCell(stringResource(Res.string.probe_memory), node.memoryPercent, ProbeMetricTone.MEMORY, dimmed)
-                ProbeCompactMetricCell(stringResource(Res.string.probe_disk), node.diskPercent, ProbeMetricTone.DISK, dimmed)
-            }
-        } else {
-            ProbeStatusPill(online = node.online, stale = entry.isStale)
         }
     }
 }
@@ -1115,11 +1191,14 @@ private fun ProbeCompactMetricCell(
     percent: Double?,
     tone: ProbeMetricTone,
     dimmed: Boolean,
+    modifier: Modifier = Modifier,
+    alignment: Alignment.Horizontal = Alignment.End,
+    fillBar: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier.width(42.dp),
-        horizontalAlignment = Alignment.End,
+        modifier = modifier,
+        horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
@@ -1137,13 +1216,14 @@ private fun ProbeCompactMetricCell(
             segments = 6,
             barHeight = 4.dp,
             dimmed = dimmed,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (fillBar) Modifier.fillMaxWidth() else Modifier.width(48.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
             color = scheme.onSurfaceVariant,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1204,6 +1284,7 @@ internal fun ProbeEditorSheet(
         onDismiss = onDismiss,
         title = stringResource(if (panel == null) Res.string.probe_add else Res.string.probe_edit),
         fitNativeSheetContent = true,
+        dismissible = !editor.busy,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),

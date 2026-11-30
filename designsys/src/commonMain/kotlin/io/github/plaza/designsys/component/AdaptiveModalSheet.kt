@@ -24,5 +24,10 @@ expect fun AdaptiveModalSheet(
      * scrolling when that is taller than the screen allows. For short forms such as page jump.
      */
     fitContent: Boolean = false,
+    /**
+     * Whether the user can dismiss the sheet interactively (swipe down, scrim tap, or back press).
+     * Set to `false` while an in-flight submission owns the sheet so errors remain visible.
+     */
+    dismissible: Boolean = true,
     content: @Composable () -> Unit,
 )

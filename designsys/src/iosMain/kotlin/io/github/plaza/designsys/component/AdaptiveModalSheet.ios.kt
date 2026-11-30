@@ -57,6 +57,7 @@ import platform.UIKit.UIModalPresentationPageSheet
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UISheetPresentationControllerDetent
 import platform.UIKit.UIViewController
+import platform.UIKit.modalInPresentation
 import platform.UIKit.presentationController
 import platform.UIKit.sheetPresentationController
 import platform.darwin.NSObject
@@ -77,6 +78,7 @@ actual fun AdaptiveModalSheet(
     fallback: @Composable () -> Unit,
     containerColor: Color?,
     fitContent: Boolean,
+    dismissible: Boolean,
     content: @Composable () -> Unit,
 ) {
     if (!nativeControls) {
@@ -134,6 +136,7 @@ actual fun AdaptiveModalSheet(
     val latestUriHandler by rememberUpdatedState(uriHandler)
     val latestSheetColor by rememberUpdatedState(sheetColor)
     val latestFitContent by rememberUpdatedState(fitContent)
+    val latestDismissible by rememberUpdatedState(dismissible)
 
     val presenter = LocalUIViewController.current
     // UIKit holds the presentation delegate weakly; remember keeps it alive for the sheet's life.
@@ -144,11 +147,14 @@ actual fun AdaptiveModalSheet(
         sheetController?.let { controller ->
             controller.view.backgroundColor = sheetColor.toUIColor()
             controller.overrideUserInterfaceStyle = interfaceStyle(dark)
+            controller.modalInPresentation = !dismissible
         }
     }
 
     DisposableEffect(Unit) {
-        delegate.onDismiss = { latestDismiss() }
+        delegate.onDismiss = {
+            if (latestDismissible) latestDismiss()
+        }
         val sheet =
             ComposeUIViewController(
                 configure = {
@@ -202,6 +208,7 @@ actual fun AdaptiveModalSheet(
         sheet.view.backgroundColor = latestSheetColor.toUIColor()
         sheet.overrideUserInterfaceStyle = interfaceStyle(latestDark)
         sheet.modalPresentationStyle = UIModalPresentationPageSheet
+        sheet.modalInPresentation = !latestDismissible
         sheet.sheetPresentationController?.let { ctl ->
             ctl.detents =
                 listOf(

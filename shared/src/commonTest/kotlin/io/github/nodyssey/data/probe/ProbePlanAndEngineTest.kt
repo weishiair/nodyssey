@@ -109,6 +109,39 @@ class ProbePlanAndEngineTest {
         assertEquals(listOf("warn"), onlyAlerts.single().entries.map { it.node.id })
     }
 
+    @Test
+    fun `hero health never reports all online when nodes are unknown or refresh failed`() {
+        val online = sampleNode("ok", "Online", online = true, cpu = 20.0)
+        val unknown = sampleNode("unk", "Unknown", online = null)
+        val offline = sampleNode("off", "Offline", online = false)
+        val alerting = sampleNode("warn", "Alerting", online = true, cpu = 85.0)
+
+        val panel = { nodes: List<ProbeNode>, error: ProbeError? ->
+            ProbePanel("p1", "Panel", "https://p.example", ProbeKind.KOMARI, ProbeSnapshot(nodes, 10_000L), refreshError = error)
+        }
+
+        val unknownOnly = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(unknown), null))))
+        assertEquals(ProbeHeroHealth.UNKNOWN, unknownOnly.health(hasRefreshError = false))
+
+        val mixedUnknown = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(online, unknown), null))))
+        assertEquals(ProbeHeroHealth.UNKNOWN, mixedUnknown.health(hasRefreshError = false))
+
+        val staleOnline = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(online), ProbeError.NETWORK))))
+        assertEquals(ProbeHeroHealth.ERROR, staleOnline.health(hasRefreshError = true))
+
+        val allHealthy = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(online), null))))
+        assertEquals(ProbeHeroHealth.ALL_ONLINE, allHealthy.health(hasRefreshError = false))
+
+        val hasOffline = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(online, offline), null))))
+        assertEquals(ProbeHeroHealth.OFFLINE, hasOffline.health(hasRefreshError = false))
+
+        val hasAlert = ProbeListEngine.summarize(ProbeListEngine.entriesOf(listOf(panel(listOf(online, alerting), null))))
+        assertEquals(ProbeHeroHealth.ALERT, hasAlert.health(hasRefreshError = false))
+
+        val empty = ProbeListEngine.summarize(emptyList())
+        assertEquals(ProbeHeroHealth.EMPTY, empty.health(hasRefreshError = false))
+    }
+
     private fun sampleNode(
         id: String,
         name: String,

@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,6 +63,7 @@ import io.github.nodyssey.ui.resources.probe_detail_offline_banner
 import io.github.nodyssey.ui.resources.probe_detail_stale_banner
 import io.github.nodyssey.ui.resources.probe_detail_unknown_banner
 import io.github.nodyssey.ui.resources.probe_disk
+import io.github.nodyssey.ui.resources.probe_error_storage
 import io.github.nodyssey.ui.resources.probe_last_sample
 import io.github.nodyssey.ui.resources.probe_latency_empty
 import io.github.nodyssey.ui.resources.probe_latency_tap_hint
@@ -126,19 +126,15 @@ internal fun ProbeNodeRoute(
     onBack: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var historyRevision by rememberSaveable { mutableIntStateOf(0) }
     ProbeForegroundRefresh(viewModel, panelId, nodeId)
 
     ProbeNodeScreen(
         state = state,
         panelId = panelId,
         nodeId = nodeId,
-        historyRevision = historyRevision,
+        historyRevision = state.historyRevision,
         onBack = onBack,
-        onRefresh = {
-            viewModel.refreshNow(panelId, nodeId)
-            historyRevision++
-        },
+        onRefresh = { viewModel.refreshNow(panelId, nodeId) },
         onLoadHistory = viewModel::loadHistory,
     )
 }
@@ -158,7 +154,8 @@ internal fun ProbeNodeScreen(
     val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
     val appBarState = rememberOneHandAppBarState()
     var chartMetricName by rememberSaveable { mutableStateOf(ProbeChartMetric.CPU.name) }
-    var selectedLatencyTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedLatencyTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedLatencyTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     val chartMetric = ProbeChartMetric.entries.firstOrNull { it.name == chartMetricName } ?: ProbeChartMetric.CPU
 
     Scaffold(
@@ -181,6 +178,19 @@ internal fun ProbeNodeScreen(
         when {
             state.panels == null && !state.storageError -> {
                 LoadingState(Modifier.padding(padding))
+            }
+
+            state.panels == null && state.storageError -> {
+                StatusView(
+                    icon = PlazaIcons.ErrorCircle,
+                    shape = StatusShapes.NetworkError,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    iconColor = MaterialTheme.colorScheme.onErrorContainer,
+                    title = stringResource(Res.string.probe_error_storage),
+                    primaryAction = StatusAction(stringResource(Res.string.action_retry), onRefresh),
+                    secondaryAction = StatusAction(stringResource(Res.string.action_back), onBack),
+                    modifier = Modifier.padding(padding),
+                )
             }
 
             state.panels != null && (panel == null || node == null) -> {
@@ -227,8 +237,12 @@ internal fun ProbeNodeScreen(
                         revision = historyRevision,
                         selectedMetric = chartMetric,
                         onSelectMetric = { chartMetricName = it.name },
-                        selectedLatencyTarget = selectedLatencyTarget,
-                        onSelectLatencyTarget = { selectedLatencyTarget = it },
+                        selectedLatencyTargetId = selectedLatencyTargetId,
+                        selectedLatencyTargetName = selectedLatencyTargetName,
+                        onSelectLatencyTarget = { targetId, targetName ->
+                            selectedLatencyTargetId = targetId
+                            selectedLatencyTargetName = targetName
+                        },
                         onLoad = onLoadHistory,
                     )
                 }
@@ -237,10 +251,11 @@ internal fun ProbeNodeScreen(
                         ProbeLatencyCard(
                             latencies = latencies,
                             error = state.monitorLatencyError,
-                            refreshing = state.refreshing,
+                            refreshing = if (panel.kind == ProbeKind.MONITOR) state.monitorLatenciesLoading else state.refreshing,
                             interactive = supportsLatencyHistory,
-                            onSelectTarget = { targetName ->
-                                selectedLatencyTarget = targetName
+                            onSelectTarget = { measurement ->
+                                selectedLatencyTargetId = measurement.targetId
+                                selectedLatencyTargetName = measurement.target
                                 chartMetricName = ProbeChartMetric.LATENCY.name
                             },
                         )
@@ -865,7 +880,7 @@ private fun ProbeLatencyCard(
     error: ProbeError?,
     refreshing: Boolean,
     interactive: Boolean,
-    onSelectTarget: (String) -> Unit,
+    onSelectTarget: (ProbeLatency) -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
     val scheme = MaterialTheme.colorScheme
@@ -908,7 +923,7 @@ private fun ProbeLatencyCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .then(if (interactive) Modifier.clickable { onSelectTarget(measurement.target) } else Modifier)
+                    .then(if (interactive) Modifier.clickable { onSelectTarget(measurement) } else Modifier)
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,5 +40,26 @@ class ProbeChartLinksTest {
         assertEquals(50.0, chartCeiling(41.0, ProbeChartMetric.CPU), 0.0)
         assertEquals(100.0, chartCeiling(73.0, ProbeChartMetric.CPU), 0.0)
         assertEquals(200.0, chartCeiling(135.0, ProbeChartMetric.LATENCY), 0.0)
+    }
+
+    @Test
+    fun `adjacent eight-minute Monitor 24h buckets remain solid when interval matches bucket width`() {
+        val first = ProbeChartPoint(0L, 14.0)
+        val second = ProbeChartPoint(480_000L, 16.5)
+        assertEquals(
+            listOf(ProbeChartLink(first, second, acrossGap = false)),
+            probeChartLinks(listOf(first, second), interval = 480_000L),
+        )
+    }
+
+    @Test
+    fun `duplicate latency target names resolve cleanly by targetId`() {
+        val series = listOf(
+            ProbeLatencyHistory(targetId = 1L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
+            ProbeLatencyHistory(targetId = 2L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
+        )
+        assertEquals(2L, resolveLatencySeries(series, selectedTargetId = 2L, selectedTargetName = "Tokyo")?.targetId)
+        assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = "tokyo")?.targetId)
+        assertEquals(1L, resolveLatencySeries(series, selectedTargetId = 99L, selectedTargetName = "Tokyo")?.targetId)
     }
 }

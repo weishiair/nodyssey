@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -35,14 +36,25 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeResourceRecord
@@ -56,8 +68,11 @@ import io.github.nodyssey.ui.resources.probe_history_empty
 import io.github.nodyssey.ui.resources.probe_history_gap
 import io.github.nodyssey.ui.resources.probe_history_latency
 import io.github.nodyssey.ui.resources.probe_history_latency_unsupported
+import io.github.nodyssey.ui.resources.probe_history_latest_sample
+import io.github.nodyssey.ui.resources.probe_history_next_sample
 import io.github.nodyssey.ui.resources.probe_history_one_sample
 import io.github.nodyssey.ui.resources.probe_history_peak
+import io.github.nodyssey.ui.resources.probe_history_prev_sample
 import io.github.nodyssey.ui.resources.probe_history_range_short
 import io.github.nodyssey.ui.resources.probe_history_title
 import io.github.nodyssey.ui.resources.probe_memory
@@ -99,8 +114,9 @@ internal fun ProbeHistorySection(
     revision: Int,
     selectedMetric: ProbeChartMetric,
     onSelectMetric: (ProbeChartMetric) -> Unit,
-    selectedLatencyTarget: String?,
-    onSelectLatencyTarget: (String?) -> Unit,
+    selectedLatencyTargetId: Long?,
+    selectedLatencyTargetName: String?,
+    onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
 ) {
     var rangeName by rememberSaveable { mutableStateOf(ProbeHistoryRange.ONE_HOUR.name) }
@@ -208,25 +224,34 @@ internal fun ProbeHistorySection(
         }
 
         val target = if (selectedMetric == ProbeChartMetric.LATENCY) {
-            data.latency.firstOrNull { it.name.equals(selectedLatencyTarget, ignoreCase = true) }
-                ?: data.latency.firstOrNull()
+            resolveLatencySeries(data.latency, selectedLatencyTargetId, selectedLatencyTargetName)
         } else {
             null
         }
         if (selectedMetric == ProbeChartMetric.LATENCY && data.latency.isNotEmpty()) {
+            val duplicateNames = remember(data.latency) {
+                data.latency.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+            }
+            val targetScroll = rememberScrollState()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .fadingEndEdge(targetScroll, length = 32.dp)
+                    .horizontalScroll(targetScroll),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 data.latency.forEach { series ->
                     val selected = series.targetId == target?.targetId
+                    val chipLabel = if (series.name in duplicateNames) {
+                        "${series.name} #${series.targetId}"
+                    } else {
+                        series.name
+                    }
                     FilterChip(
                         selected = selected,
-                        onClick = { onSelectLatencyTarget(series.name) },
-                        label = { Text(series.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = { onSelectLatencyTarget(series.targetId, series.name) },
+                        label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         shape = PlazaChipDefaults.shape,
                         colors = PlazaChipDefaults.filterChipColors(inCard = true),
                         border = PlazaChipDefaults.border(selected),
@@ -389,6 +414,24 @@ private fun ProbeLineChart(
         return visible.minByOrNull { abs(it.time - timestamp) }
     }
 
+    val selectedIndex = selected?.let { visible.indexOf(it).takeIf { idx -> idx >= 0 } }
+    fun stepSelection(delta: Int): Boolean {
+        if (visible.size <= 1) return false
+        val currentIdx = selectedIndex ?: visible.lastIndex
+        val nextIdx = (currentIdx + delta).coerceIn(0, visible.lastIndex)
+        if (nextIdx == currentIdx && selected != null) return false
+        selected = if (nextIdx == visible.lastIndex && delta > 0) null else visible[nextIdx]
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        return true
+    }
+
+    val chartLabel = probeChartMetricLabel(metric)
+    val sampleReading = sample.value?.let { chartValue(it, metric) } ?: PROBE_EMPTY_METRIC
+    val chartStateText = "$sampleReading · ${TimeFormat.absolute(sample.time)}"
+    val prevSampleLabel = stringResource(Res.string.probe_history_prev_sample)
+    val nextSampleLabel = stringResource(Res.string.probe_history_next_sample)
+    val latestSampleLabel = stringResource(Res.string.probe_history_latest_sample)
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -398,6 +441,46 @@ private fun ProbeLineChart(
             Modifier
                 .weight(1f)
                 .height(PlotHeight)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = chartLabel
+                    stateDescription = chartStateText
+                    customActions = buildList {
+                        if (visible.size > 1 && (selectedIndex ?: visible.lastIndex) > 0) {
+                            add(CustomAccessibilityAction(prevSampleLabel) { stepSelection(-1) })
+                        }
+                        if (visible.size > 1 && selectedIndex != null && selectedIndex < visible.lastIndex) {
+                            add(CustomAccessibilityAction(nextSampleLabel) { stepSelection(1) })
+                        }
+                        if (selected != null) {
+                            add(
+                                CustomAccessibilityAction(latestSampleLabel) {
+                                    selected = null
+                                    true
+                                },
+                            )
+                        }
+                    }
+                }
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (event.key) {
+                        Key.DirectionLeft -> stepSelection(-1)
+
+                        Key.DirectionRight -> stepSelection(1)
+
+                        Key.Escape -> {
+                            if (selected == null) {
+                                false
+                            } else {
+                                selected = null
+                                true
+                            }
+                        }
+
+                        else -> false
+                    }
+                }
                 .pointerInput(visible, start, end) {
                     detectTapGestures { position ->
                         val picked = nearestPoint(position.x, size.width)
@@ -543,6 +626,21 @@ private fun ProbeLineChart(
         style = MaterialTheme.typography.labelSmall,
         color = axis,
     )
+}
+
+internal fun resolveLatencySeries(
+    series: List<ProbeLatencyHistory>,
+    selectedTargetId: Long?,
+    selectedTargetName: String?,
+): ProbeLatencyHistory? {
+    if (series.isEmpty()) return null
+    if (selectedTargetId != null) {
+        series.firstOrNull { it.targetId == selectedTargetId }?.let { return it }
+    }
+    if (!selectedTargetName.isNullOrBlank()) {
+        series.firstOrNull { it.name.equals(selectedTargetName, ignoreCase = true) }?.let { return it }
+    }
+    return series.first()
 }
 
 internal fun chartCeiling(peak: Double, metric: ProbeChartMetric): Double {

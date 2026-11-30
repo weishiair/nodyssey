@@ -77,6 +77,15 @@ sealed interface ProbeSpotlight {
     ) : ProbeSpotlight
 }
 
+enum class ProbeHeroHealth {
+    ERROR,
+    EMPTY,
+    OFFLINE,
+    ALERT,
+    UNKNOWN,
+    ALL_ONLINE,
+}
+
 data class ProbeHeroSummary(
     val total: Int,
     val online: Int,
@@ -89,7 +98,16 @@ data class ProbeHeroSummary(
     val totalDownloadRate: Long?,
     val totalUploadRate: Long?,
     val spotlight: ProbeSpotlight?,
-)
+) {
+    fun health(hasRefreshError: Boolean): ProbeHeroHealth = when {
+        hasRefreshError -> ProbeHeroHealth.ERROR
+        total == 0 -> ProbeHeroHealth.EMPTY
+        offline > 0 -> ProbeHeroHealth.OFFLINE
+        alerts > 0 -> ProbeHeroHealth.ALERT
+        unknown > 0 -> ProbeHeroHealth.UNKNOWN
+        else -> ProbeHeroHealth.ALL_ONLINE
+    }
+}
 
 data class ProbeListSection(
     val id: String,
