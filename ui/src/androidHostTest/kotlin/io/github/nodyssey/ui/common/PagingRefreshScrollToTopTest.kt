@@ -279,6 +279,12 @@ class PagingRefreshScrollToTopTest {
         coordinator.onCompositionApplied(prependedBackUp, states(mediatorRefresh = idle), false) { snaps++ }
         // 4. Tail append whose `upsertPosts` also bumped view counts on leading rows 200/201.
         coordinator.onCompositionApplied(tailAppendWithMetadataUpdate, states(mediatorRefresh = idle), false) { snaps++ }
+        // 5. Duplicate-page append that only updates existing post metadata (same size & loaded count).
+        val sameSizeMetadataOnly =
+            rowSnapshot(
+                listOf(Row(200, views = 55), Row(201, views = 22), Row(202), Row(203), Row(204), Row(205), Row(206)),
+            )
+        coordinator.onCompositionApplied(sameSizeMetadataOnly, states(mediatorRefresh = idle), false) { snaps++ }
 
         assertEquals("pagination snapshots must never trigger snap-to-top", 0, snaps)
 

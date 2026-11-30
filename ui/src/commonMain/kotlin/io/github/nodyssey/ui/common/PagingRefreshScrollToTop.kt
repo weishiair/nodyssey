@@ -42,6 +42,10 @@ import kotlinx.coroutines.flow.collectLatest
  *    same total size, forward window shifts where `placeholdersBefore > 0`, or tail appends that
  *    also update metadata on leading rows via `upsertPosts`) must be recognized by [itemKey] and
  *    placeholder geometry rather than treated as a refresh head change.
+ *
+ * Pass a caller-owned [coordinator] when the list lives inside a recycling container such as
+ * `HorizontalPager`, so switching pages and returning does not discard an in-flight snap-to-top
+ * request.
  */
 @Composable
 internal fun <T : Any> rememberPagingRefreshScrollToTop(
@@ -50,18 +54,20 @@ internal fun <T : Any> rememberPagingRefreshScrollToTop(
     itemKey: (T) -> Any,
     externalRefreshRequest: Int = 0,
     cancelRefreshRequest: Int = 0,
+    coordinator: PagingRefreshTopCoordinator<T>? = null,
 ): () -> Unit {
     val refreshState = posts.loadState
     val currentSnapshot = posts.itemSnapshotList
-    val coordinator =
-        remember(posts, listState) {
-            PagingRefreshTopCoordinator(
-                initialSnapshot = currentSnapshot,
-                itemKey = itemKey,
-                initialExternalRequest = externalRefreshRequest,
-                initialCancelRequest = cancelRefreshRequest,
-            )
-        }
+    val activeCoordinator =
+        coordinator
+            ?: remember(listState) {
+                PagingRefreshTopCoordinator(
+                    initialSnapshot = currentSnapshot,
+                    itemKey = itemKey,
+                    initialExternalRequest = externalRefreshRequest,
+                    initialCancelRequest = cancelRefreshRequest,
+                )
+            }
     var userDragging by remember(listState) { mutableStateOf(false) }
 
     LaunchedEffect(listState) {
@@ -83,41 +89,90 @@ internal fun <T : Any> rememberPagingRefreshScrollToTop(
         }
     }
 
-    // Cancel a pending snap if the reader manually drags away from the top while waiting on the
-    // network; programmatic `animateScrollToItem(0)` produces no DragInteraction and is kept intact.
-    LaunchedEffect(listState, coordinator) {
+    // Cancel a pending snap if the reader scrolls away from the top while waiting on the network —
+    // whether by touch drag, mouse wheel, trackpad, fling, or keyboard. Programmatic
+    // `animateScrollToItem(0)` moves strictly toward index 0 (never forward) and dataset
+    // re-anchoring changes the snapshot reference, so neither cancels the pending refresh.
+    LaunchedEffect(listState, activeCoordinator) {
+        var trackedToken: Int? = null
+        var trackedSnapshot: ItemSnapshotList<T>? = null
+        var baselineIndex = 0
+        var baselineOffset = 0
         snapshotFlow {
-            userDragging && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
-        }.collect { scrolledAwayByUser ->
-            if (scrolledAwayByUser) coordinator.cancel()
+            ScrollProgressObservation(
+                activeToken = activeCoordinator.activeToken,
+                snapshot = posts.itemSnapshotList,
+                index = listState.firstVisibleItemIndex,
+                offset = listState.firstVisibleItemScrollOffset,
+                dragging = userDragging,
+                inProgress = listState.isScrollInProgress,
+                scrolledForward = listState.lastScrolledForward,
+            )
+        }.collect { obs ->
+            val token = obs.activeToken
+            if (token == null) {
+                trackedToken = null
+                trackedSnapshot = null
+                return@collect
+            }
+            val awayFromTop = obs.index > 0 || obs.offset > 0
+            if (obs.dragging && awayFromTop) {
+                activeCoordinator.cancel()
+                return@collect
+            }
+            if (token != trackedToken) {
+                trackedToken = token
+                trackedSnapshot = obs.snapshot
+                baselineIndex = obs.index
+                baselineOffset = obs.offset
+                return@collect
+            }
+            if (obs.snapshot !== trackedSnapshot) {
+                trackedSnapshot = obs.snapshot
+                baselineIndex = obs.index
+                baselineOffset = obs.offset
+                return@collect
+            }
+            val movedForward =
+                obs.index > baselineIndex ||
+                    (obs.index == baselineIndex && obs.offset > baselineOffset)
+            val movedBackward =
+                obs.index < baselineIndex ||
+                    (obs.index == baselineIndex && obs.offset < baselineOffset)
+            if (movedBackward) {
+                baselineIndex = obs.index
+                baselineOffset = obs.offset
+            } else if (movedForward && awayFromTop && (obs.inProgress || obs.scrolledForward)) {
+                activeCoordinator.cancel()
+            }
         }
     }
 
     // Bounds both the pre-loading grace period and the post-mediator Room invalidation window so
     // an identical-content refresh (whose ItemSnapshotList stays structurally equal) or a no-op
     // refresh can never linger indefinitely.
-    LaunchedEffect(coordinator) {
-        coordinator.timeoutRequests.collectLatest { request ->
+    LaunchedEffect(activeCoordinator) {
+        activeCoordinator.timeoutRequests.collectLatest { request ->
             if (request == null) return@collectLatest
             delay(request.delayMillis)
-            coordinator.expire(request.token)
+            activeCoordinator.expire(request.token)
         }
     }
 
     SideEffect {
-        if (externalRefreshRequest != coordinator.handledExternalRequest) {
-            coordinator.handledExternalRequest = externalRefreshRequest
-            coordinator.arm(
-                snapshotBefore = coordinator.lastObservedSnapshot,
+        if (externalRefreshRequest != activeCoordinator.handledExternalRequest) {
+            activeCoordinator.handledExternalRequest = externalRefreshRequest
+            activeCoordinator.arm(
+                snapshotBefore = activeCoordinator.lastObservedSnapshot,
                 errorBeforeRefresh = refreshState.refreshError,
                 hasMediator = refreshState.mediator != null,
             )
         }
-        if (cancelRefreshRequest != coordinator.handledCancelRequest) {
-            coordinator.handledCancelRequest = cancelRefreshRequest
-            coordinator.cancel()
+        if (cancelRefreshRequest != activeCoordinator.handledCancelRequest) {
+            activeCoordinator.handledCancelRequest = cancelRefreshRequest
+            activeCoordinator.cancel()
         }
-        coordinator.onCompositionApplied(
+        activeCoordinator.onCompositionApplied(
             currentSnapshot = currentSnapshot,
             loadStates = refreshState,
             scrolledAwayByUser =
@@ -126,18 +181,32 @@ internal fun <T : Any> rememberPagingRefreshScrollToTop(
         )
     }
 
-    return remember(posts, coordinator) {
+    return remember(posts, activeCoordinator) {
         {
-            val loadStates = posts.loadState
-            coordinator.arm(
-                snapshotBefore = posts.itemSnapshotList,
-                errorBeforeRefresh = loadStates.refreshError,
-                hasMediator = loadStates.mediator != null,
-            )
+            activeCoordinator.arm(posts)
             posts.refresh()
         }
     }
 }
+
+internal fun <T : Any> PagingRefreshTopCoordinator<T>.arm(posts: LazyPagingItems<T>) {
+    val loadStates = posts.loadState
+    arm(
+        snapshotBefore = posts.itemSnapshotList,
+        errorBeforeRefresh = loadStates.refreshError,
+        hasMediator = loadStates.mediator != null,
+    )
+}
+
+private data class ScrollProgressObservation<T : Any>(
+    val activeToken: Int?,
+    val snapshot: ItemSnapshotList<T>,
+    val index: Int,
+    val offset: Int,
+    val dragging: Boolean,
+    val inProgress: Boolean,
+    val scrolledForward: Boolean,
+)
 
 internal data class PendingRefreshTimeout(
     val token: Int,
@@ -156,6 +225,8 @@ internal class PagingRefreshTopCoordinator<T : Any>(
     var handledCancelRequest: Int = initialCancelRequest
     private var nextToken: Int = 0
     private var pending: PendingRefresh<T>? = null
+    var activeToken: Int? by mutableStateOf(null)
+        private set
     private val _timeoutRequests = MutableStateFlow<PendingRefreshTimeout?>(null)
     val timeoutRequests: StateFlow<PendingRefreshTimeout?> = _timeoutRequests.asStateFlow()
 
@@ -175,6 +246,7 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                 errorBeforeRefresh = errorBeforeRefresh,
                 hasMediator = hasMediator,
             )
+        activeToken = token
         _timeoutRequests.value = PendingRefreshTimeout(token, AWAITING_START_TIMEOUT_MILLIS)
     }
 
@@ -212,7 +284,9 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                 advancePending(active, currentSnapshot, loadStates, onSnapToTop)
             }
         }
-        lastObservedSnapshot = currentSnapshot
+        if (currentSnapshot.isNotEmpty() || lastObservedSnapshot.isEmpty()) {
+            lastObservedSnapshot = currentSnapshot
+        }
     }
 
     private fun advancePending(
@@ -233,7 +307,8 @@ internal class PagingRefreshTopCoordinator<T : Any>(
 
                     !active.hasMediator && loadStates.isRefreshIdle && currentSnapshot !== active.snapshotBefore -> {
                         // Fast synchronous source-only refresh completed within a single frame.
-                        // Ignore an unrelated pagination snapshot that happened to land first.
+                        // Ignore an unrelated pagination snapshot or transient empty frame.
+                        if (currentSnapshot.isEmpty()) return
                         val snapped = snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                         if (snapped) {
                             clearPending()
@@ -243,8 +318,9 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                     }
 
                     active.hasMediator && currentSnapshot !== active.lastSnappedSnapshot -> {
-                        // Local cache updated before `mediator.refresh` entered Loading. Keep the
-                        // guard armed for the actual mediator refresh instead of clearing early.
+                        // Local cache updated before `mediator.refresh` entered Loading, or the
+                        // refresh finished while this page was off-screen in a pager. Keep the
+                        // guard bounded by timeout instead of clearing early on a pre-mediator write.
                         snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                     }
                 }
@@ -299,7 +375,7 @@ internal class PagingRefreshTopCoordinator<T : Any>(
                     }
 
                     loadStates.isRefreshIdle -> {
-                        if (currentSnapshot !== active.lastSnappedSnapshot) {
+                        if (currentSnapshot !== active.lastSnappedSnapshot && currentSnapshot.isNotEmpty()) {
                             val snapped = snapIfRefreshSnapshot(active, currentSnapshot, onSnapToTop)
                             if (snapped) {
                                 // Post-mediator refreshed head rows have landed; done.
@@ -320,8 +396,9 @@ internal class PagingRefreshTopCoordinator<T : Any>(
 
     /**
      * Advances [PendingRefresh.lastSnappedSnapshot] and invokes [onSnapToTop] when [currentSnapshot]
-     * represents a refreshed head rather than pagination (tail append, placeholder materialization,
-     * or window shift). Returns true when [onSnapToTop] was invoked.
+     * displaces or replaces the top anchor rather than preserving it (pagination, window shifts, or
+     * same-size metadata-only updates such as duplicate-page `APPEND` running `upsertPosts`).
+     * Returns true when [onSnapToTop] was invoked.
      */
     private fun snapIfRefreshSnapshot(
         active: PendingRefresh<T>,
@@ -329,9 +406,12 @@ internal class PagingRefreshTopCoordinator<T : Any>(
         onSnapToTop: () -> Unit,
     ): Boolean {
         val previous = active.lastSnappedSnapshot
-        if (currentSnapshot === previous) return false
+        // Ignore transient empty snapshots emitted while a re-mounted `collectAsLazyPagingItems`
+        // reconnects to a cached stream: an empty list is already at row 0 and must not overwrite
+        // the pre-refresh baseline.
+        if (currentSnapshot === previous || currentSnapshot.isEmpty()) return false
         active.lastSnappedSnapshot = currentSnapshot
-        if (isPaginationSnapshot(previous, currentSnapshot, itemKey)) {
+        if (preservesTopAnchor(previous, currentSnapshot, itemKey)) {
             return false
         }
         onSnapToTop()
@@ -340,6 +420,7 @@ internal class PagingRefreshTopCoordinator<T : Any>(
 
     private fun clearPending() {
         pending = null
+        activeToken = null
         _timeoutRequests.value = null
     }
 
@@ -368,7 +449,7 @@ private class PendingRefresh<T : Any>(
     var sawSourceLoadingInSettling: Boolean = false
 }
 
-private fun <T : Any> isPaginationSnapshot(
+private fun <T : Any> preservesTopAnchor(
     previous: ItemSnapshotList<T>,
     current: ItemSnapshotList<T>,
     itemKey: (T) -> Any,
@@ -378,27 +459,35 @@ private fun <T : Any> isPaginationSnapshot(
     //    Paging is now windowed deeper into the feed rather than presenting a refreshed page-1 head.
     if (current.placeholdersBefore > 0) return true
     // 2. Backward placeholder materialization (`PREPEND` while scrolling back toward the top):
-    //    total size is unchanged, `placeholdersBefore` shrank, and the former window-start item
+    //    total size did not shrink, `placeholdersBefore` shrank, and the overlapping loaded anchor
     //    remained at its exact index and key.
     if (previous.placeholdersBefore > 0 &&
         current.placeholdersBefore < previous.placeholdersBefore &&
         current.size >= previous.size
     ) {
-        val anchorIndex = previous.placeholdersBefore
-        val prevAnchor = previous[anchorIndex]
-        val currAnchor = current[anchorIndex]
-        if (prevAnchor != null && currAnchor != null && itemKey(prevAnchor) == itemKey(currAnchor)) {
-            return true
+        val overlapStart = maxOf(previous.placeholdersBefore, current.placeholdersBefore)
+        val overlapEnd =
+            minOf(
+                previous.placeholdersBefore + previous.items.size,
+                current.placeholdersBefore + current.items.size,
+            )
+        if (overlapStart < overlapEnd) {
+            val prevAnchor = previous[overlapStart]
+            val currAnchor = current[overlapStart]
+            if (prevAnchor != null && currAnchor != null && itemKey(prevAnchor) == itemKey(currAnchor)) {
+                return true
+            }
         }
     }
-    // 3. Tail append or tail placeholder materialization: either the total row count or the loaded
-    //    item count grew while the leading item keys at index 0..k stayed identical (tolerating
-    //    mutable metadata updates like viewCount/commentCount from `upsertPosts` during APPEND).
-    val grewAtTail =
-        current.size > previous.size ||
-            (current.size == previous.size && current.items.size > previous.items.size)
-    if (!grewAtTail) return false
-    val headCheckCount = minOf(previous.size, current.size, 3)
+    // 3. Same-or-larger list whose leading loaded item keys at index 0..k are unchanged: covers
+    //    tail appends, tail placeholder materialization, and duplicate-page appends that only
+    //    refresh mutable metadata (viewCount/commentCount/lastActiveText) via `upsertPosts`
+    //    without adding new `feed_positions`. Because index 0's key did not move, `LazyColumn`
+    //    cannot shift away from the top and snapping is both unnecessary and harmful to a
+    //    paginating reader.
+    if (current.size < previous.size || previous.placeholdersBefore > 0) return false
+    val headCheckCount = minOf(previous.items.size, current.items.size, 3)
+    if (headCheckCount == 0) return false
     for (index in 0 until headCheckCount) {
         val prevItem = previous[index] ?: return false
         val currItem = current[index] ?: return false

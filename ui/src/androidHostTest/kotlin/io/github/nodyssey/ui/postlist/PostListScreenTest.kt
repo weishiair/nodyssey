@@ -1809,6 +1809,100 @@ class PostListScreenTest {
         composeRule.onNodeWithText("post 235").assertIsDisplayed()
     }
 
+    /**
+     * Regression for review P2 (third pass): an `APPEND` whose rows already exist in `feed_positions`
+     * adds zero new rows (`size` and loaded count unchanged) while `upsertPosts` updates metadata
+     * such as `viewCount`. That same-size metadata-only snapshot must not yank a scrolled list back
+     * to row 0.
+     */
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `pagination updating only existing post metadata does not snap back to top`() {
+        val pageOne = (200..229).map { feedPost(it.toLong(), "post $it", page = 1) }
+        val metadataUpdatedPageOne =
+            pageOne.mapIndexed { index, post ->
+                if (index == 0) post.copy(summary = post.summary.copy(viewCount = 555)) else post
+            }
+        val refreshGate = CompletableDeferred<Unit>()
+        var mediatorRefreshes = 0
+        var activeSource: PagingSource<Int, FeedPost>? = null
+        var backingRows = pageOne
+        val feedStates = HomeFeedStates()
+        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
+
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val pagingFlow =
+                remember(scope) {
+                    Pager(
+                        config = PagingConfig(pageSize = 30, enablePlaceholders = false),
+                        remoteMediator =
+                        object : RemoteMediator<Int, FeedPost>() {
+                            override suspend fun initialize(): InitializeAction =
+                                InitializeAction.SKIP_INITIAL_REFRESH
+
+                            override suspend fun load(
+                                loadType: LoadType,
+                                state: PagingState<Int, FeedPost>,
+                            ): MediatorResult {
+                                if (loadType == LoadType.REFRESH) {
+                                    mediatorRefreshes++
+                                    refreshGate.await()
+                                }
+                                return MediatorResult.Success(endOfPaginationReached = true)
+                            }
+                        },
+                    ) {
+                        object : PagingSource<Int, FeedPost>() {
+                            override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                            override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> =
+                                LoadResult.Page(data = backingRows, prevKey = null, nextKey = null)
+                        }.also { activeSource = it }
+                    }.flow.cachedIn(scope)
+                }
+            PlazaTheme {
+                PostListScreen(
+                    state = pagedState(),
+                    postsFor = { pagingFlow.collectAsLazyPagingItems() },
+                    feedStates = feedStates,
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("post 200").assertIsDisplayed()
+        val list = composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("post 200"))).onLast()
+        list.performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f) }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { mediatorRefreshes == 1 }
+
+        // Complete mediator refresh with identical rows; coordinator enters SETTLING_MEDIATOR.
+        refreshGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        // Scroll down programmatically (no DragInteraction) and emit a same-size metadata-only
+        // update from a duplicate-page `APPEND` (`upsertPosts` without adding `feed_positions`).
+        list.performScrollToIndex(20)
+        composeRule.onNodeWithText("post 220").assertIsDisplayed()
+        composeRule.runOnIdle {
+            backingRows = metadataUpdatedPageOne
+            activeSource?.invalidate()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(
+                "same-size metadata-only update must not snap back to top, index=${listState.firstVisibleItemIndex}",
+                listState.firstVisibleItemIndex >= 20,
+            )
+        }
+        composeRule.onNodeWithText("post 220").assertIsDisplayed()
+    }
+
     private companion object {
         /** A path the zone actually challenges — deliberately not the exempt home page. */
         const val REFUSED = "https://www.nodeseek.com/page-2?sortBy=replyTime"
