@@ -66,12 +66,16 @@ import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_refresh
 import io.github.nodyssey.ui.resources.imagehost_api_token_label
+import io.github.nodyssey.ui.resources.imagehost_auto_connect
+import io.github.nodyssey.ui.resources.imagehost_auto_connect_hint
+import io.github.nodyssey.ui.resources.imagehost_auto_sync
 import io.github.nodyssey.ui.resources.imagehost_clear_custom_body
 import io.github.nodyssey.ui.resources.imagehost_clear_key
 import io.github.nodyssey.ui.resources.imagehost_clear_key_action
 import io.github.nodyssey.ui.resources.imagehost_clear_key_body
 import io.github.nodyssey.ui.resources.imagehost_clear_key_title
 import io.github.nodyssey.ui.resources.imagehost_connected
+import io.github.nodyssey.ui.resources.imagehost_connecting
 import io.github.nodyssey.ui.resources.imagehost_custom_fields
 import io.github.nodyssey.ui.resources.imagehost_custom_file_field
 import io.github.nodyssey.ui.resources.imagehost_custom_file_field_helper
@@ -97,6 +101,8 @@ import io.github.nodyssey.ui.resources.imagehost_delete_action
 import io.github.nodyssey.ui.resources.imagehost_delete_body
 import io.github.nodyssey.ui.resources.imagehost_delete_title
 import io.github.nodyssey.ui.resources.imagehost_empty
+import io.github.nodyssey.ui.resources.imagehost_error_account_mismatch
+import io.github.nodyssey.ui.resources.imagehost_error_auth_rejected
 import io.github.nodyssey.ui.resources.imagehost_error_cloudflare
 import io.github.nodyssey.ui.resources.imagehost_error_http
 import io.github.nodyssey.ui.resources.imagehost_error_insecure_link
@@ -110,11 +116,14 @@ import io.github.nodyssey.ui.resources.imagehost_hint_easyimage
 import io.github.nodyssey.ui.resources.imagehost_hint_imgbb
 import io.github.nodyssey.ui.resources.imagehost_hint_lsky
 import io.github.nodyssey.ui.resources.imagehost_hint_nodeimage
+import io.github.nodyssey.ui.resources.imagehost_hint_nodeimage_manual
 import io.github.nodyssey.ui.resources.imagehost_hint_smms
 import io.github.nodyssey.ui.resources.imagehost_key_invalid
 import io.github.nodyssey.ui.resources.imagehost_key_label
 import io.github.nodyssey.ui.resources.imagehost_key_replace
 import io.github.nodyssey.ui.resources.imagehost_key_save
+import io.github.nodyssey.ui.resources.imagehost_manual_key
+import io.github.nodyssey.ui.resources.imagehost_manual_key_replace
 import io.github.nodyssey.ui.resources.imagehost_not_connected
 import io.github.nodyssey.ui.resources.imagehost_not_connected_hint
 import io.github.nodyssey.ui.resources.imagehost_open_site
@@ -178,17 +187,32 @@ fun ImageHostRoute(
     onOpenUrl: (String) -> Unit,
     onOpenImages: (urls: List<String>, index: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onSignIn: () -> Unit = {},
+    onVerify: (String) -> Unit = {},
+    onOpenBrowser: ((String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    // No recovery wired: every refusal this screen can raise comes back as an
-    // [AccountMessage.Info] — a host's own wording for a bad key or an unreachable API — so there is
-    // never a [SiteError] to derive a button from. An image host is a different site with a
-    // different session, and NodeSeek's web view cannot clear a wall standing in front of it.
+    // One-tap NodeImage authorization talks to NodeSeek's cAuth endpoint, so a forum sign-in wall
+    // or challenge can surface here as a [SiteError] and offer 去登录 / 去验证 / 在网页中打开;
+    // third-party host errors remain [AccountMessage.Info] with no forum recovery button.
     AccountMessageSnackbar(
         message = state.message,
         snackbarHostState = snackbarHostState,
         onShown = viewModel::consumeMessage,
+        onSignIn = onSignIn,
+        onVerify = onVerify,
+        onOpenBrowser = onOpenBrowser,
+        // On iOS the embedded WKWebView cannot pass NodeSeek's security check and Safari's cookies
+        // never return to the app, so opening nodeseek.com in Safari neither unblocks cAuth nor
+        // yields an API key. Opening nodeimage.com in Safari lets the user finish NodeSeek web auth
+        // there, copy the key, and paste it straight into the expanded manual field here.
+        onOpenExternalBrowser = { openNodeImageInExternalBrowser(viewModel, onOpenUrl) },
+        onRetry = if (state.provider == ImageHostProvider.NODE_IMAGE && state.supportsAutoConnect) {
+            viewModel::connectNodeImage
+        } else {
+            null
+        },
     )
 
     ImageHostScreen(
@@ -200,6 +224,8 @@ fun ImageHostRoute(
         onTokenChange = viewModel::updateToken,
         onCustomChange = viewModel::updateCustom,
         onToggleCustomFields = viewModel::toggleCustomFields,
+        onConnectNodeImage = viewModel::connectNodeImage,
+        onToggleManualKey = viewModel::toggleManualKey,
         onSave = viewModel::save,
         onRequestDisconnect = viewModel::requestDisconnect,
         onDismissDisconnect = viewModel::dismissDisconnect,
@@ -215,6 +241,14 @@ fun ImageHostRoute(
         },
         modifier = modifier,
     )
+}
+
+internal fun openNodeImageInExternalBrowser(
+    viewModel: ImageHostViewModel,
+    onOpenUrl: (String) -> Unit,
+) {
+    viewModel.expandManualKey()
+    onOpenUrl(NodeImageSite.SITE_URL)
 }
 
 /**
@@ -255,6 +289,8 @@ fun ImageHostScreen(
     onOpenSite: () -> Unit,
     onOpenImage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onConnectNodeImage: () -> Unit = {},
+    onToggleManualKey: () -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
     Scaffold(
@@ -291,10 +327,16 @@ fun ImageHostScreen(
                 .padding(SettingsPagePadding),
             verticalArrangement = Arrangement.spacedBy(SettingsItemGap),
         ) {
-            ProviderCard(selected = state.provider, onSelect = onSelectProvider)
+            ProviderCard(
+                selected = state.provider,
+                supportsAutoConnect = state.supportsAutoConnect,
+                onSelect = onSelectProvider,
+            )
 
             ConnectionCard(
                 state = state,
+                onConnectNodeImage = onConnectNodeImage,
+                onToggleManualKey = onToggleManualKey,
                 onSave = onSave,
                 onDisconnect = onRequestDisconnect,
                 onOpenSite = onOpenSite,
@@ -369,6 +411,7 @@ fun ImageHostScreen(
 @Composable
 private fun ProviderCard(
     selected: ImageHostProvider,
+    supportsAutoConnect: Boolean,
     onSelect: (ImageHostProvider) -> Unit,
 ) {
     LayerCard(modifier = Modifier.fillMaxWidth()) {
@@ -406,7 +449,7 @@ private fun ProviderCard(
             }
         }
         Text(
-            text = stringResource(selected.hintRes()),
+            text = stringResource(selected.hintRes(supportsAutoConnect)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -421,12 +464,15 @@ private fun ProviderCard(
 @Composable
 private fun ConnectionCard(
     state: ImageHostUiState,
+    onConnectNodeImage: () -> Unit,
+    onToggleManualKey: () -> Unit,
     onSave: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenSite: () -> Unit,
     fields: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val supportsNodeImageOneTap = state.provider == ImageHostProvider.NODE_IMAGE && state.supportsAutoConnect
     LayerCard(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -452,7 +498,13 @@ private fun ConnectionCard(
                 // no fingerprint says where it points instead of showing an empty line.
                 text = state.credentialMask
                     ?: state.siteUrlInput.takeIf { state.connected && it.isNotBlank() }
-                    ?: stringResource(Res.string.imagehost_not_connected_hint),
+                    ?: stringResource(
+                        if (supportsNodeImageOneTap) {
+                            Res.string.imagehost_auto_connect_hint
+                        } else {
+                            Res.string.imagehost_not_connected_hint
+                        },
+                    ),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = if (state.connected) FontFamily.Monospace else FontFamily.Default,
                 ),
@@ -462,16 +514,93 @@ private fun ConnectionCard(
             StorageBadge(local = true)
         }
 
-        fields()
-
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        if (supportsNodeImageOneTap) {
             if (state.connected) {
-                MediumButton(onClick = onDisconnect, style = MediumButtonStyle.Tonal, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(Res.string.imagehost_clear_key))
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    MediumButton(
+                        onClick = onDisconnect,
+                        enabled = !state.isConnectingNodeImage,
+                        style = MediumButtonStyle.Tonal,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            stringResource(Res.string.imagehost_clear_key),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    MediumButton(
+                        onClick = onConnectNodeImage,
+                        enabled = !state.isConnectingNodeImage,
+                        icon = PlazaIcons.Sync,
+                        busy = state.isConnectingNodeImage,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (state.isConnectingNodeImage) Res.string.imagehost_connecting else Res.string.imagehost_auto_sync,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                MediumButton(
+                    onClick = onConnectNodeImage,
+                    enabled = !state.isConnectingNodeImage,
+                    icon = PlazaIcons.Bolt,
+                    busy = state.isConnectingNodeImage,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (state.isConnectingNodeImage) Res.string.imagehost_connecting else Res.string.imagehost_auto_connect,
+                        ),
+                    )
                 }
             }
-            MediumButton(onClick = onSave, modifier = Modifier.weight(1f)) {
-                Text(stringResource(if (state.connected) Res.string.imagehost_key_replace else Res.string.imagehost_key_save))
+
+            val showManual = state.manualKeyExpanded || state.problem != null || state.tokenInput.isNotBlank()
+            TextButton(onClick = onToggleManualKey) {
+                Text(
+                    stringResource(
+                        if (state.connected) Res.string.imagehost_manual_key_replace else Res.string.imagehost_manual_key,
+                    ),
+                )
+                PlazaIcon(
+                    imageVector = if (showManual) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(start = Spacing.xs)
+                        .size(18.dp),
+                )
+            }
+            AnimatedVisibility(visible = showManual) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    fields()
+                    MediumButton(
+                        onClick = onSave,
+                        enabled = !state.isConnectingNodeImage,
+                        style = MediumButtonStyle.Tonal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(if (state.connected) Res.string.imagehost_key_replace else Res.string.imagehost_key_save))
+                    }
+                }
+            }
+        } else {
+            fields()
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                if (state.connected) {
+                    MediumButton(onClick = onDisconnect, style = MediumButtonStyle.Tonal, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.imagehost_clear_key))
+                    }
+                }
+                MediumButton(onClick = onSave, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(if (state.connected) Res.string.imagehost_key_replace else Res.string.imagehost_key_save))
+                }
             }
         }
         // For the two hosted services this opens their own site; for a self-hosted one it opens
@@ -845,12 +974,21 @@ internal fun ImageHostProvider.shortNameRes(): StringResource = when (this) {
     ImageHostProvider.IMGBB -> Res.string.imagehost_short_imgbb
     ImageHostProvider.CUSTOM -> Res.string.imagehost_short_custom
 }
-private fun ImageHostProvider.hintRes(): StringResource = when (this) {
-    ImageHostProvider.NODE_IMAGE -> Res.string.imagehost_hint_nodeimage
+private fun ImageHostProvider.hintRes(supportsAutoConnect: Boolean): StringResource = when (this) {
+    ImageHostProvider.NODE_IMAGE -> if (supportsAutoConnect) {
+        Res.string.imagehost_hint_nodeimage
+    } else {
+        Res.string.imagehost_hint_nodeimage_manual
+    }
+
     ImageHostProvider.LSKY_PRO -> Res.string.imagehost_hint_lsky
+
     ImageHostProvider.EASY_IMAGE -> Res.string.imagehost_hint_easyimage
+
     ImageHostProvider.SMMS -> Res.string.imagehost_hint_smms
+
     ImageHostProvider.IMGBB -> Res.string.imagehost_hint_imgbb
+
     ImageHostProvider.CUSTOM -> Res.string.imagehost_hint_custom
 }
 
@@ -883,6 +1021,8 @@ internal fun ImageHostError.messageRes(): StringResource = when (this) {
     ImageHostError.Network -> Res.string.status_network_title
     ImageHostError.Unparsable -> Res.string.imagehost_error_unparsable
     ImageHostError.InsecureLink -> Res.string.imagehost_error_insecure_link
+    ImageHostError.AuthorizationRejected -> Res.string.imagehost_error_auth_rejected
+    ImageHostError.AccountMismatch -> Res.string.imagehost_error_account_mismatch
 }
 
 /** `1536` → `1.5 KB`. Binary units, because that is what these hosts report their own sizes in. */

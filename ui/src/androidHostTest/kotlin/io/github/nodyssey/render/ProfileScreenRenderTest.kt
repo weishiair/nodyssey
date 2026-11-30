@@ -43,7 +43,7 @@ class ProfileScreenRenderTest {
         PlazaTheme(darkTheme = darkTheme) {
             ProfileScreen(
                 state = state,
-                destinations = ProfileDestinations(accounts = {}),
+                destinations = ProfileDestinations(accounts = {}, vpsCalculator = {}),
                 onSignIn = {},
                 onRetry = {},
                 onOpenWebsite = {},

@@ -98,6 +98,7 @@ import io.github.nodyssey.ui.resources.accounts_switch
 import io.github.nodyssey.ui.resources.accounts_title
 import io.github.nodyssey.ui.resources.assets_signed_in
 import io.github.nodyssey.ui.resources.assets_signing_in
+import io.github.nodyssey.ui.resources.imagehost_title
 import io.github.nodyssey.ui.resources.lottery_title
 import io.github.nodyssey.ui.resources.lottery_unread_results
 import io.github.nodyssey.ui.resources.mail_title
@@ -811,8 +812,9 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
                 ProfileTile(Res.string.profile_tile_block, PlazaIcons.Block, destinations.blockList),
                 ProfileTile(Res.string.profile_tile_invite, PlazaIcons.ConfirmationNumber, destinations.invite),
                 ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
-                ProfileTile(Res.string.profile_tile_about_community, PlazaIcons.Forum, destinations.aboutCommunity),
                 destinations.vpsCalculator?.let { ProfileTile(Res.string.profile_tile_vps_calculator, PlazaIcons.Calculate, it) },
+                ProfileTile(Res.string.imagehost_title, PlazaIcons.CloudUpload, destinations.imageHost),
+                ProfileTile(Res.string.profile_tile_about_community, PlazaIcons.Forum, destinations.aboutCommunity),
             ),
         ),
         ProfileSection(

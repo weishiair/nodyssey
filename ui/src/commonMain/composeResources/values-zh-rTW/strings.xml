@@ -1253,7 +1253,8 @@
     <string name="imagehost_short_imgbb">imgbb</string>
     <string name="imagehost_short_custom">自訂圖床</string>
 
-    <string name="imagehost_hint_nodeimage">網頁版編輯器用的那家。金鑰在 nodeimage.com 右上角「API」頁面複製</string>
+    <string name="imagehost_hint_nodeimage">網頁版編輯器用的那家。支援用目前論壇帳號一鍵連線，也可手動貼上 nodeimage.com 的 API Key</string>
+    <string name="imagehost_hint_nodeimage_manual">網頁版編輯器用的那家。金鑰在 nodeimage.com 右上角「API」頁面複製</string>
     <string name="imagehost_hint_lsky">填自己架的站台位址，權杖在蘭空後台「設定 › 介面」產生</string>
     <string name="imagehost_hint_easyimage">填自己架的站台位址，並在後台「圖床安全 › 進階設定」裡開啟 API 上傳。這家只有上傳介面，看不了已上傳清單</string>
     <string name="imagehost_hint_smms">在 sm.ms 登入後於「Dashboard › API Token」產生</string>
@@ -1294,6 +1295,13 @@
     <string name="imagehost_key_save">儲存並連線</string>
     <string name="imagehost_key_replace">儲存</string>
     <string name="imagehost_key_saved">已儲存</string>
+    <string name="imagehost_auto_connect">一鍵連線 NodeImage</string>
+    <string name="imagehost_auto_sync">同步金鑰</string>
+    <string name="imagehost_connecting">正在連線…</string>
+    <string name="imagehost_connected_notice">已連線 NodeImage</string>
+    <string name="imagehost_auto_connect_hint">使用目前論壇帳號授權並同步金鑰，僅儲存在本機</string>
+    <string name="imagehost_manual_key">手動填寫 API Key</string>
+    <string name="imagehost_manual_key_replace">手動更換 API Key</string>
     <string name="imagehost_key_cleared">已中斷連線</string>
     <string name="imagehost_key_not_stored">沒儲存成功：本機的金鑰庫拒絕寫入，金鑰沒有存下來</string>
     <string name="imagehost_clear_key">中斷</string>
@@ -1318,6 +1326,9 @@
     <string name="imagehost_error_unsupported">這個圖床只提供上傳介面，圖片清單和刪除要到它自己的網頁上操作</string>
     <string name="imagehost_error_unparsable">看不懂圖床的回傳內容，自訂圖床請檢查「取值路徑」是否填對</string>
     <string name="imagehost_error_insecure_link">圖床給的是 http 連結，表情只收 https 連結</string>
+    <string name="imagehost_error_auth_rejected">NodeImage 未接受本次授權，請確認論壇已登入後重試</string>
+    <string name="imagehost_error_account_mismatch">NodeImage 授權帳號與目前論壇帳號不一致，請重新登入後重試</string>
+    <string name="imagehost_error_account_changed">目前登入帳號已變更，請重新連線</string>
 
     <string name="composer_upload_not_configured">尚未連線圖床，請到 我的 › 帳號設定 › 圖床 選一個並填好金鑰</string>
     <string name="composer_upload_invalid_key">圖床金鑰無效，請到 帳號設定 › 圖床 重新填寫</string>

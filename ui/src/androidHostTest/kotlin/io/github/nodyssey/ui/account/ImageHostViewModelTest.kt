@@ -1,5 +1,10 @@
 package io.github.nodyssey.ui.account
 
+import io.github.nodyssey.core.NodeImageSite
+import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.Site
+import io.github.nodyssey.data.ProfileRepository
+import io.github.nodyssey.data.UserProfile
 import io.github.nodyssey.data.imagehost.ConfigProblem
 import io.github.nodyssey.data.imagehost.CustomHostFields
 import io.github.nodyssey.data.imagehost.HostedImage
@@ -9,18 +14,29 @@ import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostUpload
+import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.imagehost_connected_notice
+import io.github.nodyssey.ui.resources.imagehost_error_account_changed
+import io.github.nodyssey.ui.resources.imagehost_error_account_mismatch
 import io.github.nodyssey.ui.resources.imagehost_key_not_stored
+import io.github.plaza.core.net.SessionCookieStore
+import io.github.plaza.core.net.SessionCookies
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -268,6 +284,268 @@ class ImageHostViewModelTest {
         assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
     }
 
+    @Test
+    fun `an aborted site-url edit when the key store refuses is reported rather than announced as saved`() =
+        runTest(dispatcher) {
+            repository.store(
+                ImageHostConfig(ImageHostProvider.LSKY_PRO, siteUrl = "https://old.example.com", token = OTHER_KEY),
+            )
+            repository.select(ImageHostProvider.LSKY_PRO)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.updateSiteUrl("https://new.example.com")
+            viewModel.save()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue("existing working host must remain connected", state.connected)
+            assertEquals("1|ls……imal", state.credentialMask)
+            assertEquals(
+                "https://old.example.com",
+                repository.config(ImageHostProvider.LSKY_PRO).first().siteUrl,
+            )
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
+    @Test
+    fun `an aborted custom host edit when the key store refuses is reported rather than announced as saved`() =
+        runTest(dispatcher) {
+            repository.store(
+                ImageHostConfig(
+                    provider = ImageHostProvider.CUSTOM,
+                    siteUrl = "https://old.example.com/upload",
+                    custom = CustomHostFields(fileField = "file", headerValue = "secret", urlPath = "data.url"),
+                ),
+            )
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.updateCustom { it.copy(urlPath = "data.link") }
+            viewModel.save()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue(state.connected)
+            assertEquals("data.url", repository.config(ImageHostProvider.CUSTOM).first().custom.urlPath)
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
+    @Test
+    fun `iOS security check external recovery opens NodeImage site and expands manual key entry`() =
+        runTest(dispatcher) {
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+            var openedUrl: String? = null
+
+            assertFalse(viewModel.uiState.value.manualKeyExpanded)
+            openNodeImageInExternalBrowser(viewModel) { openedUrl = it }
+            assertEquals(NodeImageSite.SITE_URL, openedUrl)
+            assertTrue(viewModel.uiState.value.manualKeyExpanded)
+
+            openNodeImageInExternalBrowser(viewModel) { openedUrl = it }
+            assertTrue("repeated external recovery must keep manual key expanded", viewModel.uiState.value.manualKeyExpanded)
+        }
+
+    @Test
+    fun `one-tap NodeImage connect stores masked credential, loads images and announces success`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        repository.autoConnectKey = KEY
+        repository.images = listOf(item("abc"))
+        val session = fakeSession(signedIn = true)
+        val profile = fakeProfile(uid = 42L)
+        val viewModel = ImageHostViewModel(repository, session, profile, Site.NODESEEK)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.supportsAutoConnect)
+        viewModel.toggleManualKey()
+        assertTrue(viewModel.uiState.value.manualKeyExpanded)
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(42L, repository.lastExpectedUid)
+        assertTrue(state.connected)
+        assertFalse(state.isConnectingNodeImage)
+        assertFalse(state.manualKeyExpanded)
+        assertEquals("0123……cdef", state.credentialMask)
+        assertFalse(state.toString().contains(KEY))
+        assertEquals(1, state.images.size)
+        assertEquals(AccountMessage.Info(Res.string.imagehost_connected_notice), state.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect asks to sign in when forum session is signed out`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = false), fakeProfile(uid = null), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(0, repository.autoConnectCalls)
+        assertEquals(AccountMessage.Failure(SiteError.LoginRequired), viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect forwards Cloudflare challenge and account mismatch errors`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val challenge = SiteError.Cloudflare("https://www.nodeseek.com/connect?target=NodeImage")
+        repository.autoConnectFailure = SiteException(challenge)
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = true), fakeProfile(uid = 42L), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(AccountMessage.Failure(challenge), viewModel.uiState.value.message)
+        assertFalse(viewModel.uiState.value.isConnectingNodeImage)
+
+        repository.autoConnectFailure = ImageHostException(ImageHostError.AccountMismatch)
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(AccountMessage.Info(Res.string.imagehost_error_account_mismatch), viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect aborts if forum session changes mid-flight`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val session = fakeSession(signedIn = true)
+        repository.onBeforeAutoConnectCheck = { session.beginAccountChange() }
+        val viewModel = ImageHostViewModel(repository, session, fakeProfile(uid = 42L), Site.NODESEEK)
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.connected)
+        assertEquals(AccountMessage.Info(Res.string.imagehost_error_account_changed), viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect is disabled on DeepFlood and ignores direct connect calls`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        val viewModel = ImageHostViewModel(repository, fakeSession(signedIn = true), fakeProfile(uid = 42L), Site.DEEPFLOOD)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.supportsAutoConnect)
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(0, repository.autoConnectCalls)
+        assertFalse(viewModel.uiState.value.connected)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect resolves current forum uid when selfUid is not yet cached`() = runTest(dispatcher) {
+        repository.autoConnectSupported = true
+        repository.autoConnectKey = KEY
+        val viewModel = ImageHostViewModel(
+            repository = repository,
+            sessionRepository = fakeSession(signedIn = true),
+            profileRepository = fakeProfile(uid = null, loadedUid = 99L),
+            site = Site.NODESEEK,
+        )
+        advanceUntilIdle()
+
+        viewModel.connectNodeImage()
+        advanceUntilIdle()
+
+        assertEquals(99L, repository.lastExpectedUid)
+        assertTrue(viewModel.uiState.value.connected)
+    }
+
+    @Test
+    fun `one-tap NodeImage connect clears stale delete confirmation, ignores delete while syncing and clears stale images`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val oldImage = item("old")
+            val newImage = item("new")
+            repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+            repository.images = listOf(oldImage)
+            repository.autoConnectSupported = true
+            repository.onBeforeAutoConnectCheck = { gate.await() }
+            val viewModel = ImageHostViewModel(
+                repository = repository,
+                sessionRepository = fakeSession(signedIn = true),
+                profileRepository = fakeProfile(uid = 42L),
+                site = Site.NODESEEK,
+            )
+            advanceUntilIdle()
+
+            viewModel.requestDelete(oldImage)
+            assertEquals(oldImage, viewModel.uiState.value.deleting)
+
+            repository.images = listOf(newImage)
+            viewModel.connectNodeImage()
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.isConnectingNodeImage)
+            assertNull(viewModel.uiState.value.deleting)
+            viewModel.requestDelete(oldImage)
+            assertNull(viewModel.uiState.value.deleting)
+            viewModel.confirmDelete()
+            assertTrue(repository.deleted.isEmpty())
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.deleting)
+            assertEquals(listOf(newImage), viewModel.uiState.value.images)
+            assertTrue(repository.deleted.isEmpty())
+        }
+
+    @Test
+    fun `a refusing key store during NodeImage sync keeps the previous working key and images intact`() =
+        runTest(dispatcher) {
+            val rotatedKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+            val existingImage = item("kept")
+            repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+            repository.images = listOf(existingImage)
+            repository.autoConnectSupported = true
+            repository.autoConnectKey = rotatedKey
+            val viewModel = ImageHostViewModel(
+                repository = repository,
+                sessionRepository = fakeSession(signedIn = true),
+                profileRepository = fakeProfile(uid = 42L),
+                site = Site.NODESEEK,
+            )
+            advanceUntilIdle()
+
+            repository.keyStoreRefuses = true
+            viewModel.connectNodeImage()
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue("existing working key must remain connected", state.connected)
+            assertEquals("0123……cdef", state.credentialMask)
+            assertEquals(listOf(existingImage), state.images)
+            assertEquals(KEY, repository.config(ImageHostProvider.NODE_IMAGE).first().token)
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), state.message)
+        }
+
+    private fun fakeSession(signedIn: Boolean): SessionRepository {
+        val store = object : SessionCookieStore {
+            override fun cookieHeader(url: String): String? = if (signedIn) "session=abc" else null
+            override fun setCookie(url: String, cookie: String) = Unit
+            override suspend fun removeAll() = Unit
+            override fun flush() = Unit
+        }
+        return SessionRepository(SessionCookies(NodeSeekSite.configFor(Site.NODESEEK), store))
+    }
+
+    private fun fakeProfile(uid: Long?, loadedUid: Long? = uid): ProfileRepository = object : ProfileRepository {
+        override val selfUid: StateFlow<Long?> = MutableStateFlow(uid)
+        override suspend fun profile(refresh: Boolean): UserProfile =
+            UserProfile(uid = loadedUid ?: error("no profile"), name = "reader", avatarUrl = "")
+        override suspend fun profile(uid: Long): UserProfile = throw UnsupportedOperationException()
+    }
+
     private fun item(id: String) = HostedImage(
         id = id,
         fileName = "$id.webp",
@@ -285,12 +563,34 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     var images: List<HostedImage> = emptyList()
     var failure: ImageHostException? = null
+    var autoConnectSupported = false
+    var autoConnectKey: String = KEY
+    var autoConnectFailure: Throwable? = null
+    var autoConnectCalls = 0
+    var lastExpectedUid: Long? = null
+    var onBeforeAutoConnectCheck: (suspend () -> Unit)? = null
 
     /** A device whose Keystore turns every write down. See [save]. */
     var keyStoreRefuses = false
     val deleted = mutableListOf<String>()
     val saved = mutableListOf<ImageHostConfig>()
     var imagesCalls = 0
+
+    override val supportsNodeImageAutoConnect: Boolean get() = autoConnectSupported
+
+    override suspend fun connectNodeImage(expectedUid: Long?, checkCurrent: () -> Unit): ImageHostConfig {
+        autoConnectCalls++
+        lastExpectedUid = expectedUid
+        autoConnectFailure?.let { throw it }
+        onBeforeAutoConnectCheck?.invoke()
+        checkCurrent()
+        val config = ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = autoConnectKey)
+        save(config)
+        if (config(ImageHostProvider.NODE_IMAGE).first().secret == config.secret.trim()) {
+            select(ImageHostProvider.NODE_IMAGE)
+        }
+        return config
+    }
 
     /** Seeds a host as if it had been configured on a previous visit. */
     fun store(config: ImageHostConfig) {
@@ -310,16 +610,11 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     override suspend fun save(config: ImageHostConfig) {
         saved += config
-        // A platform key store that refuses to encrypt keeps nothing rather than storing the
-        // credential in the clear, which is what `DataStoreImageHostSettings.putSecret` does with a
-        // null from the cipher. The screen has no other way of hearing about it.
-        store(
-            if (keyStoreRefuses) {
-                config.copy(token = "", custom = config.custom.copy(headerValue = "", formFields = ""))
-            } else {
-                config
-            },
-        )
+        // Mirrors `DataStoreImageHostSettings.save`: when the key store refuses to encrypt a
+        // non-blank secret, the write is aborted so an empty store stays empty while an already
+        // stored working credential survives untouched.
+        if (keyStoreRefuses && config.secret.isNotBlank()) return
+        store(config)
     }
 
     /**

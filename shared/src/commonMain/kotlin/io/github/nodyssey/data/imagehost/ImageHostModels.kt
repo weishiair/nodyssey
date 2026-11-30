@@ -88,6 +88,18 @@ sealed interface ImageHostError {
      * not keep — see `isStickerLink`. Only the sticker upload raises it.
      */
     data object InsecureLink : ImageHostError
+
+    /**
+     * One-tap NodeImage authorization was refused by the host or the forum did not return a usable
+     * grant. The recovery is re-trying after confirming forum sign-in, or pasting a key by hand.
+     */
+    data object AuthorizationRejected : ImageHostError
+
+    /**
+     * NodeImage authorized a different user id than the forum account currently signed in here.
+     * Refusing to save keeps one account's image host key from silently overwriting another's.
+     */
+    data object AccountMismatch : ImageHostError
 }
 
 class ImageHostException(

@@ -36,6 +36,7 @@ data class ProfileDestinations(
     val friends: () -> Unit = {},
     val blockList: () -> Unit = {},
     val mail: () -> Unit = {},
+    val imageHost: () -> Unit = {},
     val aboutCommunity: () -> Unit = {},
     // 设置与其他
     val accountSettings: () -> Unit = {},

@@ -20,8 +20,19 @@ class DefaultImageHostRepository(
     private val settings: ImageHostSettings,
     http: HttpTransport,
     private val dispatchers: AppDispatchers,
+    forumAuthorizationHttp: HttpTransport? = null,
+    createNodeImageAuthSession: (suspend () -> NodeImageAuthSession)? = null,
 ) : ImageHostRepository,
     ImageHostSettings by settings {
+
+    private val nodeImageAuthorization: NodeImageAuthorization? =
+        if (forumAuthorizationHttp != null && createNodeImageAuthSession != null) {
+            NodeImageAuthorization(forumAuthorizationHttp, createNodeImageAuthSession)
+        } else {
+            null
+        }
+
+    override val supportsNodeImageAutoConnect: Boolean get() = nodeImageAuthorization != null
 
     /**
      * One client per protocol, built once.
@@ -43,6 +54,28 @@ class DefaultImageHostRepository(
 
     override val current: Flow<ImageHostConfig> =
         settings.selected.flatMapLatest { provider -> settings.config(provider) }
+
+    override suspend fun connectNodeImage(
+        expectedUid: Long?,
+        checkCurrent: () -> Unit,
+    ): ImageHostConfig {
+        val authorization = nodeImageAuthorization
+            ?: throw ImageHostException(ImageHostError.Unsupported)
+        val apiKey = withContext(dispatchers.io) {
+            authorization.fetchApiKey(expectedUid = expectedUid, checkCurrent = checkCurrent)
+        }
+        checkCurrent()
+        val config = ImageHostConfig(provider = ImageHostProvider.NODE_IMAGE, token = apiKey)
+        settings.save(config)
+        // Only switch the active host if the new credential actually persisted (for example, a
+        // refusing Android Keystore leaves existing credentials untouched rather than overwriting
+        // them with blank).
+        val persisted = settings.config(ImageHostProvider.NODE_IMAGE).first()
+        if (persisted.secret == config.secret.trim()) {
+            settings.select(ImageHostProvider.NODE_IMAGE)
+        }
+        return config
+    }
 
     override suspend fun upload(
         upload: ImageHostUpload,

@@ -226,6 +226,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 friends = { openWebUrl(NodeSeekSite.BASE_URL + NodeSeekSite.FRIENDS_PATH) },
                 blockList = { backStack.add(AccountBlockListKey()) },
                 mail = { backStack.add(MailInboxKey) },
+                imageHost = { backStack.add(ImageHostKey) },
                 aboutCommunity = { backStack.add(AboutCommunityKey) },
                 vpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
                 accountSettings = { backStack.add(AccountSettingsKey) },

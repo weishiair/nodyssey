@@ -167,6 +167,36 @@ fun appleUrlSession(
 }
 
 /**
+ * A fresh, in-memory session with its own isolated cookie jar and no disk cache, used for
+ * short-lived third-party authorization exchanges (such as NodeImage cAuth verification) so that
+ * cookies never touch [NSHTTPCookieStorage.sharedHTTPCookieStorage]. Callers must invalidate the
+ * returned session when the exchange completes.
+ */
+fun appleEphemeralUrlSession(
+    userAgent: String,
+    acceptLanguage: String,
+    timeoutSeconds: Double = 20.0,
+    proxy: ProxyRoute? = null,
+    followRedirects: Boolean = false,
+): NSURLSession {
+    val configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration
+    configuration.URLCache = null
+    configuration.HTTPShouldSetCookies = true
+    configuration.timeoutIntervalForRequest = timeoutSeconds
+    configuration.HTTPAdditionalHeaders =
+        buildMap<Any?, Any?> {
+            put("User-Agent", userAgent)
+            put("Accept-Language", acceptLanguage)
+        }
+    proxy?.let { configuration.connectionProxyDictionary = it.connectionProxyDictionary() }
+    return NSURLSession.sessionWithConfiguration(
+        configuration,
+        delegate = ForumSessionDelegate(proxyCredential = proxy?.credential(), followRedirects = followRedirects),
+        delegateQueue = null,
+    )
+}
+
+/**
  * Drops `Referer` once a redirect has carried a request to another host, answers a proxy that asks
  * for a password, and counts an upload's bytes out.
  *
