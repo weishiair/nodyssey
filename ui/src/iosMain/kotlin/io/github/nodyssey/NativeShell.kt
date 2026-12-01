@@ -1383,7 +1383,7 @@ private class NativeShell(
         if (clipboardOffer != offer) return
         clipboardOffer = null
         if (open) {
-            stacks.getValue(selectedTab).add(PostDetailKey(offer.postId, page = offer.page))
+            stacks.getValue(selectedTab).add(PostDetailKey(offer.postId, floor = offer.floor, page = offer.page))
         }
     }
 

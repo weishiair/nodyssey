@@ -99,6 +99,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 backStack.openFromList(key, MailDetailKey(mail.mailboxId, mail.id), isListDetailExpanded())
             },
             onCompose = { generation, mailboxId -> backStack.add(MailComposeKey(generation, mailboxId)) },
+            onOpenDrafts = { generation -> backStack.add(MailDraftsKey(generation)) },
             onOpenWebsite = openExternalUrl,
             session = container.sessionRepository,
             userAgent = container.userAgent,
@@ -207,7 +208,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { postId, floor ->
-                backStack.add(PostDetailKey(postId, floor = floor?.toString()))
+                backStack.add(PostDetailKey(postId, floor = floor?.let { "#$it" }))
             },
             onUserClick = openSpace,
             onOpenBrowser = openWebUrl,

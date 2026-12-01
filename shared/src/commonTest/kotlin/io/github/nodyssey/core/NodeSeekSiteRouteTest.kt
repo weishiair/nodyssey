@@ -11,8 +11,22 @@ class NodeSeekSiteRouteTest {
 
     @Test fun post() {
         assertEquals(
-            NodeSeekSite.InternalRoute.Post(832584L, 2),
+            NodeSeekSite.InternalRoute.Post(832584L, 2, "#12"),
             NodeSeekSite.parseInternalRoute("https://www.nodeseek.com/post-832584-2/?source=share#12"),
+        )
+    }
+
+    @Test fun `post anchors carry a normalized nonnegative floor`() {
+        val post = "https://www.nodeseek.com/post-1094756-3"
+        for ((fragment, floor) in listOf("#24" to "#24", "#024" to "#24", "#0" to "#0", "#top" to null, "#-1" to null)) {
+            assertEquals(NodeSeekSite.InternalRoute.Post(1094756, 3, floor), NodeSeekSite.parseInternalRoute(post + fragment), fragment)
+        }
+    }
+
+    @Test fun `an encoded post anchor survives a jump link`() {
+        assertEquals(
+            NodeSeekSite.InternalRoute.Post(1094756, 3, "#24"),
+            NodeSeekSite.parseInternalRoute("https://www.nodeseek.com/jump?to=https%3A%2F%2Fwww.nodeseek.com%2Fpost-1094756-3%2324"),
         )
     }
 
