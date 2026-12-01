@@ -48,6 +48,8 @@ internal val NavKeySavedStateConfiguration =
                     subclass(AboutAppKey::class)
                     subclass(AboutCommunityKey::class)
                     subclass(VpsCalculatorKey::class)
+                    subclass(ServerProbeKey::class)
+                    subclass(ServerProbeNodeKey::class)
                     subclass(PrivacyKey::class)
                     subclass(ChangelogKey::class)
                     subclass(HelpKey::class)

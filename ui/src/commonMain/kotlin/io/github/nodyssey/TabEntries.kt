@@ -229,6 +229,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 imageHost = { backStack.add(ImageHostKey) },
                 aboutCommunity = { backStack.add(AboutCommunityKey) },
                 vpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
+                serverProbe = if (container.probeRepository != null) ({ backStack.add(ServerProbeKey) }) else null,
                 accountSettings = { backStack.add(AccountSettingsKey) },
                 notificationSettings = { backStack.add(NotificationSettingsKey) },
                 themeSettings = { backStack.add(ThemeSettingsKey) },

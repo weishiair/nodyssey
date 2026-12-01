@@ -1,0 +1,29 @@
+{
+  "metrics": [],
+  "ping": [
+    {
+      "task_id": 12,
+      "ts": 1794290040,
+      "latency": null,
+      "loss": 100
+    },
+    {
+      "task_id": 12,
+      "ts": 1794289980,
+      "latency": 37
+    },
+    {
+      "task_id": 14,
+      "ts": 1794290040,
+      "latency": 0
+    }
+  ],
+  "probes": {
+    "12": "Tokyo",
+    "14": "Singapore"
+  },
+  "loss": {
+    "12": 35.5
+  },
+  "step": 60
+}

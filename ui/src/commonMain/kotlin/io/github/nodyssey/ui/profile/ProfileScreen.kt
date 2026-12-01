@@ -103,6 +103,7 @@ import io.github.nodyssey.ui.resources.lottery_title
 import io.github.nodyssey.ui.resources.lottery_unread_results
 import io.github.nodyssey.ui.resources.mail_title
 import io.github.nodyssey.ui.resources.mail_unread
+import io.github.nodyssey.ui.resources.probe_title
 import io.github.nodyssey.ui.resources.profile_attendance_board
 import io.github.nodyssey.ui.resources.profile_attendance_checking
 import io.github.nodyssey.ui.resources.profile_attendance_done
@@ -814,6 +815,7 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
                 ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
                 destinations.vpsCalculator?.let { ProfileTile(Res.string.profile_tile_vps_calculator, PlazaIcons.Calculate, it) },
                 ProfileTile(Res.string.imagehost_title, PlazaIcons.CloudUpload, destinations.imageHost),
+                destinations.serverProbe?.let { ProfileTile(Res.string.probe_title, PlazaIcons.Dns, it) },
                 ProfileTile(Res.string.profile_tile_about_community, PlazaIcons.Forum, destinations.aboutCommunity),
             ),
         ),
@@ -1003,7 +1005,7 @@ private fun SignedOutProfile(
         // The four tools 9f draws, then 社区工具 itself: that page also holds 友站, 关于社区 and
         // 邀请好友, which a guest used to reach through it and still should.
         ProfileGridCard(
-            listOf(
+            listOfNotNull(
                 ProfileTile(Res.string.profile_tile_award, PlazaIcons.MenuBook, destinations.award),
                 ProfileTile(Res.string.profile_tile_ruling, PlazaIcons.Gavel, destinations.ruling),
                 ProfileTile(Res.string.lottery_title, PlazaIcons.Alarm, destinations.lotteryAssistant, hasUnreadLotteryResults),
@@ -1015,6 +1017,7 @@ private fun SignedOutProfile(
                 ),
                 ProfileTile(Res.string.profile_tools, PlazaIcons.DashboardCustomize, destinations.tools),
                 ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
+                destinations.serverProbe?.let { ProfileTile(Res.string.probe_title, PlazaIcons.Dns, it) },
             ),
         )
     }
