@@ -126,11 +126,13 @@ import io.github.nodyssey.ui.common.arm
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
+import io.github.nodyssey.ui.common.isRefreshIdle
 import io.github.nodyssey.ui.common.labelRes
 import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
+import io.github.nodyssey.ui.common.refreshError
 import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
@@ -939,21 +941,20 @@ private fun BoardFeed(
             itemKey = { it.summary.postId },
             coordinator = refreshCoordinator,
         )
-    val refreshState = posts.loadState.refresh
-    val appendState = posts.loadState.append
-    val showSkeleton = posts.itemCount == 0 && refreshState is LoadState.Loading
+    val loadStates = posts.loadState
+    val refreshError = loadStates.refreshError
+    val appendState = loadStates.append
+    val noPosts = posts.itemCount == 0
     // 综合 is the front page rather than a board, so it is the one place "read something else"
     // cannot point at.
     val elsewhere = onBrowseElsewhere.takeIf { board.slug != null }
 
     // Replace the loading placeholder as soon as rows arrive, without composing two overlapping feeds.
     when {
-        showSkeleton -> FeedSkeleton()
-
         // An error only takes over the screen when there is nothing cached to show. With
         // rows on screen the failure is not worth losing the content over.
-        posts.itemCount == 0 && refreshState is LoadState.Error -> {
-            val error = refreshState.error.toSiteError()
+        noPosts && refreshError != null -> {
+            val error = refreshError.toSiteError()
             val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
@@ -975,8 +976,11 @@ private fun BoardFeed(
             )
         }
 
-        posts.itemCount == 0 && refreshState is LoadState.NotLoading ->
+        // Paging can report an idle remote refresh while Room is still loading the board.
+        noPosts && loadStates.isRefreshIdle ->
             EmptyFeedState(onBrowseElsewhere = elsewhere)
+
+        noPosts -> FeedSkeleton()
 
         else -> {
             // The rows carry their author's face, and one HTML page hands over fifty
@@ -993,7 +997,7 @@ private fun BoardFeed(
             )
             val pressHaptics = rememberPlatformHaptics()
             AdaptivePullToRefreshBox(
-                isRefreshing = refreshState is LoadState.Loading,
+                isRefreshing = loadStates.refresh is LoadState.Loading,
                 onRefresh = {
                     pressHaptics.refreshTriggered()
                     refreshPosts()
