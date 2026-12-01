@@ -98,35 +98,56 @@ class ProbeChartLinksTest {
         val downsampled = (0..5).map { i -> ProbeLatencyRecord(i * 180_000L, 100 + i) }
         assertEquals(180_000L, effectiveSeriesIntervalMillis(downsampled, reportedIntervalMillis = 60_000L))
 
-        // Short-period 10s Komari series keeps its 10s link interval so a 70s gap breaks cleanly.
-        val shortPeriod = listOf(
+        // Sparse 2-point and 3-point short-period 10s Komari series still trust upstream 10s cadence and break 70s/80s gaps.
+        val sparseThree = listOf(
             ProbeLatencyRecord(0L, 20),
             ProbeLatencyRecord(10_000L, 21),
             ProbeLatencyRecord(80_000L, 24),
-            ProbeLatencyRecord(90_000L, 25),
         )
-        val linkInterval = seriesLinkIntervalMillis(shortPeriod, reportedIntervalMillis = 10_000L)
-        assertEquals(10_000L, linkInterval)
-        val links = probeChartLinks(shortPeriod.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, linkInterval)
-        assertEquals(listOf(false, true, false), links.map { it.acrossGap })
+        val threeInterval = seriesLinkIntervalMillis(sparseThree, reportedIntervalMillis = 10_000L)
+        assertEquals(10_000L, threeInterval)
+        assertEquals(
+            listOf(false, true),
+            probeChartLinks(sparseThree.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, threeInterval).map { it.acrossGap },
+        )
+        val sparseTwo = listOf(ProbeLatencyRecord(0L, 20), ProbeLatencyRecord(80_000L, 24))
+        val twoInterval = seriesLinkIntervalMillis(sparseTwo, reportedIntervalMillis = 10_000L)
+        assertEquals(10_000L, twoInterval)
+        assertEquals(
+            listOf(true),
+            probeChartLinks(sparseTwo.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, twoInterval).map { it.acrossGap },
+        )
     }
 
     @Test
-    fun `deriveLatenciesFromHistory prefers upstream window lossPercent and e-ink palette covers 8 distinct styles`() {
-        val history = listOf(
-            ProbeLatencyHistory(
-                targetId = 12L,
-                name = "Tokyo",
-                records = listOf(ProbeLatencyRecord(60_000L, 37), ProbeLatencyRecord(120_000L, null)),
-                intervalMillis = 60_000L,
-                lossPercent = 35.5,
-            ),
+    fun `deriveLatenciesFromHistory omits loss when absent, disambiguates case-insensitive duplicates, and e-ink has 8 unique markers`() {
+        val withServerLoss = ProbeLatencyHistory(
+            targetId = 12L,
+            name = "Tokyo",
+            records = listOf(ProbeLatencyRecord(60_000L, 37), ProbeLatencyRecord(120_000L, null)),
+            intervalMillis = 60_000L,
+            lossPercent = 35.5,
         )
-        val derived = deriveLatenciesFromHistory(history).single()
-        assertNull(derived.milliseconds)
-        assertEquals(35.5, derived.lossPercent)
+        val withoutServerLoss = ProbeLatencyHistory(
+            targetId = 1L,
+            name = "CT",
+            records = listOf(ProbeLatencyRecord(60_000L, 42)),
+            intervalMillis = null,
+            lossPercent = null,
+        )
+        val derived = deriveLatenciesFromHistory(listOf(withServerLoss, withoutServerLoss))
+        assertNull(derived[0].milliseconds)
+        assertEquals(35.5, derived[0].lossPercent)
+        assertEquals(42, derived[1].milliseconds)
+        assertNull(derived[1].lossPercent)
 
-        val styles = (0 until 8).map(::probeEinkSeriesStyle).toSet()
-        assertEquals(8, styles.size)
+        val dupes = duplicateTargetNameKeys(listOf("Tokyo", "tokyo", "Singapore"))
+        assertEquals("Tokyo #1", disambiguatedTargetName("Tokyo", 1L, dupes))
+        assertEquals("tokyo #2", disambiguatedTargetName("tokyo", 2L, dupes))
+        assertEquals("Singapore", disambiguatedTargetName("Singapore", 3L, dupes))
+
+        val styles = (0 until 8).map(::probeEinkSeriesStyle)
+        assertEquals(8, styles.map { it.marker }.toSet().size)
+        assertEquals(8, styles.toSet().size)
     }
 }

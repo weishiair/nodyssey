@@ -6,8 +6,6 @@ import io.github.plaza.core.net.HttpBody
 import io.github.plaza.core.net.HttpRequest
 import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.SiteException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -33,15 +31,16 @@ import kotlin.time.Instant
 
 /** Adapts each panel's public wire format to the same node model. */
 internal class ProbePanelClient(private val http: HttpTransport) {
-    private val cfsmMetaMutex = Mutex()
-    private val cfsmCarrierNames = mutableMapOf<String, Map<Long, String>>()
-    private val cfsmActiveCarriers = mutableMapOf<Pair<String, String>, Set<Long>>()
+    internal data class FetchedSnapshot(
+        val nodes: List<ProbeNode>,
+        val latencyTargetNames: Map<Long, String> = emptyMap(),
+    )
 
-    suspend fun nodes(origin: String, kind: ProbeKind, nowMillis: Long): List<ProbeNode> = panelRequest {
+    suspend fun snapshot(origin: String, kind: ProbeKind, nowMillis: Long): FetchedSnapshot = panelRequest {
         when (kind) {
-            ProbeKind.KOMARI -> komariNodes(origin)
-            ProbeKind.MONITOR -> monitorNodes(origin)
-            ProbeKind.CFSM -> cfsmNodes(origin, nowMillis)
+            ProbeKind.KOMARI -> FetchedSnapshot(komariNodes(origin))
+            ProbeKind.MONITOR -> FetchedSnapshot(monitorNodes(origin))
+            ProbeKind.CFSM -> cfsmSnapshot(origin, nowMillis)
         }
     }
 
@@ -74,15 +73,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             val response = read<List<JsonObject>>(
                 HttpRequest("$origin/api/history/all?id=${nodeId.urlEncode()}&hours=${range.hours}"),
             )
-            val (cachedNames, cachedActiveIds) = cfsmMetaMutex.withLock {
-                cfsmCarrierNames[origin].orEmpty() to cfsmActiveCarriers[origin to nodeId].orEmpty()
-            }
-            val resolvedNames = knownTargetNames + cachedNames
-            val activeCarrierIds = knownTargetNames.keys + cachedActiveIds
             return@panelRequest ProbeHistory(
                 endAt = endAt,
                 resources = response.mapNotNull(::cfsmResourceRecord).sortedBy { it.timestamp },
-                latency = cfsmLatencyHistory(response, resolvedNames, activeCarrierIds),
+                latency = cfsmLatencyHistory(response, knownTargetNames),
             )
         }
         when (kind) {
@@ -193,20 +187,21 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     private fun cfsmLatencyHistory(
         rows: List<JsonObject>,
         customNames: Map<Long, String>,
-        knownActiveCarrierIds: Set<Long>,
     ): List<ProbeLatencyHistory> {
         val sortedRows = rows.mapNotNull { row ->
             row["timestamp"]?.asLongValue()?.let(::normalizeEpochMillis)?.let { ts -> ts to row }
         }.sortedBy { it.first }
         if (sortedRows.isEmpty()) return emptyList()
         return CFSM_CARRIERS.mapNotNull { carrier ->
-            val hasRealSignal = sortedRows.any { (_, row) ->
-                row[carrier.pingField].asLatencyMillis() != null || row[carrier.lossField].asLossPercent() != null
+            // Upstream CFSM uses explicit JSON `null` for configured timeouts, and omits the key or
+            // emits `false` when a carrier is unconfigured or disabled.
+            val hasConfiguredSignal = sortedRows.any { (_, row) ->
+                val pingElem = row[carrier.pingField]
+                pingElem is JsonNull ||
+                    pingElem.asLatencyMillis() != null ||
+                    row[carrier.lossField].asLossPercent() != null
             }
-            val isKnownAllTimeout = carrier.id in knownActiveCarrierIds && sortedRows.any { (_, row) ->
-                row[carrier.pingField] is JsonNull
-            }
-            if (!hasRealSignal && !isKnownAllTimeout) return@mapNotNull null
+            if (!hasConfiguredSignal) return@mapNotNull null
             val records = sortedRows.mapNotNull { (ts, row) ->
                 val pingElem = row[carrier.pingField]
                 if (pingElem.isExplicitFalse()) return@mapNotNull null
@@ -323,7 +318,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             .sortedWith(compareBy<Pair<Int, ProbeNode>> { it.second.weight }.thenBy { it.first })
             .map { it.second }
 
-    private suspend fun cfsmNodes(origin: String, nowMillis: Long): List<ProbeNode> {
+    private suspend fun cfsmSnapshot(origin: String, nowMillis: Long): FetchedSnapshot {
         val response = read<CfsmServersResponse>(HttpRequest("$origin/api/servers"))
         val visibility = response.sysConfig
         val visibleServers = response.servers
@@ -332,22 +327,11 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val customNames = CFSM_CARRIERS.mapNotNull { carrier ->
             carrier.customName(visibility)?.trim()?.takeIf { it.isNotEmpty() }?.let { carrier.id to it }
         }.toMap()
-        cfsmMetaMutex.withLock {
-            if (customNames.isNotEmpty()) {
-                cfsmCarrierNames[origin] = customNames
-            } else {
-                cfsmCarrierNames.remove(origin)
-            }
-            cfsmActiveCarriers.keys.removeAll { it.first == origin }
-            visibleServers.forEach { (raw, server) ->
-                val active = server.activeCarrierIds(raw)
-                if (active.isNotEmpty()) cfsmActiveCarriers[origin to server.id] = active
-            }
-        }
-        return visibleServers
+        val nodes = visibleServers
             .mapIndexed { index, (raw, server) -> index to server.toNode(raw, nowMillis, visibility) }
             .sortedWith(compareBy<Pair<Int, ProbeNode>> { it.second.weight }.thenBy { it.first })
             .map { it.second }
+        return FetchedSnapshot(nodes, customNames)
     }
 
     private fun komariFailure(error: RpcError?): ProbeException = ProbeException(
@@ -681,8 +665,6 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         @SerialName("net_rx") val netRx: JsonElement? = null,
         @SerialName("net_tx") val netTx: JsonElement? = null,
         val processes: JsonElement? = null,
-        @SerialName("tcp_conn") val tcpConn: JsonElement? = null,
-        @SerialName("udp_conn") val udpConn: JsonElement? = null,
         @SerialName("boot_time") val bootTime: JsonElement? = null,
         @SerialName("last_updated") val lastUpdated: JsonElement? = null,
         val price: JsonElement? = null,
@@ -698,21 +680,6 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val loss: List<JsonObject>? = null,
         val tags: String? = null,
     ) {
-        fun activeCarrierIds(raw: JsonObject): Set<Long> {
-            val inlinePing = ping.orEmpty()
-            val inlineLoss = loss.orEmpty()
-            return CFSM_CARRIERS.mapNotNullTo(mutableSetOf()) { carrier ->
-                val pingElem = raw[carrier.pingField]
-                val lossElem = raw[carrier.lossField]
-                if (pingElem.isExplicitFalse()) return@mapNotNullTo null
-                val hasLivePing = pingElem != null
-                val hasLiveLoss = lossElem != null && !lossElem.isExplicitFalse() && lossElem !is JsonNull
-                val hasInlinePing = inlinePing.any { it[carrier.sampleKey].asLatencyMillis() != null }
-                val hasInlineLoss = inlineLoss.any { it[carrier.sampleKey].asLossPercent() != null }
-                carrier.id.takeIf { hasLivePing || hasLiveLoss || hasInlinePing || hasInlineLoss }
-            }
-        }
-
         fun toNode(raw: JsonObject, nowMillis: Long, visibility: CfsmSysConfig?): ProbeNode {
             val sampled = lastUpdated?.asLongValue()?.let(::normalizeEpochMillis)
             // Upstream CFSM counts missing or stale timestamps as offline; also reject timestamps far in the future.
@@ -724,11 +691,15 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 ?.takeIf { it.isNotEmpty() }
                 ?.split(Regex("""\s+"""))
                 .orEmpty()
-            val tcp = tcpConn?.asIntValue()?.takeIf { it >= 0 }
-            val udp = udpConn?.asIntValue()?.takeIf { it >= 0 }
+            val rawTcp = raw["tcp_conn"]?.takeUnless { it is JsonNull }
+            val rawUdp = raw["udp_conn"]?.takeUnless { it is JsonNull }
+            val tcp = rawTcp?.asLongValue()?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }
+            val udp = rawUdp?.asLongValue()?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }
             val totalConnections = when {
+                (rawTcp != null && tcp == null) || (rawUdp != null && udp == null) -> null
+
                 tcp != null || udp != null -> {
-                    val sum = (tcp?.toLong() ?: 0L) + (udp?.toLong() ?: 0L)
+                    val sum = (tcp ?: 0L) + (udp ?: 0L)
                     sum.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
                 }
 
@@ -800,18 +771,19 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 val lossElem = raw[carrier.lossField]
                 if (pingElem.isExplicitFalse()) return@mapNotNull null
                 val hasInlinePingKey = inlinePing.any { carrier.sampleKey in it }
-                val samples = if (hasInlinePingKey) {
+                val pingEntries = if (hasInlinePingKey) {
                     inlinePing.mapNotNull { sample ->
                         val ts = sample["ts"]?.asLongValue()?.let(::normalizeEpochMillis) ?: return@mapNotNull null
                         val valueElem = sample[carrier.sampleKey]
                         if (valueElem.isExplicitFalse()) return@mapNotNull null
                         val isEmptyBucket = sample.keys.all { it == "ts" }
                         if (valueElem == null && !isEmptyBucket) return@mapNotNull null
-                        ProbeLatencyRecord(ts, valueElem.asLatencyMillis())
-                    }.sortedBy { it.timestamp }
+                        Triple(ts, valueElem.asLatencyMillis(), isEmptyBucket)
+                    }.sortedBy { it.first }
                 } else {
                     emptyList()
                 }
+                val samples = pingEntries.map { (ts, ms, _) -> ProbeLatencyRecord(ts, ms) }
                 val hasInlineLossKey = inlineLoss.any { carrier.sampleKey in it }
                 val lossSamples = if (hasInlineLossKey) {
                     inlineLoss.mapNotNull { sample ->
@@ -820,7 +792,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                         if (valueElem.isExplicitFalse()) return@mapNotNull null
                         val isEmptyBucket = sample.keys.all { it == "ts" }
                         if (valueElem == null && !isEmptyBucket) return@mapNotNull null
-                        ts to valueElem.asLossPercent()
+                        Triple(ts, valueElem.asLossPercent(), isEmptyBucket)
                     }.sortedBy { it.first }
                 } else {
                     emptyList()
@@ -831,9 +803,17 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 val hasInlineLossSignal = lossSamples.any { it.second != null }
                 if (!hasLivePing && !hasLiveLoss && !hasInlinePingSignal && !hasInlineLossSignal) return@mapNotNull null
                 // Never overwrite an explicit real-time timeout (`ping_*: null`) with an older window reading;
-                // only fall back to the latest window bucket when the real-time field is omitted.
-                val ms = if (pingElem != null) pingElem.asLatencyMillis() else samples.lastOrNull()?.milliseconds
-                val lossPercent = if (lossElem != null) lossElem.asLossPercent() else lossSamples.lastOrNull()?.second
+                // when the real-time field is omitted, fall back to the latest non-placeholder window bucket.
+                val ms = if (pingElem != null) {
+                    pingElem.asLatencyMillis()
+                } else {
+                    pingEntries.lastOrNull { (_, _, isEmptyBucket) -> !isEmptyBucket }?.second
+                }
+                val lossPercent = if (lossElem != null) {
+                    lossElem.asLossPercent()
+                } else {
+                    lossSamples.lastOrNull { (_, _, isEmptyBucket) -> !isEmptyBucket }?.second
+                }
                 val targetName = carrier.customName(visibility)?.trim()?.takeIf { it.isNotEmpty() } ?: carrier.label
                 ProbeLatency(
                     target = targetName,

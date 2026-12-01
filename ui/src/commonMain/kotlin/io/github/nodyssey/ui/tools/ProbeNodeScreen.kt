@@ -155,7 +155,7 @@ internal fun ProbeNodeScreen(
     historyRevision: Int,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onLoadHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
+    onLoadHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
     initialChartMetric: ProbeChartMetric = ProbeChartMetric.CPU,
 ) {
     val panel = state.panels?.firstOrNull { it.id == panelId }
@@ -253,7 +253,7 @@ internal fun ProbeNodeScreen(
                 }
                 if (shouldPreloadLatency) {
                     LaunchedEffect(preloadLatencyKey, historyRevision) {
-                        onLoadHistory(panel, node, preloadLatencyKey, historyRevision)
+                        onLoadHistory(panel, node, preloadLatencyKey, historyRevision, false)
                     }
                 }
 
@@ -986,14 +986,10 @@ private fun ProbeLatencyCard(
         val fontScale = LocalDensity.current.fontScale
         val plazaFontScale = LocalPlazaFontScale.current
         val duplicateNames = remember(latencies) {
-            latencies.groupingBy { it.target }.eachCount().filterValues { it > 1 }.keys
+            duplicateTargetNameKeys(latencies.map { it.target })
         }
         latencies.forEach { measurement ->
-            val displayTarget = if (measurement.target in duplicateNames && measurement.targetId != null) {
-                "${measurement.target} #${measurement.targetId}"
-            } else {
-                measurement.target
-            }
+            val displayTarget = disambiguatedTargetName(measurement.target, measurement.targetId, duplicateNames)
             val matchedHistory = matchLatencyHistory(measurement, latencyHistory)
             val sparklineRecords = matchedHistory?.records ?: measurement.recentSamples
             val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)

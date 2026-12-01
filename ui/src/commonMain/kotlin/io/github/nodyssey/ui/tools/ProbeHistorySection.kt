@@ -130,15 +130,15 @@ internal fun ProbeHistorySection(
     compareAllLatencies: Boolean,
     onSelectCompareAllLatencies: () -> Unit,
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
-    onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
+    onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
 ) {
     val range = selectedRange
-    var retry by remember { mutableIntStateOf(0) }
     val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
     val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind)
+    var retry by remember(key, revision) { mutableIntStateOf(0) }
 
     LaunchedEffect(key, revision, retry) {
-        onLoad(panel, node, key, revision)
+        onLoad(panel, node, key, revision, retry > 0)
     }
 
     val current = history[key]
@@ -248,7 +248,7 @@ internal fun ProbeHistorySection(
         }
         if (selectedMetric == ProbeChartMetric.LATENCY && data.latency.isNotEmpty()) {
             val duplicateNames = remember(data.latency) {
-                data.latency.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+                duplicateTargetNameKeys(data.latency.map { it.name })
             }
             val targetScroll = rememberScrollState()
             Row(
@@ -271,11 +271,7 @@ internal fun ProbeHistorySection(
                 }
                 data.latency.forEachIndexed { index, series ->
                     val selected = !showAllLatencies && series.targetId == target?.targetId
-                    val chipLabel = if (series.name in duplicateNames) {
-                        "${series.name} #${series.targetId}"
-                    } else {
-                        series.name
-                    }
+                    val chipLabel = disambiguatedTargetName(series.name, series.targetId, duplicateNames)
                     val seriesColor = probeSeriesColor(index, dimmed = dimmed)
                     FilterChip(
                         selected = selected,
@@ -319,7 +315,11 @@ internal fun ProbeHistorySection(
                 end = data.endAt,
                 metric = selectedMetric,
                 node = node,
-                interval = target?.intervalMillis ?: data.resourceIntervalMillis,
+                interval = if (selectedMetric == ProbeChartMetric.LATENCY) {
+                    target?.let { seriesLinkIntervalMillis(it.records, it.intervalMillis) }
+                } else {
+                    data.resourceIntervalMillis
+                },
                 dimmed = dimmed,
                 insetColor = layers.inset,
             )
@@ -345,7 +345,9 @@ private fun ProbeLineChart(
 
     val visible = remember(points, start, end) { points.filter { it.time in start..end } }
     val successful = remember(visible) { visible.filter { it.value != null } }
-    if (successful.isEmpty()) {
+    val hasValidSample = successful.isNotEmpty()
+    val isEmpty = if (metric == ProbeChartMetric.LATENCY) visible.isEmpty() else !hasValidSample
+    if (isEmpty) {
         Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
             Text(
                 text = stringResource(Res.string.probe_history_empty),
@@ -433,12 +435,12 @@ private fun ProbeLineChart(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             TonalTag(
-                text = stringResource(Res.string.probe_history_peak, chartValue(peak, metric)),
+                text = stringResource(Res.string.probe_history_peak, if (hasValidSample) chartValue(peak, metric) else PROBE_EMPTY_METRIC),
                 containerColor = insetColor,
                 contentColor = scheme.onSurfaceVariant,
             )
             TonalTag(
-                text = stringResource(Res.string.probe_history_avg, chartValue(average, metric)),
+                text = stringResource(Res.string.probe_history_avg, if (hasValidSample) chartValue(average, metric) else PROBE_EMPTY_METRIC),
                 containerColor = insetColor,
                 contentColor = scheme.onSurfaceVariant,
             )
@@ -629,12 +631,12 @@ private fun ProbeLineChart(
             horizontalAlignment = Alignment.End,
         ) {
             Text(
-                text = chartValue(ceiling, metric),
+                text = if (hasValidSample) chartValue(ceiling, metric) else PROBE_EMPTY_METRIC,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                 color = axis,
             )
             Text(
-                text = chartValue(ceiling / 2.0, metric),
+                text = if (hasValidSample) chartValue(ceiling / 2.0, metric) else PROBE_EMPTY_METRIC,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                 color = axis,
             )
@@ -693,7 +695,9 @@ internal fun resolveLatencySeries(
 
 /**
  * Computes the sampling interval for gap detection in [probeChartLinks] without forcing a 60s
- * floor, so short-period targets (e.g. 10s Komari ping) still break cleanly across real outages.
+ * floor. When an upstream [reportedIntervalMillis] is present, trust it unless enough consecutive
+ * intervals show genuine server-side downsampling (e.g. Komari 24H maxCount=1440 widening 60s -> ~180s),
+ * so sparse 2- or 3-point windows like `[0, 10, 80]`s never mistake an outage gap for cadence.
  */
 internal fun seriesLinkIntervalMillis(
     records: List<ProbeLatencyRecord>,
@@ -703,12 +707,13 @@ internal fun seriesLinkIntervalMillis(
         .zipWithNext { a, b -> b.timestamp - a.timestamp }
         .filter { it > 0L }
         .sorted()
-    val medianGap = if (gaps.isEmpty()) null else gaps[gaps.size / 2]
-    return when {
-        reportedIntervalMillis != null && medianGap != null -> maxOf(reportedIntervalMillis, medianGap)
-        reportedIntervalMillis != null -> reportedIntervalMillis
-        else -> medianGap
-    }?.coerceAtMost(30 * 60_000L)
+    if (reportedIntervalMillis != null) {
+        val downsampledCadence = if (gaps.size >= 4) gaps[gaps.size / 4] else null
+        return maxOf(reportedIntervalMillis, downsampledCadence ?: reportedIntervalMillis)
+            .coerceAtMost(30 * 60_000L)
+    }
+    if (gaps.isEmpty()) return null
+    return gaps[(gaps.size - 1) / 2].coerceAtMost(30 * 60_000L)
 }
 
 internal fun effectiveSeriesIntervalMillis(
@@ -824,11 +829,11 @@ private fun ProbeMultiLatencyChart(
     }
 
     val duplicateNames = remember(seriesList) {
-        seriesList.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        duplicateTargetNameKeys(seriesList.map { it.name })
     }
 
     fun displayNameFor(series: ProbeLatencyHistory): String =
-        if (series.name in duplicateNames) "${series.name} #${series.targetId}" else series.name
+        disambiguatedTargetName(series.name, series.targetId, duplicateNames)
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
@@ -1012,7 +1017,7 @@ private fun ProbeMultiLatencyChart(
                             .filter { it !in joined }
                             .map { Offset(xAt(it.time), yAt(requireNotNull(it.value))) }
                         val einkStyle = if (eink) probeEinkSeriesStyle(index) else null
-                        val markerOffsets = if (einkStyle != null && einkStyle.marker != ProbeEinkMarker.NONE && validPoints.isNotEmpty()) {
+                        val markerOffsets = if (einkStyle != null && einkStyle.showMarkersOnLine && validPoints.isNotEmpty()) {
                             val stride = (validPoints.size / 6).coerceAtLeast(1)
                             validPoints.mapIndexedNotNull { idx, point ->
                                 if (idx % stride == 0 || idx == validPoints.lastIndex) {
@@ -1032,7 +1037,7 @@ private fun ProbeMultiLatencyChart(
                                 PathEffect.dashPathEffect(FloatArray(pattern.size) { i -> pattern[i].dp.toPx() })
                             },
                         )
-                        Triple(Triple(path, dots, stroke), einkStyle?.marker ?: ProbeEinkMarker.NONE, markerOffsets)
+                        Triple(Triple(path, dots, stroke), einkStyle, markerOffsets)
                     }
 
                     onDrawBehind {
@@ -1040,16 +1045,22 @@ private fun ProbeMultiLatencyChart(
                         drawLine(grid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.dp.toPx(), pathEffect = gridStroke)
                         drawLine(grid, Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
 
-                        compiled.forEachIndexed { index, (geometry, marker, markerOffsets) ->
+                        compiled.forEachIndexed { index, (geometry, einkStyle, markerOffsets) ->
                             val (path, dots, stroke) = geometry
                             val color = seriesColors[index]
                             drawPath(path, color, style = stroke)
-                            dots.forEach { drawCircle(color, 2.2.dp.toPx(), it) }
-                            if (marker != ProbeEinkMarker.NONE) {
+                            if (einkStyle != null) {
                                 val radius = 2.8.dp.toPx()
-                                markerOffsets.forEach { center ->
-                                    drawProbeEinkMarker(marker, center, color, cardColor, radius)
+                                // Stamp the series' unique e-ink marker on isolated points too so 1-point
+                                // post-outage series stay distinguishable and match the legend swatch.
+                                dots.forEach { center ->
+                                    drawProbeEinkMarker(einkStyle.marker, center, color, cardColor, radius)
                                 }
+                                markerOffsets.forEach { center ->
+                                    drawProbeEinkMarker(einkStyle.marker, center, color, cardColor, radius)
+                                }
+                            } else {
+                                dots.forEach { drawCircle(color, 2.2.dp.toPx(), it) }
                             }
                         }
 

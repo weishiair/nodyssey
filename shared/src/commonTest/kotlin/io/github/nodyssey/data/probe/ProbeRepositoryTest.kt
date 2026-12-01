@@ -684,7 +684,60 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, all-null history, and overflow bounds safely`() = runTest {
+    fun `failed save rolls back configEpochs so an in-flight refresh on the untouched config still commits`() = runTest {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val allowRefresh = CompletableDeferred<Unit>()
+        var requests = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requests++
+                return when (requests) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        refreshStarted.complete(Unit)
+                        allowRefresh.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"FreshAfterFailedSave","online":true}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"SavePayload","online":true}]}""")
+                }
+            }
+        }
+        var failSaveWrite = false
+        val repo = Fixture(
+            scope = this,
+            transport = transport,
+            onBeforeUpdate = {
+                if (failSaveWrite) {
+                    failSaveWrite = false
+                    throw IOException("disk full on save")
+                }
+            },
+        ).repository()
+        repo.save(null, "Original", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        val inFlightRefresh = launch { repo.refresh(initial) }
+        refreshStarted.await()
+
+        // Save fails with STORAGE; epoch must roll back so inFlightRefresh can still commit.
+        failSaveWrite = true
+        assertEquals(
+            ProbeError.STORAGE,
+            assertFailsWith<ProbeException> { repo.save(initial.id, "Renamed", "probe.example", ProbeKind.MONITOR) }.error,
+        )
+
+        allowRefresh.complete(Unit)
+        inFlightRefresh.join()
+
+        val stored = repo.panels.first().single()
+        assertEquals("Original", stored.name)
+        assertEquals("FreshAfterFailedSave", stored.snapshot.nodes.single().name)
+    }
+
+    @Test
+    fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, cold all-null history, and overflow bounds safely`() = runTest {
         val visibleServersJson = """{
             "sysConfig":{
                 "show_three_net_details":true,
@@ -704,11 +757,13 @@ class ProbeRepositoryTest {
                     "ping":[
                         {"ts":1800000000,"ct":40,"cu":165,"cm":30,"bd":false,"node_1":25},
                         {"ts":1800000025},
-                        {"ts":1800000050,"ct":42,"cu":168,"cm":30,"bd":false,"node_1":28}
+                        {"ts":1800000050,"ct":42,"cu":168,"cm":30,"bd":false,"node_1":28},
+                        {"ts":1800000060}
                     ],
                     "loss":[
                         {"ts":1800000000,"node_1":0},
-                        {"ts":1800000050,"node_1":5}
+                        {"ts":1800000050,"node_1":5},
+                        {"ts":1800000060}
                     ]
                 },
                 {
@@ -716,24 +771,29 @@ class ProbeRepositoryTest {
                     "cpu":1e309,"ram_used":1e309,"ram_total":2048,
                     "traffic_limit":1e300,
                     "net_rx":9223372036854775808,
-                    "tcp_conn":2147483647,"udp_conn":1
+                    "tcp_conn":2147483648,"udp_conn":4
                 }
             ]
         }"""
         val hiddenServersJson = """{
-            "sysConfig":{"show_three_net_details":false},
+            "sysConfig":{
+                "show_three_net_details":false,
+                "custom_ct_name":"隐藏自定义电信"
+            },
             "servers":[
                 {"id":"good-node","name":"Good","last_updated":1800000050,"ping_ct":42,"loss_ct":0}
             ]
         }"""
+        // Cover all three upstream history states: explicit null (CM timeout), false (BD disabled), omitted (node_2).
         val historyJson = """[
-            {"timestamp":1800000000,"cpu":1e309,"ping_ct":40,"loss_ct":0,"ping_cu":165,"loss_cu":0,"ping_cm":null,"ping_node_1":25,"ping_node_2":null},
-            {"timestamp":1800000060,"cpu":15.0,"ping_ct":44,"loss_ct":0,"ping_cu":170,"loss_cu":0,"ping_cm":null,"ping_node_1":28,"ping_node_2":null}
+            {"timestamp":1800000000,"cpu":1e309,"ping_ct":40,"loss_ct":0,"ping_cu":165,"loss_cu":0,"ping_cm":null,"ping_bd":false,"ping_node_1":25},
+            {"timestamp":1800000060,"cpu":15.0,"ping_ct":44,"loss_ct":0,"ping_cu":170,"loss_cu":0,"ping_cm":null,"ping_bd":false,"ping_node_1":28}
         ]"""
         val transport = RecordingTransport(
             httpResponse(visibleServersJson),
             httpResponse(historyJson),
             httpResponse(hiddenServersJson),
+            httpResponse(historyJson),
         )
         val fixture = Fixture(this, transport).apply { now = 1_800_000_060_000L }
         val repo = fixture.repository()
@@ -745,15 +805,15 @@ class ProbeRepositoryTest {
         assertEquals(listOf("电信CN2", "联通9929", "移动CMI", "日本软银"), good.latencies.map { it.target })
         assertEquals(listOf(1L, 2L, 3L, 5L), good.latencies.map { it.targetId })
         assertEquals(42, good.latencies[0].milliseconds)
-        // Empty `{ts}` middle bucket is preserved as a null gap in recentSamples.
-        assertEquals(listOf(40, null, 42), good.latencies[0].recentSamples.map { it.milliseconds })
+        // Empty `{ts}` buckets are preserved as null gaps in recentSamples.
+        assertEquals(listOf(40, null, 42, null), good.latencies[0].recentSamples.map { it.milliseconds })
         // Explicit `ping_cm: null` must NOT fall back to older inline `30 ms` while loss is 100%.
         assertNull(good.latencies[2].milliseconds)
         assertEquals(100.0, good.latencies[2].lossPercent)
-        // Custom node_1 falls back to latest inline ping & loss when live ping_node_1/loss_node_1 are omitted.
+        // Custom node_1 falls back to latest non-placeholder window bucket (skipping trailing `{ts}`).
         assertEquals(28, good.latencies[3].milliseconds)
         assertEquals(5.0, good.latencies[3].lossPercent)
-        assertEquals(listOf(25, null, 28), good.latencies[3].recentSamples.map { it.milliseconds })
+        assertEquals(listOf(25, null, 28, null), good.latencies[3].recentSamples.map { it.milliseconds })
 
         val overflow = nodes.getValue("overflow-node")
         assertNull(overflow.cpuPercent)
@@ -761,18 +821,74 @@ class ProbeRepositoryTest {
         assertEquals(2_147_483_648L, overflow.memoryTotal)
         assertNull(overflow.plan?.trafficLimitBytes)
         assertNull(overflow.netTotalIn)
+        // Out-of-range tcp_conn (2^31) must degrade total connectionCount to null instead of reporting partial udp_conn=4.
         assertNull(overflow.connectionCount)
 
-        // Single `/api/history/all` returns both resources & latency, preserves custom names and known all-null CM,
-        // while excluding unconfigured all-null node_2.
+        // Single `/api/history/all` returns both resources & latency, preserves custom names and explicit-null CM,
+        // while excluding disabled (`false`) BD and omitted node_2.
         val combinedHistory = repo.history(panel, good, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
         assertEquals(2, combinedHistory.resources.size)
         assertEquals(listOf("电信CN2", "联通9929", "移动CMI", "日本软银"), combinedHistory.latency.map { it.name })
         assertEquals(listOf(40, 44), combinedHistory.latency[0].records.map { it.milliseconds })
         assertEquals(listOf(null, null), combinedHistory.latency[2].records.map { it.milliseconds })
 
+        // Cold-start history with a fresh repository (no in-memory cache) still keeps explicit-null CM and honors persisted snapshot names.
         repo.refresh(panel)
-        assertTrue(repo.panels.first().single().snapshot.nodes.single().latencies.isEmpty())
+        val hiddenPanel = repo.panels.first().single()
+        assertTrue(hiddenPanel.snapshot.nodes.single().latencies.isEmpty())
+        val coldRepo = Fixture(this, RecordingTransport(httpResponse(historyJson))).repository()
+        val coldHistory = coldRepo.history(hiddenPanel, hiddenPanel.snapshot.nodes.single(), ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals(listOf("隐藏自定义电信", "CU", "CM", "Node 1"), coldHistory.latency.map { it.name })
+        assertEquals(listOf(null, null), coldHistory.latency[2].records.map { it.milliseconds })
+    }
+
+    @Test
+    fun `discarded stale CFSM refresh never pollutes accepted snapshot carrier names`() = runTest {
+        val staleStarted = CompletableDeferred<Unit>()
+        val allowStale = CompletableDeferred<Unit>()
+        val oldResp = """{
+            "sysConfig":{"show_three_net_details":true,"custom_ct_name":"旧电信"},
+            "servers":[{"id":"n1","name":"N1","last_updated":1800000050,"ping_ct":40,"loss_ct":0}]
+        }"""
+        val newResp = """{
+            "sysConfig":{"show_three_net_details":true,"custom_ct_name":"新电信"},
+            "servers":[{"id":"n1","name":"N1","last_updated":1800000050,"ping_ct":35,"loss_ct":0}]
+        }"""
+        val histResp = """[{"timestamp":1800000050,"ping_ct":35,"loss_ct":0}]"""
+        var calls = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                if ("/api/history/all" in request.url) return httpResponse(histResp)
+                calls++
+                return when (calls) {
+                    1 -> httpResponse(oldResp)
+
+                    2 -> {
+                        staleStarted.complete(Unit)
+                        allowStale.await()
+                        httpResponse(oldResp)
+                    }
+
+                    else -> httpResponse(newResp)
+                }
+            }
+        }
+        val fixture = Fixture(this, transport).apply { now = 1_800_000_060_000L }
+        val repo = fixture.repository()
+        repo.save(null, "CF", "cf.example", ProbeKind.CFSM)
+        val initial = repo.panels.first().single()
+
+        val staleRefresh = launch { repo.refresh(initial) }
+        staleStarted.await()
+        repo.save(initial.id, "CF Updated", "cf.example", ProbeKind.CFSM)
+        allowStale.complete(Unit)
+        staleRefresh.join()
+
+        val accepted = repo.panels.first().single()
+        val node = accepted.snapshot.nodes.single()
+        assertEquals("新电信", node.latencies.single().target)
+        val history = repo.history(accepted, node, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals("新电信", history.latency.single().name)
     }
 
     @Test

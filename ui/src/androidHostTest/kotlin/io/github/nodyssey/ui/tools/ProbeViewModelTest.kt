@@ -129,6 +129,47 @@ class ProbeViewModelTest {
         assertFalse(viewModel.uiState.value.monitorLatenciesLoading)
         val key = ProbeHistoryKey(panel.address, panel.kind, "n1", ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
         assertEquals(1, viewModel.uiState.value.history[key]?.data?.latency?.size)
+
+        // Second entry point (preload/chart) at same revision reuses cached result with zero extra HTTP calls.
+        viewModel.loadHistory(panel, panel.snapshot.nodes.single(), key, revision = viewModel.uiState.value.historyRevision)
+        assertEquals(1, historyCalls)
+    }
+
+    @Test
+    fun `same-revision fast failure is reused across dual entry points until explicit retry`() = runTest(mainDispatcher) {
+        var calls = 0
+        var shouldFail = true
+        val panel = samplePanel(ProbeKind.MONITOR)
+        val node = panel.snapshot.nodes.single()
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onHistory = { _, _, _, _ ->
+                calls++
+                if (shouldFail) throw ProbeException(ProbeError.ACCESS)
+                ProbeHistory(
+                    endAt = 10_000L,
+                    latency = listOf(ProbeLatencyHistory(12L, "Tokyo", listOf(ProbeLatencyRecord(9_000L, 18)), 60_000L, 0.0)),
+                )
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        val key = ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        viewModel.refresh(panel.id, node.id, userInitiated = false)
+        assertEquals(1, calls)
+        assertEquals(ProbeError.ACCESS, viewModel.uiState.value.history[key]?.error)
+
+        // Second entry point arriving after fast failure at the same revision reuses the error without re-fetching.
+        viewModel.loadHistory(panel, node, key, revision = viewModel.uiState.value.historyRevision, forceRefresh = false)
+        assertEquals(1, calls)
+
+        // Explicit retry forces a fresh fetch and succeeds.
+        shouldFail = false
+        viewModel.loadHistory(panel, node, key, revision = viewModel.uiState.value.historyRevision, forceRefresh = true)
+        assertEquals(2, calls)
+        assertEquals(null, viewModel.uiState.value.history[key]?.error)
+        assertEquals(1, viewModel.uiState.value.history[key]?.data?.latency?.size)
     }
 
     @Test

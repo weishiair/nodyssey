@@ -204,7 +204,7 @@ class ProbeScreenRenderTest {
             historyRevision = 0,
             onBack = {},
             onRefresh = {},
-            onLoadHistory = { _, _, _, _ -> },
+            onLoadHistory = { _, _, _, _, _ -> },
             initialChartMetric = metric,
         )
     }

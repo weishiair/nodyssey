@@ -265,20 +265,28 @@ internal fun matchLatencyHistory(
 }
 
 internal enum class ProbeEinkMarker {
-    NONE,
+    FILLED_CIRCLE,
     HOLLOW_CIRCLE,
     FILLED_DIAMOND,
+    HOLLOW_DIAMOND,
+    FILLED_SQUARE,
+    HOLLOW_SQUARE,
+    PLUS,
+    CROSS,
 }
 
 internal data class ProbeEinkSeriesStyle(
     val dashDp: List<Float>?,
     val marker: ProbeEinkMarker,
+    val showMarkersOnLine: Boolean,
 )
 
 /**
- * Shared monochrome line/marker palette for e-ink mode covering up to 12 distinct series
- * (4 dash patterns × 3 marker styles), ensuring all 8 CFSM latency routes remain distinguishable
- * both in the chart and in legend swatches.
+ * Shared monochrome line/marker palette for e-ink mode covering all 8 CFSM latency routes cleanly:
+ * - Every index `0..7` has a unique [ProbeEinkMarker], rendered in the legend swatch and on any
+ *   isolated single sample so even 1-point post-outage series remain distinguishable.
+ * - Indices `0..3` use 4 distinct dash patterns cleanly along continuous curves; indices `4..7`
+ *   also stamp sparse markers along the curve so repeated dash patterns never collide.
  */
 internal fun probeEinkSeriesStyle(index: Int): ProbeEinkSeriesStyle {
     val dash = when (index % 4) {
@@ -287,12 +295,8 @@ internal fun probeEinkSeriesStyle(index: Int): ProbeEinkSeriesStyle {
         2 -> listOf(2.5f, 2.5f)
         else -> listOf(7f, 2.5f, 1.8f, 2.5f)
     }
-    val marker = when ((index / 4) % 3) {
-        0 -> ProbeEinkMarker.NONE
-        1 -> ProbeEinkMarker.HOLLOW_CIRCLE
-        else -> ProbeEinkMarker.FILLED_DIAMOND
-    }
-    return ProbeEinkSeriesStyle(dash, marker)
+    val marker = ProbeEinkMarker.entries[index % ProbeEinkMarker.entries.size]
+    return ProbeEinkSeriesStyle(dash, marker, showMarkersOnLine = index >= 4)
 }
 
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawProbeEinkMarker(
@@ -302,12 +306,13 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawProbeEinkMarke
     background: Color,
     radiusPx: Float,
 ) {
+    val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
     when (marker) {
-        ProbeEinkMarker.NONE -> Unit
+        ProbeEinkMarker.FILLED_CIRCLE -> drawCircle(color, radiusPx, center)
 
         ProbeEinkMarker.HOLLOW_CIRCLE -> {
             drawCircle(background, radiusPx, center)
-            drawCircle(color, radiusPx, center, style = Stroke(width = 1.4.dp.toPx()))
+            drawCircle(color, radiusPx, center, style = stroke)
         }
 
         ProbeEinkMarker.FILLED_DIAMOND -> {
@@ -320,21 +325,67 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawProbeEinkMarke
             }
             drawPath(diamond, color)
         }
+
+        ProbeEinkMarker.HOLLOW_DIAMOND -> {
+            val diamond = Path().apply {
+                moveTo(center.x, center.y - radiusPx)
+                lineTo(center.x + radiusPx, center.y)
+                lineTo(center.x, center.y + radiusPx)
+                lineTo(center.x - radiusPx, center.y)
+                close()
+            }
+            drawPath(diamond, background)
+            drawPath(diamond, color, style = stroke)
+        }
+
+        ProbeEinkMarker.FILLED_SQUARE -> {
+            drawRect(
+                color = color,
+                topLeft = Offset(center.x - radiusPx, center.y - radiusPx),
+                size = Size(radiusPx * 2f, radiusPx * 2f),
+            )
+        }
+
+        ProbeEinkMarker.HOLLOW_SQUARE -> {
+            val topLeft = Offset(center.x - radiusPx, center.y - radiusPx)
+            val square = Size(radiusPx * 2f, radiusPx * 2f)
+            drawRect(color = background, topLeft = topLeft, size = square)
+            drawRect(color = color, topLeft = topLeft, size = square, style = stroke)
+        }
+
+        ProbeEinkMarker.PLUS -> {
+            drawLine(color, Offset(center.x - radiusPx, center.y), Offset(center.x + radiusPx, center.y), stroke.width, StrokeCap.Round)
+            drawLine(color, Offset(center.x, center.y - radiusPx), Offset(center.x, center.y + radiusPx), stroke.width, StrokeCap.Round)
+        }
+
+        ProbeEinkMarker.CROSS -> {
+            val d = radiusPx * 0.85f
+            drawLine(color, Offset(center.x - d, center.y - d), Offset(center.x + d, center.y + d), stroke.width, StrokeCap.Round)
+            drawLine(color, Offset(center.x - d, center.y + d), Offset(center.x + d, center.y - d), stroke.width, StrokeCap.Round)
+        }
     }
 }
 
+internal fun duplicateTargetNameKeys(names: Iterable<String>): Set<String> =
+    names.groupingBy { it.lowercase() }.eachCount().filterValues { it > 1 }.keys
+
+internal fun disambiguatedTargetName(
+    name: String,
+    targetId: Long?,
+    duplicateLowerNames: Set<String>,
+): String = if (targetId != null && name.lowercase() in duplicateLowerNames) "$name #$targetId" else name
+
+/**
+ * Derives summary rows from latency history, carrying through only upstream-reported window
+ * [ProbeLatencyHistory.lossPercent] rather than fabricating a packet-loss percentage from empty RTT buckets.
+ */
 internal fun deriveLatenciesFromHistory(history: List<ProbeLatencyHistory>): List<ProbeLatency> =
     history.map { series ->
         val latest = series.records.lastOrNull()
-        val loss = series.lossPercent ?: if (series.records.isEmpty()) {
-            null
-        } else {
-            series.records.count { it.milliseconds == null }.toDouble() / series.records.size * 100.0
-        }
         ProbeLatency(
             target = series.name,
             milliseconds = latest?.milliseconds,
-            lossPercent = loss,
+            lossPercent = series.lossPercent,
             targetId = series.targetId,
         )
     }

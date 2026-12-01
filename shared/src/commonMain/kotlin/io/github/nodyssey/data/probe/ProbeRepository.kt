@@ -118,7 +118,11 @@ data class ProbeLatency(
 )
 
 @Serializable
-data class ProbeSnapshot(val nodes: List<ProbeNode>, val fetchedAt: Long)
+data class ProbeSnapshot(
+    val nodes: List<ProbeNode>,
+    val fetchedAt: Long,
+    val latencyTargetNames: Map<Long, String> = emptyMap(),
+)
 
 @Serializable
 data class ProbePanel(
@@ -192,13 +196,24 @@ class DefaultProbeRepository(
         writeMutex.withLock {
             withContext(NonCancellable) {
                 // Advance the config epoch before DataStore emits the saved panel so any refresh
-                // triggered by the emission registers on the new epoch instead of coalescing with
-                // a pre-save in-flight refresh.
-                stateMutex.withLock {
-                    configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
+                // triggered by the emission registers on the new epoch; roll back on STORAGE failure
+                // so in-flight refreshes on the untouched persisted config can still commit.
+                val previousEpoch = stateMutex.withLock {
+                    val current = configEpochs[panel.id] ?: 0L
+                    configEpochs[panel.id] = current + 1L
+                    current
                 }
-                updatePanels { current ->
-                    if (id == null) current + panel else current.map { if (it.id == id) panel else it }
+                try {
+                    updatePanels { current ->
+                        if (id == null) current + panel else current.map { if (it.id == id) panel else it }
+                    }
+                } catch (failure: Throwable) {
+                    stateMutex.withLock {
+                        if (configEpochs[panel.id] == previousEpoch + 1L) {
+                            if (previousEpoch == 0L) configEpochs.remove(panel.id) else configEpochs[panel.id] = previousEpoch
+                        }
+                    }
+                    throw failure
                 }
                 stateMutex.withLock {
                     lastSuccessSeq[panel.id] = ++seqCounter
@@ -211,10 +226,21 @@ class DefaultProbeRepository(
     override suspend fun remove(id: String) {
         writeMutex.withLock {
             withContext(NonCancellable) {
-                stateMutex.withLock {
-                    configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
+                val previousEpoch = stateMutex.withLock {
+                    val current = configEpochs[id] ?: 0L
+                    configEpochs[id] = current + 1L
+                    current
                 }
-                updatePanels { current -> current.filterNot { it.id == id } }
+                try {
+                    updatePanels { current -> current.filterNot { it.id == id } }
+                } catch (failure: Throwable) {
+                    stateMutex.withLock {
+                        if (configEpochs[id] == previousEpoch + 1L) {
+                            if (previousEpoch == 0L) configEpochs.remove(id) else configEpochs[id] = previousEpoch
+                        }
+                    }
+                    throw failure
+                }
                 stateMutex.withLock {
                     lastSuccessSeq.remove(id)
                 }
@@ -265,7 +291,7 @@ class DefaultProbeRepository(
                 writeMutex.withLock {
                     withContext(NonCancellable) {
                         val shouldSkip = stateMutex.withLock {
-                            val epochChanged = (configEpochs[panel.id] ?: 0L) != startedEpoch
+                            val epochChanged = (configEpochs[panel.id] ?: 0L) > startedEpoch
                             val supersededFailure = outcome.isFailure && (lastSuccessSeq[panel.id] ?: 0L) > seq
                             epochChanged || supersededFailure
                         }
@@ -289,7 +315,7 @@ class DefaultProbeRepository(
                             }
                             if (outcome.isSuccess) {
                                 stateMutex.withLock {
-                                    if ((configEpochs[panel.id] ?: 0L) == startedEpoch) {
+                                    if ((configEpochs[panel.id] ?: 0L) <= startedEpoch) {
                                         lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
                                     }
                                 }
@@ -325,15 +351,17 @@ class DefaultProbeRepository(
 
     override suspend fun history(panel: ProbePanel, node: ProbeNode, range: ProbeHistoryRange, kind: ProbeHistoryKind): ProbeHistory =
         withContext(dispatchers.io) {
-            val knownTargetNames = node.latencies.mapNotNull { latency ->
-                latency.targetId?.let { id -> id to latency.target }
-            }.toMap()
+            val knownTargetNames = panel.snapshot.latencyTargetNames +
+                node.latencies.mapNotNull { latency ->
+                    latency.targetId?.let { id -> id to latency.target }
+                }.toMap()
             client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames)
         }
 
     private suspend fun fetch(origin: String, kind: ProbeKind): ProbeSnapshot = withContext(dispatchers.io) {
         val now = clock.nowMillis()
-        ProbeSnapshot(client.nodes(origin, kind, now), now)
+        val fetched = client.snapshot(origin, kind, now)
+        ProbeSnapshot(fetched.nodes, now, fetched.latencyTargetNames)
     }
 
     private suspend fun updatePanels(update: (List<ProbePanel>) -> List<ProbePanel>) = withContext(dispatchers.io) {

@@ -276,9 +276,16 @@ class ProbeViewModel(
      * Runs each `(key, revision)` history fetch on [viewModelScope] so switching tabs or ranges
      * never leaves a cancelled `LaunchedEffect` stuck at `loading = true`, and coalesces parallel
      * requests (including CFSM resource + latency queries sharing `/api/history/all`, and Monitor
-     * detail 1H summary + chart queries).
+     * detail 1H summary + chart queries). Same-revision errors are reused across dual entry points
+     * unless [forceRefresh] is explicitly requested (e.g. clicking Retry).
      */
-    suspend fun loadHistory(panel: ProbePanel, node: ProbeNode, key: ProbeHistoryKey, revision: Int) {
+    suspend fun loadHistory(
+        panel: ProbePanel,
+        node: ProbeNode,
+        key: ProbeHistoryKey,
+        revision: Int,
+        forceRefresh: Boolean = false,
+    ) {
         val fetchKey = HistoryFetchKey.from(key, revision)
         val targetKeys = if (panel.kind == ProbeKind.CFSM) {
             listOf(
@@ -298,8 +305,12 @@ class ProbeViewModel(
                 running
             } else {
                 val cached = state.value.history[key]
-                if (cached != null && cached.revision == revision && !cached.loading && cached.data != null && cached.error == null) {
-                    if (isMonitorOneHourLatency && state.value.monitorLatencies.isEmpty() && cached.data.latency.isNotEmpty()) {
+                if (!forceRefresh && cached != null && cached.revision == revision && !cached.loading &&
+                    (cached.data != null || cached.error != null)
+                ) {
+                    if (isMonitorOneHourLatency && cached.data != null &&
+                        state.value.monitorLatencies.isEmpty() && cached.data.latency.isNotEmpty()
+                    ) {
                         state.update { current ->
                             current.copy(
                                 monitorLatencies = deriveLatenciesFromHistory(cached.data.latency),
@@ -388,6 +399,7 @@ class ProbeViewModel(
                             coordMutex.withLock {
                                 if (historyTokens[fetchKey] == token) {
                                     historyInFlight.remove(fetchKey)
+                                    historyTokens.remove(fetchKey)
                                     // Clear stuck loading flag if the job itself was cancelled before completing.
                                     state.update { current ->
                                         val patched = current.history.toMutableMap()
