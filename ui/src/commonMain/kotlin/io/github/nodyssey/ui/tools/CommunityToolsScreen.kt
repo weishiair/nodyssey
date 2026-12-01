@@ -20,6 +20,8 @@ import io.github.nodyssey.ui.resources.about_community_hint
 import io.github.nodyssey.ui.resources.about_community_title
 import io.github.nodyssey.ui.resources.mail_entry_hint
 import io.github.nodyssey.ui.resources.mail_title
+import io.github.nodyssey.ui.resources.probe_subtitle
+import io.github.nodyssey.ui.resources.probe_title
 import io.github.nodyssey.ui.resources.report_compare_subtitle
 import io.github.nodyssey.ui.resources.report_compare_title
 import io.github.nodyssey.ui.resources.tools_award
@@ -75,6 +77,7 @@ fun CommunityToolsScreen(
     modifier: Modifier = Modifier,
     onMail: () -> Unit = {},
     onVpsCalculator: (() -> Unit)? = null,
+    onProbe: (() -> Unit)? = null,
 ) {
     val appBarState = rememberOneHandAppBarState()
     Scaffold(
@@ -156,9 +159,18 @@ fun CommunityToolsScreen(
                         title = stringResource(Res.string.report_compare_title),
                         subtitle = stringResource(Res.string.report_compare_subtitle),
                         icon = PlazaIcons.VerticalSplit,
-                        last = true,
+                        last = onProbe == null,
                         onClick = onReportCompare,
                     )
+                    onProbe?.let { open ->
+                        GroupedRow(
+                            title = stringResource(Res.string.probe_title),
+                            subtitle = stringResource(Res.string.probe_subtitle),
+                            icon = PlazaIcons.Dns,
+                            last = true,
+                            onClick = open,
+                        )
+                    }
                 }
             }
 

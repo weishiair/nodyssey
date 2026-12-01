@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.data.mail.MailAuthMode
 import io.github.nodyssey.ui.resources.Res
@@ -32,6 +34,7 @@ import io.github.nodyssey.ui.resources.mail_all_mailboxes
 import io.github.nodyssey.ui.resources.mail_copy_address
 import io.github.nodyssey.ui.resources.mail_create_alias
 import io.github.nodyssey.ui.resources.mail_disconnect
+import io.github.nodyssey.ui.resources.mail_folder_drafts
 import io.github.nodyssey.ui.resources.mail_manage
 import io.github.nodyssey.ui.resources.mail_mark_all_read
 import io.github.nodyssey.ui.resources.mail_mode_api_key
@@ -69,6 +72,8 @@ internal fun mailInboxNativeMenu(
     onCreateAlias: () -> Unit,
     onAuthorize: () -> Unit,
     onUseKey: () -> Unit,
+    onOpenDrafts: (() -> Unit)? = null,
+    onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
     onDisconnect: () -> Unit,
 ): List<GlassMenuAction> {
     val busy = state.markingAllRead || state.changingMessages || state.connecting
@@ -79,6 +84,7 @@ internal fun mailInboxNativeMenu(
         stringResource(Res.string.mail_select)
     }
     val tagsLabel = stringResource(Res.string.mail_tags)
+    val draftsLabel = stringResource(Res.string.mail_folder_drafts)
     val refreshLabel = stringResource(Res.string.action_refresh)
     val createAliasLabel = stringResource(Res.string.mail_create_alias)
     val switchWebLabel = stringResource(Res.string.mail_switch_web_session)
@@ -107,9 +113,21 @@ internal fun mailInboxNativeMenu(
             add(
                 GlassMenuAction(
                     label = tagsLabel,
-                    symbol = "tag",
+                    symbol = if (state.isWebSessionOnly) "lock.fill" else "tag",
                     enabled = !busy,
-                    onClick = onOpenTags,
+                    onClick = {
+                        if (state.isWebSessionOnly) onRequireApiKey(MailApiKeyFeature.TAGS) else onOpenTags()
+                    },
+                ),
+            )
+        }
+        if (state.draftCount > 0 && onOpenDrafts != null) {
+            add(
+                GlassMenuAction(
+                    label = draftsLabel,
+                    symbol = "doc.text",
+                    enabled = !busy,
+                    onClick = onOpenDrafts,
                 ),
             )
         }
@@ -125,9 +143,11 @@ internal fun mailInboxNativeMenu(
             add(
                 GlassMenuAction(
                     label = createAliasLabel,
-                    symbol = "plus",
+                    symbol = if (state.isWebSessionOnly) "lock.fill" else "plus",
                     enabled = !busy,
-                    onClick = onCreateAlias,
+                    onClick = {
+                        if (state.isWebSessionOnly) onRequireApiKey(MailApiKeyFeature.ALIAS) else onCreateAlias()
+                    },
                 ),
             )
         }
@@ -172,6 +192,8 @@ internal fun MailInboxOptions(
     onCreateAlias: () -> Unit,
     onAuthorize: () -> Unit,
     onUseKey: () -> Unit,
+    onOpenDrafts: (() -> Unit)? = null,
+    onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
     onDisconnect: () -> Unit,
 ) {
     val dismiss = { setMenu(null) }
@@ -199,11 +221,28 @@ internal fun MailInboxOptions(
             if (controls != null) {
                 DropdownMenuItem(
                     leadingIcon = { PlazaIcon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    text = { Text(stringResource(Res.string.mail_create_alias)) },
+                    text = {
+                        Text(
+                            stringResource(Res.string.mail_create_alias),
+                            color = if (state.isWebSessionOnly) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                        )
+                    },
+                    trailingIcon = if (state.isWebSessionOnly) {
+                        {
+                            PlazaIcon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     enabled = !busy,
                     onClick = {
                         dismiss()
-                        onCreateAlias()
+                        if (state.isWebSessionOnly) onRequireApiKey(MailApiKeyFeature.ALIAS) else onCreateAlias()
                     },
                 )
             }
@@ -277,11 +316,44 @@ internal fun MailInboxOptions(
                 )
                 DropdownMenuItem(
                     leadingIcon = { PlazaIcon(PlazaIcons.Label, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    text = { Text(stringResource(Res.string.mail_tags)) },
+                    text = {
+                        Text(
+                            stringResource(Res.string.mail_tags),
+                            color = if (state.isWebSessionOnly) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                        )
+                    },
+                    trailingIcon = if (state.isWebSessionOnly) {
+                        {
+                            PlazaIcon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     enabled = !busy,
                     onClick = {
-                        controls.tags.load()
-                        setMenu(MailInboxMenu.Tags)
+                        if (state.isWebSessionOnly) {
+                            dismiss()
+                            onRequireApiKey(MailApiKeyFeature.TAGS)
+                        } else {
+                            controls.tags.load()
+                            setMenu(MailInboxMenu.Tags)
+                        }
+                    },
+                )
+            }
+            if (state.draftCount > 0 && onOpenDrafts != null) {
+                DropdownMenuItem(
+                    leadingIcon = { PlazaIcon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    text = { Text(stringResource(Res.string.mail_folder_drafts)) },
+                    enabled = !busy,
+                    onClick = {
+                        dismiss()
+                        onOpenDrafts()
                     },
                 )
             }
@@ -302,7 +374,7 @@ internal fun MailInboxOptions(
             )
         }
     }
-    if (controls != null) {
+    if (controls != null && !state.isWebSessionOnly) {
         MailTagFilter(state, controls.tags, expanded = menu == MailInboxMenu.Tags, dismissMenu = dismiss) {
             controls.changeFilter(state.filter.copy(tagId = it))
         }

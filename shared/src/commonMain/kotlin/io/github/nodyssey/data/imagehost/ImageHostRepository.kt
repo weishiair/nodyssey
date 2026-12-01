@@ -18,6 +18,18 @@ interface ImageHostRepository : ImageHostSettings {
     /** The selected host's configuration, re-emitting when either the selection or its fields change. */
     val current: Flow<ImageHostConfig>
 
+    /** Whether one-tap NodeImage authorization via NodeSeek cAuth is wired on this container. */
+    val supportsNodeImageAutoConnect: Boolean get() = false
+
+    /**
+     * Authorizes NodeImage through the signed-in NodeSeek session, fetches the user's API key,
+     * selects [ImageHostProvider.NODE_IMAGE] and persists the credential.
+     */
+    suspend fun connectNodeImage(
+        expectedUid: Long? = null,
+        checkCurrent: () -> Unit = {},
+    ): ImageHostConfig = throw ImageHostException(ImageHostError.Unsupported)
+
     /** @param onProgress 0f–1f as bytes go out, for the tray's progress ring. */
     suspend fun upload(
         upload: ImageHostUpload,

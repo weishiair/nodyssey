@@ -262,7 +262,7 @@ fun BookmarksScreen(
                 snackbarHostState.showSnackbar(
                     message = message,
                     actionLabel = recovery?.label,
-                    duration = snackbarDuration(error),
+                    duration = snackbarDuration(error, hasAction = recovery != null),
                 )
             removeFailure = null
             if (result == SnackbarResult.ActionPerformed) recovery?.onClick?.invoke()

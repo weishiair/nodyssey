@@ -102,6 +102,7 @@ import io.github.nodyssey.data.dns.ProxyAwareDoh
 import io.github.nodyssey.data.imagehost.DataStoreImageHostSettings
 import io.github.nodyssey.data.imagehost.DefaultImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.createOkHttpNodeImageAuthSession
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.lottery.LotteryStore
 import io.github.nodyssey.data.lottery.NetworkLotteryRepository
@@ -114,6 +115,7 @@ import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OkHttpOfflineImageSource
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
 import io.github.nodyssey.data.offline.WorkManagerOfflineScheduler
+import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.NetworkProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxyClientKind
@@ -872,13 +874,28 @@ class DefaultAppContainer(
             ).build().let(::ownClient)
     }
 
+    /** cAuth grants access despite being a GET; never follow redirects or auto-retry it. */
+    private val forumAuthorizationHttp by lazy {
+        val forumClient = ownClient(okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build())
+        accountRequests.guard(
+            lifetime.guard(CookieScrubbingTransport(OkHttpTransport(forumClient), sessionCookies)),
+        )
+    }
+
     override val imageHostRepository: ImageHostRepository by lazy {
+        val supportsNodeImageAuth = site == Site.NODESEEK
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(appContext.imageHostDataStore, KeystoreSecretCipher()),
             // Not wrapped in `DynamicSignTransport`: that signature is NodeSeek's, and these are six
             // third parties. [transport] is the forum's.
             http = OkHttpTransport(imageHostClient),
             dispatchers = dispatchers,
+            forumAuthorizationHttp = if (supportsNodeImageAuth) forumAuthorizationHttp else null,
+            createNodeImageAuthSession = if (supportsNodeImageAuth) {
+                { createOkHttpNodeImageAuthSession(imageHostClient) }
+            } else {
+                null
+            },
         )
     }
 
@@ -891,11 +908,21 @@ class DefaultAppContainer(
         )
     }
 
+    override val probeRepository by lazy {
+        val client = ownClient(
+            imageHostClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .build(),
+        )
+        DefaultProbeRepository(appContext.probeDataStore, lifetime.guard(OkHttpTransport(client)), clock, dispatchers)
+    }
+
     override val mailRepository: MailRepository by lazy {
         // A 307/308 must never forward the provider's signed payload to another origin.
         val apiClient = ownClient(imageHostClient.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build())
         val mailClient = ownClient(apiClient.newBuilder().cookieJar(SeekMailCookieJar(cookieStore)).build())
-        val forumClient = ownClient(okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build())
         DefaultMailRepository(
             credentials = DataStoreMailCredentialStore(appContext.mailDataStore, KeystoreSecretCipher()),
             clock = clock,
@@ -903,10 +930,7 @@ class DefaultAppContainer(
             dispatchers = dispatchers,
             sessionCookies = cookieStore,
             sessionHttp = OkHttpTransport(mailClient),
-            // cAuth grants access despite being a GET; do not put RetryingTransport around it.
-            authorizationHttp = accountRequests.guard(
-                lifetime.guard(CookieScrubbingTransport(OkHttpTransport(forumClient), sessionCookies)),
-            ),
+            authorizationHttp = forumAuthorizationHttp,
         )
     }
 

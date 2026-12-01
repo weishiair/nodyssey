@@ -6,6 +6,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -614,7 +616,7 @@ fun PostListScreen(
             snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = staleRefreshAction?.label,
-                duration = snackbarDuration(error),
+                duration = snackbarDuration(error, hasAction = staleRefreshAction != null),
             )
         if (result == SnackbarResult.ActionPerformed) staleRefreshAction?.onClick?.invoke()
     }
@@ -773,6 +775,8 @@ fun PostListScreen(
                 val layers = LocalPlazaLayers.current
                 val motionScheme = MaterialTheme.motionScheme
                 val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
+                val drawsLiveGlass = feedBackdrop != null
+                val slideOffset = with(LocalDensity.current) { gap.roundToPx() }
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
                     // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
                     // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
@@ -781,12 +785,21 @@ fun PostListScreen(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
+                        // Fade and size transitions crop the live glass shadow to the button's bounds.
                         AnimatedVisibility(
                             visible = navigationBarHidden && scrolledFromTop && posts.itemCount > 0,
-                            enter = expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                fadeIn(motionScheme.defaultEffectsSpec()),
-                            exit = shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                fadeOut(motionScheme.fastEffectsSpec()),
+                            enter = if (drawsLiveGlass) {
+                                slideInVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                            } else {
+                                expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeIn(motionScheme.defaultEffectsSpec())
+                            },
+                            exit = if (drawsLiveGlass) {
+                                slideOutVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                            } else {
+                                shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeOut(motionScheme.fastEffectsSpec())
+                            },
                         ) {
                             CollapsedRailActionButton(action = collapsedRefreshAction)
                         }

@@ -1,0 +1,59 @@
+{
+  "servers": [
+    {
+      "id": "node-hk",
+      "name": "HK-01",
+      "server_group": "Asia",
+      "region": "HK",
+      "os": "Debian GNU/Linux 12 (bookworm)",
+      "arch": "amd64",
+      "cpu_cores": 2,
+      "sort_order": 2,
+      "is_hidden": "0",
+      "cpu": 18.5,
+      "load_avg": "0.40 0.25 0.15",
+      "ram_total": 2048,
+      "ram_used": 512.5,
+      "swap_total": 1024,
+      "swap_used": 64,
+      "disk_total": 40960,
+      "disk_used": 10240,
+      "net_in_speed": 4096,
+      "net_out_speed": 2048,
+      "net_rx": 10000000000,
+      "net_tx": 8000000000,
+      "processes": 98,
+      "tcp_conn": 12,
+      "udp_conn": 4,
+      "boot_time": "1799900000000",
+      "last_updated": 1800000000000,
+      "price": "99.00",
+      "currency": "CNY",
+      "billing_cycle": "year",
+      "expire_date": "2030-01-01",
+      "traffic_limit": "500.0",
+      "traffic_calc_type": "total",
+      "reset_day": 1,
+      "net_rx_monthly": 30000000000,
+      "net_tx_monthly": 20000000000,
+      "tags": "vps,relay"
+    },
+    {
+      "id": "node-stale",
+      "name": "US-01",
+      "server_group": "US",
+      "region": "US",
+      "sort_order": 1,
+      "is_hidden": "0",
+      "cpu": 2.0,
+      "last_updated": 1799999000000
+    },
+    {
+      "id": "node-hidden",
+      "name": "Secret",
+      "sort_order": 0,
+      "is_hidden": "1",
+      "last_updated": 1800000000000
+    }
+  ]
+}

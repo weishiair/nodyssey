@@ -2,7 +2,6 @@ package io.github.nodyssey.data.imagehost
 
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -167,14 +166,27 @@ class DataStoreImageHostSettings(
     }
 
     override suspend fun save(config: ImageHostConfig) {
+        val encryptedToken = encryptOrNull(config.token) ?: return
+        val encryptedHeaderValue =
+            if (config.provider == ImageHostProvider.CUSTOM) {
+                encryptOrNull(config.custom.headerValue) ?: return
+            } else {
+                ""
+            }
+        val encryptedFormFields =
+            if (config.provider == ImageHostProvider.CUSTOM) {
+                encryptOrNull(config.custom.formFields) ?: return
+            } else {
+                ""
+            }
         dataStore.edit { preferences ->
-            preferences.putSecret(ImageHostKeys.token(config.provider), config.token)
+            preferences[ImageHostKeys.token(config.provider)] = encryptedToken
             preferences[ImageHostKeys.siteUrl(config.provider)] = config.siteUrl.normalizedSiteUrl()
             if (config.provider != ImageHostProvider.CUSTOM) return@edit
             preferences[ImageHostKeys.CUSTOM_FILE_FIELD] = config.custom.fileField.trim()
             preferences[ImageHostKeys.CUSTOM_HEADER_NAME] = config.custom.headerName.trim()
-            preferences.putSecret(ImageHostKeys.CUSTOM_HEADER_VALUE, config.custom.headerValue)
-            preferences.putSecret(ImageHostKeys.CUSTOM_FORM_FIELDS, config.custom.formFields)
+            preferences[ImageHostKeys.CUSTOM_HEADER_VALUE] = encryptedHeaderValue
+            preferences[ImageHostKeys.CUSTOM_FORM_FIELDS] = encryptedFormFields
             preferences[ImageHostKeys.CUSTOM_URL_PATH] = config.custom.urlPath.trim()
             preferences[ImageHostKeys.CUSTOM_URL_PREFIX] = config.custom.urlPrefix.trim()
         }
@@ -227,12 +239,14 @@ class DataStoreImageHostSettings(
     /**
      * A credential on its way out.
      *
-     * A device that cannot encrypt stores nothing rather than the credential in the clear: the user
-     * sees an empty field and has to paste the token again, which is recoverable. A leaked token is
-     * not — it uploads under their account until they think to rotate it.
+     * A device that cannot encrypt returns `null` rather than storing the credential in the clear:
+     * callers abort the write so an empty store stays empty (no plaintext leak) while an existing
+     * working credential is left intact rather than overwritten with blank.
      */
-    private fun MutablePreferences.putSecret(key: Preferences.Key<String>, value: String) {
-        this[key] = cipher.encrypt(value.trim()).orEmpty()
+    private fun encryptOrNull(value: String): String? {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return ""
+        return cipher.encrypt(trimmed)
     }
 
     /**

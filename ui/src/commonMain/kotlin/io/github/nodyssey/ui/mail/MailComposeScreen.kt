@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -51,9 +52,11 @@ import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.mail_body
 import io.github.nodyssey.ui.resources.mail_compose
+import io.github.nodyssey.ui.resources.mail_compose_api_key_required
 import io.github.nodyssey.ui.resources.mail_compose_blank
 import io.github.nodyssey.ui.resources.mail_compose_connection_expired
 import io.github.nodyssey.ui.resources.mail_compose_no_sender
+import io.github.nodyssey.ui.resources.mail_compose_web_session_draft_notice
 import io.github.nodyssey.ui.resources.mail_delivery_draft
 import io.github.nodyssey.ui.resources.mail_delivery_failed
 import io.github.nodyssey.ui.resources.mail_delivery_queued
@@ -67,6 +70,7 @@ import io.github.nodyssey.ui.resources.mail_recipients
 import io.github.nodyssey.ui.resources.mail_recipients_bcc
 import io.github.nodyssey.ui.resources.mail_recipients_cc
 import io.github.nodyssey.ui.resources.mail_recipients_hint
+import io.github.nodyssey.ui.resources.mail_scope_mail_send
 import io.github.nodyssey.ui.resources.mail_send
 import io.github.nodyssey.ui.resources.mail_send_http_rejected
 import io.github.nodyssey.ui.resources.mail_send_uncertain
@@ -137,7 +141,7 @@ internal fun MailComposeScreen(
     val scroll = rememberScrollState()
     var choosingSender by remember { mutableStateOf(false) }
     var showingOptions by remember { mutableStateOf(false) }
-    val hasDraft = draft.hasText && !state.expired && !state.submitted
+    val hasDraft = draft.hasText && !state.expired && !state.requiresApiKey && !state.submitted
     val locked = state.sending || state.savingDraft || state.nextAction != null
     val close = {
         if (!locked) {
@@ -192,7 +196,7 @@ internal fun MailComposeScreen(
                                 }
                             }
                         }
-                        if (sender != null && !state.submitted && !state.expired) {
+                        if (sender != null && !state.submitted && !state.expired && !state.requiresApiKey) {
                             // Keep Send in the same Compose surface as the focused editor while the keyboard is open.
                             Button(
                                 onClick = {
@@ -235,6 +239,46 @@ internal fun MailComposeScreen(
                         Text(stringResource(Res.string.mail_compose_connection_expired))
                     }
 
+                    state.requiresApiKey -> {
+                        LayerCard(
+                            contentPadding = PaddingValues(Spacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            Text(stringResource(Res.string.mail_compose_api_key_required))
+                            if (draft.hasText) {
+                                Text(
+                                    stringResource(Res.string.mail_compose_web_session_draft_notice),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (draft.hasText) {
+                            SelectionContainer {
+                                LayerCard(
+                                    contentPadding = PaddingValues(Spacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                ) {
+                                    if (draft.to.isNotBlank()) {
+                                        MailReadOnlyDraftField(Res.string.mail_recipients, draft.to)
+                                    }
+                                    if (draft.cc.isNotBlank()) {
+                                        MailReadOnlyDraftField(Res.string.mail_recipients_cc, draft.cc)
+                                    }
+                                    if (draft.bcc.isNotBlank()) {
+                                        MailReadOnlyDraftField(Res.string.mail_recipients_bcc, draft.bcc)
+                                    }
+                                    if (draft.subject.isNotBlank()) {
+                                        MailReadOnlyDraftField(Res.string.mail_subject, draft.subject)
+                                    }
+                                    if (draft.body.isNotBlank()) {
+                                        MailReadOnlyDraftField(Res.string.mail_body, draft.body)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     state.submitted -> LayerCard(contentPadding = PaddingValues(Spacing.xl)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
@@ -261,6 +305,8 @@ internal fun MailComposeScreen(
                             LayerCard(contentPadding = PaddingValues(Spacing.lg)) {
                                 val status = state.responseStatus
                                 val message = when {
+                                    error == MailError.PERMISSION -> stringResource(Res.string.mail_scope_mail_send)
+
                                     status != null && status >= 500 -> stringResource(Res.string.mail_send_uncertain)
 
                                     status != null -> stringResource(Res.string.mail_send_http_rejected, status)
@@ -347,6 +393,18 @@ internal fun MailComposeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MailReadOnlyDraftField(label: StringResource, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Text(
+            text = stringResource(label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(text = value, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

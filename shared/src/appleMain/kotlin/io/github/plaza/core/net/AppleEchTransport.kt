@@ -39,6 +39,7 @@ class AppleEchTransport(
     private val byteSession: () -> NSURLSession,
     private val storage: NSHTTPCookieStorage = NSHTTPCookieStorage.sharedHTTPCookieStorage,
     private val forumResponses: ForumResponseDiagnostics? = null,
+    private val followRedirects: Boolean = true,
 ) : HttpTransport {
     private val cookies = AppleCookieStore(storage)
 
@@ -127,7 +128,7 @@ class AppleEchTransport(
             sessionCookies.dropUnreplayable()
             val responseHeaders = result.headers.groupBy({ it[0].lowercase() }, { it[1] }).mapValues { it.value.joinToString(",") }
             val location = responseHeaders["location"]
-            if (result.code !in REDIRECTS || location == null) {
+            if (!followRedirects || result.code !in REDIRECTS || location == null) {
                 val sentCookieNames = if (observeFailure && result.code in 400..599) {
                     ForumResponseDiagnostics.cookieNames(headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value)
                 } else {
