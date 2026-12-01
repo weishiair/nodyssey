@@ -51,6 +51,7 @@ import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.mail_body
 import io.github.nodyssey.ui.resources.mail_compose
+import io.github.nodyssey.ui.resources.mail_compose_api_key_required
 import io.github.nodyssey.ui.resources.mail_compose_blank
 import io.github.nodyssey.ui.resources.mail_compose_connection_expired
 import io.github.nodyssey.ui.resources.mail_compose_no_sender
@@ -67,6 +68,7 @@ import io.github.nodyssey.ui.resources.mail_recipients
 import io.github.nodyssey.ui.resources.mail_recipients_bcc
 import io.github.nodyssey.ui.resources.mail_recipients_cc
 import io.github.nodyssey.ui.resources.mail_recipients_hint
+import io.github.nodyssey.ui.resources.mail_scope_mail_send
 import io.github.nodyssey.ui.resources.mail_send
 import io.github.nodyssey.ui.resources.mail_send_http_rejected
 import io.github.nodyssey.ui.resources.mail_send_uncertain
@@ -137,7 +139,7 @@ internal fun MailComposeScreen(
     val scroll = rememberScrollState()
     var choosingSender by remember { mutableStateOf(false) }
     var showingOptions by remember { mutableStateOf(false) }
-    val hasDraft = draft.hasText && !state.expired && !state.submitted
+    val hasDraft = draft.hasText && !state.expired && !state.requiresApiKey && !state.submitted
     val locked = state.sending || state.savingDraft || state.nextAction != null
     val close = {
         if (!locked) {
@@ -165,7 +167,7 @@ internal fun MailComposeScreen(
                         }
                     },
                     actions = {
-                        if (!state.loading && !state.expired && !state.submitted) {
+                        if (!state.loading && !state.expired && !state.requiresApiKey && !state.submitted) {
                             Box {
                                 IconButton(onClick = { showingOptions = true }, enabled = !locked) {
                                     PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.mail_options))
@@ -192,7 +194,7 @@ internal fun MailComposeScreen(
                                 }
                             }
                         }
-                        if (sender != null && !state.submitted && !state.expired) {
+                        if (sender != null && !state.submitted && !state.expired && !state.requiresApiKey) {
                             // Keep Send in the same Compose surface as the focused editor while the keyboard is open.
                             Button(
                                 onClick = {
@@ -235,6 +237,10 @@ internal fun MailComposeScreen(
                         Text(stringResource(Res.string.mail_compose_connection_expired))
                     }
 
+                    state.requiresApiKey -> LayerCard(contentPadding = PaddingValues(Spacing.lg)) {
+                        Text(stringResource(Res.string.mail_compose_api_key_required))
+                    }
+
                     state.submitted -> LayerCard(contentPadding = PaddingValues(Spacing.xl)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
@@ -261,6 +267,8 @@ internal fun MailComposeScreen(
                             LayerCard(contentPadding = PaddingValues(Spacing.lg)) {
                                 val status = state.responseStatus
                                 val message = when {
+                                    error == MailError.PERMISSION -> stringResource(Res.string.mail_scope_mail_send)
+
                                     status != null && status >= 500 -> stringResource(Res.string.mail_send_uncertain)
 
                                     status != null -> stringResource(Res.string.mail_send_http_rejected, status)

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.nodyssey.data.mail.MailAuthMode
 import io.github.nodyssey.data.mail.MailDraft
 import io.github.nodyssey.data.mail.MailError
 import io.github.nodyssey.data.mail.MailException
@@ -25,6 +26,7 @@ internal enum class MailComposeAction { CLOSE, OPEN_DRAFTS, START_BLANK }
 internal data class MailComposeState(
     val loading: Boolean = true,
     val expired: Boolean = false,
+    val requiresApiKey: Boolean = false,
     val mailboxes: List<Mailbox> = emptyList(),
     val draft: MailDraft = MailDraft(),
     val savingDraft: Boolean = false,
@@ -37,7 +39,7 @@ internal data class MailComposeState(
     val rejection: String? = null,
 ) {
     val sender: Mailbox? get() = mailboxes.firstOrNull { it.id == draft.mailboxId } ?: mailboxes.firstOrNull()
-    val canSend: Boolean get() = !loading && !expired && !savingDraft && !sending && !submitted && nextAction == null &&
+    val canSend: Boolean get() = !loading && !expired && !requiresApiKey && !savingDraft && !sending && !submitted && nextAction == null &&
         sender?.let { draft.outgoing(it).isValid } == true
 }
 
@@ -63,6 +65,11 @@ internal class MailComposeViewModel(
                     sendJob?.cancel()
                     saveJob?.cancel()
                     state.value = MailComposeState(loading = false, expired = true)
+                } else if (connection.initialized && connection.authMode == MailAuthMode.WEB_SESSION) {
+                    loadJob?.cancel()
+                    sendJob?.cancel()
+                    saveJob?.cancel()
+                    state.value = MailComposeState(loading = false, requiresApiKey = true)
                 }
             }
         }
@@ -70,11 +77,15 @@ internal class MailComposeViewModel(
     }
 
     fun loadMailboxes() {
-        if (state.value.expired || loadJob?.isActive == true) return
+        if (state.value.expired || state.value.requiresApiKey || loadJob?.isActive == true) return
         state.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             runCatchingExceptCancellation {
                 repository.initialize()
+                if (repository.connection.value.authMode == MailAuthMode.WEB_SESSION) {
+                    state.value = MailComposeState(loading = false, requiresApiKey = true)
+                    return@runCatchingExceptCancellation null
+                }
                 if (!draftLoaded) {
                     val drafts = repository.drafts(generation)
                     val saved = if (existingDraftId == null) {
@@ -85,14 +96,16 @@ internal class MailComposeViewModel(
                     draftLoaded = true
                     if (saved != null) {
                         draftId = saved.id
-                        state.update { if (it.expired) it else it.copy(draft = saved.draft) }
+                        state.update { if (it.expired || it.requiresApiKey) it else it.copy(draft = saved.draft) }
                     }
                 }
                 repository.mailboxes(generation).filterNot(Mailbox::sendDisabled)
             }.onSuccess { mailboxes ->
-                state.update { if (it.expired) it else it.copy(loading = false, mailboxes = mailboxes) }
+                if (mailboxes != null) {
+                    state.update { if (it.expired || it.requiresApiKey) it else it.copy(loading = false, mailboxes = mailboxes) }
+                }
             }.onFailure { failure ->
-                state.update { if (it.expired) it else it.copy(loading = false, error = failure.mailError()) }
+                state.update { if (it.expired || it.requiresApiKey) it else it.copy(loading = false, error = failure.mailError()) }
             }
         }
     }

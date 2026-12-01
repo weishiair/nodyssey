@@ -172,6 +172,86 @@ class MailViewModelTest {
     }
 
     @Test
+    fun `web session locks non-inbox management while keeping inbox and spam readable`() = runTest(dispatcher) {
+        var folderCalls = 0
+        var tagCalls = 0
+        var moveCalls = 0
+        var flagCalls = 0
+        var aliasCalls = 0
+        val requestedFolders = mutableListOf<io.github.nodyssey.data.mail.MailFolderScope>()
+        val repository = FakeMailRepository().apply {
+            connection.value = MailConnection(initialized = true, generation = 1, connected = true, authMode = MailAuthMode.WEB_SESSION)
+            listAnswer = { _, _, filter ->
+                requestedFolders += filter.folder
+                MailPage(listOf(MAIL), null, 1)
+            }
+            foldersAnswer = {
+                folderCalls++
+                listOf(MailFolder(5, "Custom"))
+            }
+            tagsAnswer = {
+                tagCalls++
+                listOf(MailTag(3, "Important"))
+            }
+            moveAnswer = { _, _ -> moveCalls++ }
+            flagAnswer = { _, _ -> flagCalls++ }
+            checkAliasAnswer = {
+                aliasCalls++
+                true
+            }
+        }
+        val inbox = MailInboxViewModel(repository, AppDispatchers(dispatcher, dispatcher))
+        advanceUntilIdle()
+
+        inbox.changeFilter(MailListFilter(folder = io.github.nodyssey.data.mail.MailSystemFolder.SENT))
+        inbox.changeFilter(MailListFilter(folder = MailFolder(5, "Custom")))
+        inbox.changeFilter(MailListFilter(tagId = 3))
+        inbox.loadFolders()
+        inbox.loadTags()
+        inbox.createTag("Work")
+        inbox.toggleFlag(MAIL)
+        inbox.toggleSelection()
+        inbox.selectVisible()
+        inbox.moveSelected(5)
+        inbox.setSelectedTag(3, true)
+        inbox.checkAlias("alias@example.org")
+        advanceUntilIdle()
+
+        assertEquals(io.github.nodyssey.data.mail.MailSystemFolder.INBOX, inbox.uiState.value.filter.folder)
+        assertNull(inbox.uiState.value.filter.tagId)
+        assertEquals(0, folderCalls)
+        assertEquals(0, tagCalls)
+        assertEquals(0, moveCalls)
+        assertEquals(0, flagCalls)
+        assertEquals(0, aliasCalls)
+
+        inbox.changeFilter(MailListFilter(folder = io.github.nodyssey.data.mail.MailSystemFolder.SPAM))
+        advanceUntilIdle()
+        assertEquals(io.github.nodyssey.data.mail.MailSystemFolder.SPAM, inbox.uiState.value.filter.folder)
+        assertEquals(listOf<io.github.nodyssey.data.mail.MailFolderScope>(io.github.nodyssey.data.mail.MailSystemFolder.SPAM), requestedFolders)
+    }
+
+    @Test
+    fun `compose requires api key under web session and never sends`() = runTest(dispatcher) {
+        var sent = 0
+        val repository = FakeMailRepository().apply {
+            connection.value = MailConnection(initialized = true, generation = 1, connected = true, authMode = MailAuthMode.WEB_SESSION)
+            sendAnswer = { sent++ }
+        }
+        val composer = MailComposeViewModel(repository, generation = 1, selectedMailboxId = 7)
+        advanceUntilIdle()
+
+        assertTrue(composer.uiState.value.requiresApiKey)
+        assertFalse(composer.uiState.value.canSend)
+        composer.edit(MailDraft(mailboxId = 7, to = "test@example.org", subject = "Hello", body = "Message"))
+        composer.send()
+        advanceUntilIdle()
+
+        assertEquals(0, sent)
+        assertFalse(composer.uiState.value.submitted)
+    }
+
+    @Test
     fun `global inbox checks update an empty inbox without another screen request and reject stale snapshots`() = runTest(dispatcher) {
         val repository = FakeMailRepository().apply { inboxAnswer = { _, _ -> MailPage(emptyList(), null, 0) } }
         val inbox = MailInboxViewModel(repository, AppDispatchers(dispatcher, dispatcher))
@@ -754,10 +834,14 @@ internal class FakeMailRepository : MailRepository {
 
     override suspend fun mailboxes(generation: Long) = availableMailboxes
 
-    override suspend fun list(generation: Long, mailboxId: Long?, offset: Int, filter: MailListFilter) =
-        inbox(generation, mailboxId, offset)
+    var listAnswer: (suspend (Long?, Int, MailListFilter) -> MailPage)? = null
 
-    override suspend fun folders(generation: Long): List<MailFolder> = emptyList()
+    override suspend fun list(generation: Long, mailboxId: Long?, offset: Int, filter: MailListFilter) =
+        listAnswer?.invoke(mailboxId, offset, filter) ?: inbox(generation, mailboxId, offset)
+
+    var foldersAnswer: suspend () -> List<MailFolder> = { emptyList() }
+
+    override suspend fun folders(generation: Long): List<MailFolder> = foldersAnswer()
 
     var sendAnswer: suspend (OutgoingMail) -> Unit = { error("Unexpected send") }
 
@@ -770,13 +854,17 @@ internal class FakeMailRepository : MailRepository {
 
     override suspend fun saveDraft(generation: Long, id: String, draft: MailDraft) = saveDraftAnswer(id, draft)
 
-    override suspend fun tags(generation: Long): List<MailTag> = emptyList()
+    var tagsAnswer: suspend () -> List<MailTag> = { emptyList() }
+
+    override suspend fun tags(generation: Long): List<MailTag> = tagsAnswer()
 
     override suspend fun createTag(generation: Long, name: String) = error("Unexpected tag creation")
 
     override suspend fun setTag(generation: Long, id: Long, tagId: Long, attach: Boolean) = error("Unexpected tag change")
 
-    override suspend fun checkAddress(generation: Long, address: String) = error("Unexpected address check")
+    var checkAliasAnswer: suspend (String) -> Boolean = { error("Unexpected address check") }
+
+    override suspend fun checkAddress(generation: Long, address: String) = checkAliasAnswer(address)
 
     override suspend fun createMailbox(generation: Long, address: String) = error("Unexpected mailbox creation")
 
@@ -784,7 +872,9 @@ internal class FakeMailRepository : MailRepository {
 
     override suspend fun downloadAttachment(generation: Long, mailId: Long, attachment: MailAttachment) = error("Unexpected download")
 
-    override suspend fun flag(generation: Long, id: Long, flagged: Boolean) = error("Unexpected flag request")
+    var flagAnswer: suspend (Long, Boolean) -> Unit = { _, _ -> error("Unexpected flag request") }
+
+    override suspend fun flag(generation: Long, id: Long, flagged: Boolean) = flagAnswer(id, flagged)
 
     var moveAnswer: suspend (Long, Long?) -> Unit = { _, _ -> error("Unexpected move request") }
 

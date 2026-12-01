@@ -77,6 +77,7 @@ data class MailInboxUiState(
     val createdTag: MailTag? = null,
 ) {
     val visibleMessages: List<MailMessage> get() = if (unreadOnly) messages.filterNot(MailMessage::isRead) else messages
+    val isWebSessionOnly: Boolean get() = authMode == MailAuthMode.WEB_SESSION
 }
 
 data class MailAliasState(
@@ -423,6 +424,7 @@ class MailInboxViewModel(
     fun changeFilter(filter: MailListFilter) {
         val current = state.value
         val normalized = filter.copy(search = filter.search.trim(), tagId = filter.tagId.takeUnless { filter.isSent })
+        if (current.isWebSessionOnly && (normalized.isSent || normalized.folder is MailFolder || normalized.tagId != null)) return
         if (!current.connected || current.markingAllRead || current.changingMessages || current.filter == normalized) return
         loadJob?.cancel()
         state.update {
@@ -445,7 +447,7 @@ class MailInboxViewModel(
     }
 
     fun loadFolders() {
-        if (state.value.loadingFolders) return
+        if (state.value.isWebSessionOnly || state.value.loadingFolders) return
         val expected = generation
         state.update { it.copy(loadingFolders = true, foldersError = null) }
         foldersJob = viewModelScope.launch {
@@ -482,12 +484,15 @@ class MailInboxViewModel(
 
     fun markSelectedRead() = changeSelected { expected, mail -> repository.markRead(expected, mail, true) }
 
-    fun moveSelected(folderId: Long?) = changeSelected(reload = true) { expected, mail ->
-        repository.move(expected, mail.id, folderId)
+    fun moveSelected(folderId: Long?) {
+        if (state.value.isWebSessionOnly) return
+        changeSelected(reload = true) { expected, mail ->
+            repository.move(expected, mail.id, folderId)
+        }
     }
 
     fun toggleFlag(mail: MailMessage) {
-        if (state.value.changingMessages || state.value.filter.isSent) return
+        if (state.value.isWebSessionOnly || state.value.changingMessages || state.value.filter.isSent) return
         val expected = generation
         state.update { it.copy(changingMessages = true) }
         mailboxActionJob = viewModelScope.launch {
@@ -540,7 +545,7 @@ class MailInboxViewModel(
     }
 
     fun loadTags() {
-        if (state.value.loadingTags || state.value.creatingTag) return
+        if (state.value.isWebSessionOnly || state.value.loadingTags || state.value.creatingTag) return
         val expected = generation
         state.update { it.copy(loadingTags = true, tagsError = null) }
         tagsJob = viewModelScope.launch {
@@ -558,7 +563,7 @@ class MailInboxViewModel(
 
     fun createTag(name: String) {
         val value = name.trim()
-        if (value.isEmpty() || state.value.creatingTag || state.value.loadingTags) return
+        if (state.value.isWebSessionOnly || value.isEmpty() || state.value.creatingTag || state.value.loadingTags) return
         val expected = generation
         state.update { it.copy(creatingTag = true, tagsError = null, createdTag = null) }
         tagsJob = viewModelScope.launch {
@@ -576,9 +581,12 @@ class MailInboxViewModel(
 
     fun clearCreatedTag() = state.update { it.copy(createdTag = null) }
 
-    fun setSelectedTag(tagId: Long, attach: Boolean) = changeSelected(reload = true) { expected, mail ->
-        val tags = mail.tags
-        if (tags == null || tags.any { it.id == tagId } != attach) repository.setTag(expected, mail.id, tagId, attach)
+    fun setSelectedTag(tagId: Long, attach: Boolean) {
+        if (state.value.isWebSessionOnly) return
+        changeSelected(reload = true) { expected, mail ->
+            val tags = mail.tags
+            if (tags == null || tags.any { it.id == tagId } != attach) repository.setTag(expected, mail.id, tagId, attach)
+        }
     }
 
     fun resetAlias() {
@@ -588,7 +596,7 @@ class MailInboxViewModel(
 
     fun checkAlias(address: String) {
         val value = address.trim()
-        if (!isMailAddress(value) || state.value.alias.busy) return
+        if (state.value.isWebSessionOnly || !isMailAddress(value) || state.value.alias.busy) return
         val expected = generation
         state.update { it.copy(alias = MailAliasState(busy = true)) }
         aliasJob = viewModelScope.launch {
@@ -609,7 +617,7 @@ class MailInboxViewModel(
     fun createAlias(address: String) {
         val value = address.trim()
         val alias = state.value.alias
-        if (alias.busy || !alias.available || alias.checkedAddress != value) return
+        if (state.value.isWebSessionOnly || alias.busy || !alias.available || alias.checkedAddress != value) return
         val expected = generation
         state.update { it.copy(alias = alias.copy(busy = true, error = null)) }
         aliasJob = viewModelScope.launch {

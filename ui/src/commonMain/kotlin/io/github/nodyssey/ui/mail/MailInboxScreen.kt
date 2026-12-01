@@ -12,14 +12,17 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -34,13 +37,14 @@ import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -74,20 +78,17 @@ import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_search
 import io.github.nodyssey.ui.resources.mail_all_mailboxes
-import io.github.nodyssey.ui.resources.mail_api_key
-import io.github.nodyssey.ui.resources.mail_api_key_switch_hint
 import io.github.nodyssey.ui.resources.mail_api_key_switch_title
 import io.github.nodyssey.ui.resources.mail_authorize
 import io.github.nodyssey.ui.resources.mail_authorize_hint
 import io.github.nodyssey.ui.resources.mail_authorize_website
+import io.github.nodyssey.ui.resources.mail_authorize_website_hint
 import io.github.nodyssey.ui.resources.mail_change_failed
 import io.github.nodyssey.ui.resources.mail_compose
-import io.github.nodyssey.ui.resources.mail_connect
-import io.github.nodyssey.ui.resources.mail_connect_hint
+import io.github.nodyssey.ui.resources.mail_compose_api_key_locked
 import io.github.nodyssey.ui.resources.mail_connect_title
 import io.github.nodyssey.ui.resources.mail_connecting
 import io.github.nodyssey.ui.resources.mail_create_alias
-import io.github.nodyssey.ui.resources.mail_create_key
 import io.github.nodyssey.ui.resources.mail_disconnect
 import io.github.nodyssey.ui.resources.mail_disconnect_hint
 import io.github.nodyssey.ui.resources.mail_empty
@@ -101,12 +102,14 @@ import io.github.nodyssey.ui.resources.mail_no_matches
 import io.github.nodyssey.ui.resources.mail_open_website
 import io.github.nodyssey.ui.resources.mail_options
 import io.github.nodyssey.ui.resources.mail_replace_key
-import io.github.nodyssey.ui.resources.mail_scopes_hint
 import io.github.nodyssey.ui.resources.mail_select_visible
 import io.github.nodyssey.ui.resources.mail_selected_count
 import io.github.nodyssey.ui.resources.mail_title
 import io.github.nodyssey.ui.resources.mail_use_key
+import io.github.nodyssey.ui.resources.mail_use_key_badge
+import io.github.nodyssey.ui.resources.mail_use_key_hint
 import io.github.nodyssey.ui.resources.mail_verify_and_retry
+import io.github.nodyssey.ui.resources.mail_web_session_only_subtitle
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
@@ -118,7 +121,6 @@ import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaExtendedFab
-import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
@@ -126,6 +128,7 @@ import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.StatusAction
 import io.github.plaza.designsys.component.StatusView
+import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.component.rememberPlatformHaptics
@@ -134,6 +137,7 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
+import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.readableWidth
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.flow.first
@@ -309,8 +313,8 @@ fun MailInboxScreen(
             onDismiss = { showingTagSheet = false },
         )
     }
-    LaunchedEffect(state.selectionMode) {
-        if (state.selectionMode && controls != null) {
+    LaunchedEffect(state.selectionMode, state.isWebSessionOnly) {
+        if (state.selectionMode && controls != null && !state.isWebSessionOnly) {
             controls.loadFolders()
             controls.tags.load()
         }
@@ -318,12 +322,19 @@ fun MailInboxScreen(
     var menu by remember(state.generation) { mutableStateOf<MailInboxMenu?>(null) }
     var usingKey by remember { mutableStateOf(false) }
     var switchingToKey by remember { mutableStateOf(false) }
+    var apiKeySheetReason by remember { mutableStateOf<MailApiKeyFeature?>(null) }
     var keySwitchGeneration by remember { mutableStateOf<Long?>(null) }
+    val openApiKeySheet: (MailApiKeyFeature?) -> Unit = { reason ->
+        keySwitchGeneration = state.generation
+        apiKeySheetReason = reason
+        switchingToKey = true
+    }
     LaunchedEffect(state.authMode, state.connected, state.generation, switchingToKey, keySwitchGeneration) {
         if (switchingToKey && state.connected && state.authMode == MailAuthMode.API_KEY &&
             keySwitchGeneration != null && state.generation != keySwitchGeneration
         ) {
             switchingToKey = false
+            apiKeySheetReason = null
             keySwitchGeneration = null
             apiKey.clearText()
         }
@@ -335,10 +346,16 @@ fun MailInboxScreen(
     val oneHanded = !state.selectionMode && !searchVisible
     val mailBackdrop = rememberLiquidGlassBackdrop(LocalPlazaLayers.current.page)
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 } }
-    val canCompose = state.connected && !state.selectionMode && onCompose != null && state.mailboxes.any { !it.sendDisabled }
+    val canCompose = state.connected && !state.selectionMode && !state.isWebSessionOnly && onCompose != null && state.mailboxes.any { !it.sendDisabled }
+    val showLockedCompose = state.connected && !state.selectionMode && state.isWebSessionOnly && onCompose != null && state.mailboxes.isNotEmpty()
     val selectedMailboxAddress = state.mailboxes.firstOrNull { it.id == state.selectedMailboxId }?.address
     val topBarSubtitle = if (state.connected && state.mailboxes.isNotEmpty()) {
-        selectedMailboxAddress ?: stringResource(Res.string.mail_all_mailboxes)
+        val scopeLabel = selectedMailboxAddress ?: stringResource(Res.string.mail_all_mailboxes)
+        if (state.isWebSessionOnly) {
+            stringResource(Res.string.mail_web_session_only_subtitle, scopeLabel)
+        } else {
+            scopeLabel
+        }
     } else {
         null
     }
@@ -399,10 +416,8 @@ fun MailInboxScreen(
                             },
                             onCreateAlias = { creatingAlias = true },
                             onAuthorize = onAuthorize,
-                            onUseKey = {
-                                keySwitchGeneration = state.generation
-                                switchingToKey = true
-                            },
+                            onUseKey = { openApiKeySheet(null) },
+                            onRequireApiKey = openApiKeySheet,
                             onDisconnect = onDisconnect,
                         )
                     } else {
@@ -458,10 +473,8 @@ fun MailInboxScreen(
                                         onRefresh = onRefresh,
                                         onCreateAlias = { creatingAlias = true },
                                         onAuthorize = onAuthorize,
-                                        onUseKey = {
-                                            keySwitchGeneration = state.generation
-                                            switchingToKey = true
-                                        },
+                                        onUseKey = { openApiKeySheet(null) },
+                                        onRequireApiKey = openApiKeySheet,
                                         onDisconnect = onDisconnect,
                                     )
                                 }
@@ -472,15 +485,19 @@ fun MailInboxScreen(
             }
         },
         floatingActionButton = {
-            if (canCompose) {
+            if (canCompose || showLockedCompose) {
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides mailBackdrop) {
                     PlazaExtendedFab(
-                        text = stringResource(Res.string.mail_compose),
-                        icon = Icons.Default.Edit,
-                        nativeSymbol = "square.and.pencil",
+                        text = stringResource(if (showLockedCompose) Res.string.mail_compose_api_key_locked else Res.string.mail_compose),
+                        icon = if (showLockedCompose) Icons.Default.Lock else Icons.Default.Edit,
+                        nativeSymbol = if (showLockedCompose) "lock.fill" else "square.and.pencil",
                         expanded = fabExpanded,
                         onClick = {
-                            if (!state.changingMessages && !state.connecting) onCompose()
+                            if (showLockedCompose) {
+                                openApiKeySheet(MailApiKeyFeature.COMPOSE)
+                            } else if (!state.changingMessages && !state.connecting) {
+                                onCompose()
+                            }
                         },
                     )
                 }
@@ -516,9 +533,14 @@ fun MailInboxScreen(
                         controls = controls?.takeIf { state.mailboxes.isNotEmpty() },
                         mailboxPicker = { MailboxPicker(state, onSelectMailbox) },
                         onOpenTags = {
-                            controls?.tags?.load?.invoke()
-                            menu = MailInboxMenu.Tags
+                            if (state.isWebSessionOnly) {
+                                openApiKeySheet(MailApiKeyFeature.TAGS)
+                            } else {
+                                controls?.tags?.load?.invoke()
+                                menu = MailInboxMenu.Tags
+                            }
                         },
+                        onRequireApiKey = openApiKeySheet,
                     )
                 }
                 AdaptivePullToRefreshBox(
@@ -558,7 +580,13 @@ fun MailInboxScreen(
                             MailEmptyState(
                                 state = state,
                                 canCreateAlias = controls != null,
-                                onCreateAlias = { creatingAlias = true },
+                                onCreateAlias = {
+                                    if (state.isWebSessionOnly) {
+                                        openApiKeySheet(MailApiKeyFeature.ALIAS)
+                                    } else {
+                                        creatingAlias = true
+                                    }
+                                },
                                 onOpenWebsite = onOpenWebsite,
                             )
                         }
@@ -571,7 +599,7 @@ fun MailInboxScreen(
                                     start = LayerPageGutter,
                                     end = LayerPageGutter,
                                     top = Spacing.xs,
-                                    bottom = bottomInset + if (canCompose || state.selectionMode) FLOATING_CLEARANCE else Spacing.xl,
+                                    bottom = bottomInset + if (canCompose || showLockedCompose || state.selectionMode) FLOATING_CLEARANCE else Spacing.xl,
                                 ),
                             ) {
                                 if (state.markingAllRead) {
@@ -630,7 +658,7 @@ fun MailInboxScreen(
                                             null
                                         },
                                         selected = (mail.id in state.selectedIds).takeIf { state.selectionMode },
-                                        onToggleFlag = controls?.takeUnless { state.filter.isSent }?.let { { it.toggleFlag(mail) } },
+                                        onToggleFlag = controls?.takeUnless { state.filter.isSent || state.isWebSessionOnly }?.let { { it.toggleFlag(mail) } },
                                         sent = state.filter.isSent,
                                         flagEnabled = !state.changingMessages,
                                         first = index == 0,
@@ -667,6 +695,7 @@ fun MailInboxScreen(
                     MailSelectionBottomBar(
                         state = state,
                         controls = controls,
+                        onRequireApiKey = openApiKeySheet,
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).readableWidth(),
                     )
                 }
@@ -689,69 +718,44 @@ fun MailInboxScreen(
             onDismiss = {
                 if (!state.connecting) {
                     switchingToKey = false
+                    apiKeySheetReason = null
                     apiKey.clearText()
                 }
             },
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+            ),
             title = stringResource(if (state.authMode == MailAuthMode.API_KEY) Res.string.mail_replace_key else Res.string.mail_api_key_switch_title),
             fitNativeSheetContent = true,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (nativeControls) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .verticalScroll(rememberScrollState())
+                        },
+                    )
                     .padding(horizontal = LayerPageGutter)
                     .padding(bottom = Spacing.xxl),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
-                LayerCard(
-                    contentPadding = PaddingValues(Spacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.md),
-                ) {
-                    Text(stringResource(Res.string.mail_api_key_switch_hint), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(Res.string.mail_scopes_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedSecureTextField(
-                        state = apiKey,
-                        label = { Text(stringResource(Res.string.mail_api_key)) },
-                        textObfuscationMode = TextObfuscationMode.Hidden,
-                        enabled = !state.connecting,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = PlazaFieldDefaults.shape,
-                        colors = PlazaFieldDefaults.colors(inCard = true),
-                    )
-                    state.error?.let { error ->
-                        Text(
-                            stringResource(error.messageRes()),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { onOpenWebsite("https://seek.li/manage/support?tab=developer") },
-                            enabled = !state.connecting,
-                        ) {
-                            Text(stringResource(Res.string.mail_create_key))
-                        }
-                        Button(onClick = onConnect, enabled = !state.connecting && apiKey.text.isNotBlank()) {
-                            Text(
-                                stringResource(
-                                    when {
-                                        state.connecting -> Res.string.mail_connecting
-                                        state.authMode == MailAuthMode.API_KEY -> Res.string.mail_replace_key
-                                        else -> Res.string.mail_connect
-                                    },
-                                ),
-                            )
-                        }
-                    }
-                }
+                MailApiKeyGuideCard(
+                    apiKey = apiKey,
+                    connecting = state.connecting,
+                    onConnect = onConnect,
+                    onOpenWebsite = onOpenWebsite,
+                    switching = true,
+                    replacingExistingKey = state.authMode == MailAuthMode.API_KEY,
+                    lockedFeature = apiKeySheetReason,
+                    error = state.error,
+                )
             }
         }
     }
@@ -805,9 +809,16 @@ private fun MailConnectOnboarding(
     bottomInset: Dp,
 ) {
     val colors = MaterialTheme.colorScheme
+    val onboardingListState = rememberMailListState()
+    LaunchedEffect(usingKey, state.error) {
+        if (usingKey) {
+            val targetIndex = if (state.error != null) 3 else 2
+            onboardingListState.animateScrollToItem(targetIndex)
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        state = rememberMailListState(),
+        state = onboardingListState,
         contentPadding = PaddingValues(
             start = LayerPageGutter,
             end = LayerPageGutter,
@@ -889,6 +900,7 @@ private fun MailConnectOnboarding(
                         }
                     },
                     headlineContent = { Text(stringResource(Res.string.mail_authorize_website)) },
+                    supportingContent = { Text(stringResource(Res.string.mail_authorize_website_hint)) },
                     trailingContent = {
                         PlazaIcon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -903,11 +915,24 @@ private fun MailConnectOnboarding(
                     enabled = !state.connecting,
                     onClick = onToggleKey,
                     leadingContent = {
-                        IconBadge(colors.secondaryContainer, colors.onSecondaryContainer, size = 36.dp) {
+                        IconBadge(colors.primaryContainer, colors.primary, size = 36.dp) {
                             PlazaIcon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     },
-                    headlineContent = { Text(stringResource(Res.string.mail_use_key)) },
+                    headlineContent = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(Res.string.mail_use_key))
+                            TonalTag(
+                                text = stringResource(Res.string.mail_use_key_badge),
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                            )
+                        }
+                    },
+                    supportingContent = { Text(stringResource(Res.string.mail_use_key_hint)) },
                     trailingContent = {
                         PlazaIcon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -920,38 +945,12 @@ private fun MailConnectOnboarding(
         }
         if (usingKey) {
             item(key = "connect-api-key") {
-                LayerCard(
-                    contentPadding = PaddingValues(Spacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.md),
-                ) {
-                    Text(stringResource(Res.string.mail_connect_hint), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(Res.string.mail_scopes_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    OutlinedSecureTextField(
-                        state = apiKey,
-                        label = { Text(stringResource(Res.string.mail_api_key)) },
-                        textObfuscationMode = TextObfuscationMode.Hidden,
-                        enabled = !state.connecting,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = PlazaFieldDefaults.shape,
-                        colors = PlazaFieldDefaults.colors(inCard = true),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { onOpenWebsite("https://seek.li/manage/support?tab=developer") }) {
-                            Text(stringResource(Res.string.mail_create_key))
-                        }
-                        Button(onClick = onConnect, enabled = !state.connecting && apiKey.text.isNotBlank()) {
-                            Text(stringResource(if (state.connecting) Res.string.mail_connecting else Res.string.mail_connect))
-                        }
-                    }
-                }
+                MailApiKeyGuideCard(
+                    apiKey = apiKey,
+                    connecting = state.connecting,
+                    onConnect = onConnect,
+                    onOpenWebsite = onOpenWebsite,
+                )
             }
         }
     }
