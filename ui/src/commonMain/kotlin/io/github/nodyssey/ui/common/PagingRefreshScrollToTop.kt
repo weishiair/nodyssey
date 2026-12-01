@@ -518,13 +518,13 @@ private val CombinedLoadStates.isMediatorRefreshLoading: Boolean
 private val CombinedLoadStates.isSourceRefreshLoading: Boolean
     get() = source.refresh is LoadState.Loading
 
-private val CombinedLoadStates.isRefreshIdle: Boolean
+internal val CombinedLoadStates.isRefreshIdle: Boolean
     get() =
         refresh is LoadState.NotLoading &&
             source.refresh is LoadState.NotLoading &&
             (mediator == null || mediator?.refresh is LoadState.NotLoading)
 
-private val CombinedLoadStates.refreshError: Throwable?
+internal val CombinedLoadStates.refreshError: Throwable?
     get() =
         (refresh as? LoadState.Error)?.error
             ?: (mediator?.refresh as? LoadState.Error)?.error
