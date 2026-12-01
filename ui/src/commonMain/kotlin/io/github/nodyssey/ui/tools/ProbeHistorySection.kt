@@ -128,7 +128,7 @@ internal fun ProbeHistorySection(
     selectedLatencyTargetId: Long?,
     selectedLatencyTargetName: String?,
     compareAllLatencies: Boolean,
-    duplicateLatencyNames: Set<String> = emptySet(),
+    duplicateLatencyNames: Set<String>? = null,
     onSelectCompareAllLatencies: () -> Unit,
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
@@ -243,8 +243,8 @@ internal fun ProbeHistorySection(
         val displayLatency = remember(data.latency, panel.snapshot.latencyTargetNames, node.latencies) {
             applySnapshotLatencyNames(panel, node, data.latency)
         }
-        val effectiveDuplicateNames = remember(displayLatency, duplicateLatencyNames) {
-            duplicateLatencyNames + duplicateTargetNameKeys(displayLatency.map { it.name })
+        val effectiveDuplicateNames = duplicateLatencyNames ?: remember(displayLatency) {
+            duplicateTargetNameKeys(displayLatency.map { it.name })
         }
         val canCompareAll = selectedMetric == ProbeChartMetric.LATENCY && displayLatency.size > 1
         val showAllLatencies = canCompareAll && compareAllLatencies
@@ -307,15 +307,13 @@ internal fun ProbeHistorySection(
                 onFocusSeries = { series -> onSelectLatencyTarget(series.targetId, series.name) },
             )
         } else {
-            // Clip latency records to the visible window before computing cadence so single-line
-            // and multi-line views apply the exact same gap decision on every window.
-            val clippedTargetRecords = remember(target, windowStart, windowEnd) {
-                target?.records.orEmpty().filter { it.timestamp in windowStart..windowEnd }
+            val clippedTarget = remember(target, windowStart, windowEnd) {
+                target?.let { clipLatencySeriesForWindow(it.records, windowStart, windowEnd, it.intervalMillis) }
             }
-            val points = remember(data, clippedTargetRecords, selectedMetric) {
+            val points = remember(data, clippedTarget, selectedMetric) {
                 when (selectedMetric) {
                     ProbeChartMetric.LATENCY ->
-                        clippedTargetRecords.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+                        clippedTarget?.first.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
 
                     else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(selectedMetric)) }
                 }
@@ -328,7 +326,7 @@ internal fun ProbeHistorySection(
                 metric = selectedMetric,
                 node = node,
                 interval = if (selectedMetric == ProbeChartMetric.LATENCY) {
-                    target?.let { seriesLinkIntervalMillis(clippedTargetRecords, it.intervalMillis) }
+                    clippedTarget?.second
                 } else {
                     data.resourceIntervalMillis
                 },
@@ -711,6 +709,16 @@ internal fun resolveLatencySeries(
  * intervals show genuine server-side downsampling (e.g. Komari 24H maxCount=1440 widening 60s -> ~180s),
  * so sparse 2- or 3-point windows like `[0, 10, 80]`s never mistake an outage gap for cadence.
  */
+internal fun clipLatencySeriesForWindow(
+    records: List<ProbeLatencyRecord>,
+    start: Long,
+    end: Long,
+    reportedIntervalMillis: Long?,
+): Pair<List<ProbeLatencyRecord>, Long?> {
+    val clipped = records.filter { it.timestamp in start..end }
+    return clipped to seriesLinkIntervalMillis(clipped, reportedIntervalMillis)
+}
+
 internal fun seriesLinkIntervalMillis(
     records: List<ProbeLatencyRecord>,
     reportedIntervalMillis: Long?,
@@ -915,10 +923,10 @@ private fun ProbeMultiLatencyChart(
     val nextSampleLabel = stringResource(Res.string.probe_history_next_sample)
     val latestSampleLabel = stringResource(Res.string.probe_history_latest_sample)
 
-    val seriesLinks = remember(clipped) {
+    val seriesLinks = remember(clipped, start, end) {
         clipped.map { (series, records) ->
-            val points = records.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
-            val linkInterval = seriesLinkIntervalMillis(records, series.intervalMillis)
+            val (inWindow, linkInterval) = clipLatencySeriesForWindow(records, start, end, series.intervalMillis)
+            val points = inWindow.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
             Triple(series, points, probeChartLinks(points, linkInterval))
         }
     }

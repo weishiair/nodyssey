@@ -902,7 +902,7 @@ class ProbeRepositoryTest {
                 },
                 {
                     "id":"empty-window-node","name":"EmptyWindow","last_updated":1800000050,
-                    "ping_ct":null,"loss_ct":100,"ping_bd":false,
+                    "loss_ct":100,"ping_bd":false,
                     "ping":[{"ts":1800000000},{"ts":1800000060}],
                     "tcp_conn":-0.4,"udp_conn":4
                 },
@@ -985,10 +985,53 @@ class ProbeRepositoryTest {
         repo.refresh(panel)
         val hiddenPanel = repo.panels.first().single()
         assertTrue(hiddenPanel.snapshot.nodes.single().latencies.isEmpty())
+        assertEquals("CU", hiddenPanel.snapshot.latencyTargetNames[2L])
         val coldRepo = Fixture(this, RecordingTransport(httpResponse(historyJson))).repository()
         val coldHistory = coldRepo.history(hiddenPanel, hiddenPanel.snapshot.nodes.single(), ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
         assertEquals(listOf("隐藏自定义电信", "CU", "CM", "Node 1"), coldHistory.latency.map { it.name })
         assertEquals(listOf(null, null), coldHistory.latency[2].records.map { it.milliseconds })
+    }
+
+    @Test
+    fun `concurrent refresh arriving during DataStore commit still coalesces without issuing a second HTTP call`() = runTest {
+        val commitStarted = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        var httpCalls = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                httpCalls++
+                return when (httpCalls) {
+                    1 -> httpResponse(MONITOR_NODES)
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"CommittedOnce","online":true}]}""")
+                }
+            }
+        }
+        var writes = 0
+        val repo = Fixture(
+            scope = this,
+            transport = transport,
+            onBeforeUpdate = {
+                writes++
+                if (writes == 2) {
+                    commitStarted.complete(Unit)
+                    releaseCommit.await()
+                }
+            },
+        ).repository()
+        repo.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        val first = launch { repo.refresh(initial) }
+        commitStarted.await()
+        // Second refresh arrives while first refresh holds writeMutex during DataStore commit.
+        val second = launch { repo.refresh(initial) }
+        testScheduler.runCurrent()
+        releaseCommit.complete(Unit)
+        first.join()
+        second.join()
+
+        assertEquals(2, httpCalls)
+        assertEquals("CommittedOnce", repo.panels.first().single().snapshot.nodes.single().name)
     }
 
     @Test

@@ -324,14 +324,16 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val visibleServers = response.servers
             .map { raw -> raw to json.decodeFromJsonElement<CfsmServer>(raw) }
             .filterNot { (_, server) -> server.isHidden?.asScalarString() == "1" || server.isHidden?.asBooleanValue() == true }
-        val customNames = CFSM_CARRIERS.mapNotNull { carrier ->
-            carrier.customName(visibility)?.trim()?.takeIf { it.isNotEmpty() }?.let { carrier.id to it }
-        }.toMap()
+        // Always populate every carrier ID with either the configured custom name or its default
+        // label so clearing a custom name in sysConfig immediately resets cached history labels.
+        val resolvedNames = CFSM_CARRIERS.associate { carrier ->
+            carrier.id to (carrier.customName(visibility)?.trim()?.takeIf { it.isNotEmpty() } ?: carrier.label)
+        }
         val nodes = visibleServers
             .mapIndexed { index, (raw, server) -> index to server.toNode(raw, nowMillis, visibility) }
             .sortedWith(compareBy<Pair<Int, ProbeNode>> { it.second.weight }.thenBy { it.first })
             .map { it.second }
-        return FetchedSnapshot(nodes, customNames)
+        return FetchedSnapshot(nodes, resolvedNames)
     }
 
     private fun komariFailure(error: RpcError?): ProbeException = ProbeException(
@@ -771,9 +773,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 val lossElem = raw[carrier.lossField]
                 if (pingElem.isExplicitFalse()) return@mapNotNull null
                 val hasLivePing = pingElem != null
+                val hasLiveLoss = lossElem != null && !lossElem.isExplicitFalse() && lossElem !is JsonNull
                 val hasInlinePingKey = inlinePing.any { carrier.sampleKey in it }
                 val hasAllEmptyInlinePing = inlinePing.isNotEmpty() && inlinePing.all { it.keys.all { k -> k == "ts" } }
-                val pingEntries = if (hasInlinePingKey || (hasLivePing && hasAllEmptyInlinePing)) {
+                val pingEntries = if (hasInlinePingKey || ((hasLivePing || hasLiveLoss) && hasAllEmptyInlinePing)) {
                     inlinePing.mapNotNull { sample ->
                         val ts = sample["ts"]?.asLongValue()?.let(::normalizeEpochMillis) ?: return@mapNotNull null
                         val valueElem = sample[carrier.sampleKey]
@@ -799,7 +802,6 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 } else {
                     emptyList()
                 }
-                val hasLiveLoss = lossElem != null && !lossElem.isExplicitFalse() && lossElem !is JsonNull
                 val hasInlinePingSignal = samples.any { it.milliseconds != null }
                 val hasInlineLossSignal = lossSamples.any { it.second != null }
                 if (!hasLivePing && !hasLiveLoss && !hasInlinePingSignal && !hasInlineLossSignal) return@mapNotNull null

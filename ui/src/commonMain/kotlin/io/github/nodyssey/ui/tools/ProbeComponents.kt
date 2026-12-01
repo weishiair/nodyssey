@@ -517,7 +517,8 @@ internal fun ProbeLatencySparkline(
 
                 val points = recent.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
                 val pointIndex = points.withIndex().associate { it.value to it.index }
-                val solidLinks = probeChartLinks(points, intervalMillis).filterNot { it.acrossGap }
+                val linkInterval = seriesLinkIntervalMillis(recent, intervalMillis)
+                val solidLinks = probeChartLinks(points, linkInterval).filterNot { it.acrossGap }
 
                 // Group consecutive solid links into smooth runs; isolated valid points render as dots.
                 val runs = mutableListOf<MutableList<Offset>>()

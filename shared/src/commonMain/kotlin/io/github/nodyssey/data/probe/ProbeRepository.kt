@@ -222,6 +222,20 @@ class DefaultProbeRepository(
 
     override suspend fun refresh(panel: ProbePanel) {
         while (true) {
+            // Fast-path coalesce under stateMutex so a concurrent refresh arriving while the first
+            // refresh is holding writeMutex to commit still joins the in-flight request instead of
+            // queuing behind writeMutex and issuing a duplicate HTTP call.
+            val fastJoin = stateMutex.withLock {
+                val epoch = configEpochs[panel.id] ?: 0L
+                inFlight[RefreshKey(panel.id, panel.address, panel.kind, epoch)]
+            }
+            if (fastJoin != null) {
+                when (val completion = fastJoin.await()) {
+                    RefreshCompletion.Done -> return
+                    is RefreshCompletion.Failed -> throw ProbeException(completion.error)
+                    RefreshCompletion.Cancelled -> continue
+                }
+            }
             val key: RefreshKey
             val existing: CompletableDeferred<RefreshCompletion>?
             val owned: CompletableDeferred<RefreshCompletion>?

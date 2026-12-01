@@ -135,7 +135,7 @@ class ProbeChartLinksTest {
             probeChartLinks(allGapWindow.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, allGapInterval).map { it.acrossGap },
         )
 
-        // Clipping to [0, 80]s before cadence calculation ensures pre-window samples cannot skew gap detection.
+        // Production clipLatencySeriesForWindow clips pre-window samples BEFORE computing cadence.
         val withPreWindow = listOf(
             ProbeLatencyRecord(-180_000L, 18),
             ProbeLatencyRecord(-120_000L, 19),
@@ -143,17 +143,31 @@ class ProbeChartLinksTest {
             ProbeLatencyRecord(0L, 20),
             ProbeLatencyRecord(10_000L, 21),
             ProbeLatencyRecord(80_000L, 24),
-        ).filter { it.timestamp in 0L..80_000L }
-        val clippedInterval = seriesLinkIntervalMillis(withPreWindow, reportedIntervalMillis = 10_000L)
+        )
+        val (clippedRecords, clippedInterval) = clipLatencySeriesForWindow(
+            records = withPreWindow,
+            start = 0L,
+            end = 80_000L,
+            reportedIntervalMillis = 10_000L,
+        )
         assertEquals(10_000L, clippedInterval)
         assertEquals(
             listOf(false, true),
-            probeChartLinks(withPreWindow.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, clippedInterval).map { it.acrossGap },
+            probeChartLinks(clippedRecords.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, clippedInterval).map { it.acrossGap },
+        )
+
+        // Regular 60s downsampled samples on a 10s-reported target widen cadence to 60s so both main chart and sparkline connect.
+        val downsampled60s = (0 until 5).map { i -> ProbeLatencyRecord(i * 60_000L, 40 + i) }
+        val sparklineInterval = seriesLinkIntervalMillis(downsampled60s, reportedIntervalMillis = 10_000L)
+        assertEquals(60_000L, sparklineInterval)
+        assertEquals(
+            listOf(false, false, false, false),
+            probeChartLinks(downsampled60s.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, sparklineInterval).map { it.acrossGap },
         )
     }
 
     @Test
-    fun `applySnapshotLatencyNames updates cached CFSM history labels from accepted snapshot`() {
+    fun `applySnapshotLatencyNames updates and resets cached CFSM history labels from accepted snapshot`() {
         val node = ProbeNode(
             id = "n1",
             name = "Node 1",
@@ -169,7 +183,7 @@ class ProbeChartLinksTest {
             downloadRate = 10L,
             uploadRate = 10L,
         )
-        val panel = ProbePanel(
+        val renamedPanel = ProbePanel(
             id = "cf1",
             name = "CF",
             address = "https://cf.example",
@@ -180,8 +194,12 @@ class ProbeChartLinksTest {
                 latencyTargetNames = mapOf(1L to "新电信"),
             ),
         )
+        val resetPanel = renamedPanel.copy(
+            snapshot = renamedPanel.snapshot.copy(latencyTargetNames = mapOf(1L to "CT")),
+        )
         val cached = listOf(ProbeLatencyHistory(1L, "旧电信", listOf(ProbeLatencyRecord(9_000L, 40)), intervalMillis = null))
-        assertEquals(listOf("新电信"), applySnapshotLatencyNames(panel, node, cached).map { it.name })
+        assertEquals(listOf("新电信"), applySnapshotLatencyNames(renamedPanel, node, cached).map { it.name })
+        assertEquals(listOf("CT"), applySnapshotLatencyNames(resetPanel, node, cached).map { it.name })
     }
 
     @Test
