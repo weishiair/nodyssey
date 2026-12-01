@@ -255,6 +255,23 @@ internal fun ProbeHistorySection(
         }
         if (selectedMetric == ProbeChartMetric.LATENCY && displayLatency.isNotEmpty()) {
             val targetScroll = rememberScrollState()
+            val targetChipBounds = remember { mutableStateMapOf<Long?, Pair<Int, Int>>() }
+            val activeTargetKey: Long? = if (showAllLatencies) null else target?.targetId
+            val activeTargetBounds = targetChipBounds[activeTargetKey]
+            LaunchedEffect(activeTargetKey, targetScroll.maxValue, targetScroll.viewportSize, activeTargetBounds) {
+                val max = targetScroll.maxValue
+                val viewport = targetScroll.viewportSize
+                val bounds = activeTargetBounds ?: return@LaunchedEffect
+                if (max == Int.MAX_VALUE || max <= 0 || viewport <= 0) return@LaunchedEffect
+                val (left, right) = bounds
+                val currentOffset = targetScroll.value
+                val targetOffset = when {
+                    left < currentOffset -> left
+                    right > currentOffset + viewport -> (right - viewport).coerceAtMost(max)
+                    else -> currentOffset
+                }
+                if (targetOffset != currentOffset) targetScroll.animateScrollTo(targetOffset.coerceIn(0, max))
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -267,6 +284,10 @@ internal fun ProbeHistorySection(
                     FilterChip(
                         selected = showAllLatencies,
                         onClick = onSelectCompareAllLatencies,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            val left = coords.positionInParent().x.roundToInt()
+                            targetChipBounds[null] = left to (left + coords.size.width)
+                        },
                         label = { Text(stringResource(Res.string.probe_latency_all_targets), maxLines = 1) },
                         shape = PlazaChipDefaults.shape,
                         colors = PlazaChipDefaults.filterChipColors(inCard = true),
@@ -280,6 +301,10 @@ internal fun ProbeHistorySection(
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectLatencyTarget(series.targetId, series.name) },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            val left = coords.positionInParent().x.roundToInt()
+                            targetChipBounds[series.targetId] = left to (left + coords.size.width)
+                        },
                         label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = if (canCompareAll) {
                             { ProbeSeriesLegendIndicator(index = index, color = seriesColor) }

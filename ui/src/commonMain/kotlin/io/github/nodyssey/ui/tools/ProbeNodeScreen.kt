@@ -31,8 +31,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +43,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -123,7 +127,9 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ProbeNodeRoute(
@@ -305,53 +311,61 @@ internal fun ProbeNodeScreen(
                 val planCard: @Composable () -> Unit = {
                     ProbePlanSpecCard(node = node, nowMillis = nowMillis)
                 }
+                val scrollState = rememberScrollState()
+                val coroutineScope = rememberCoroutineScope()
+                var historyCardOffsetY by remember { mutableIntStateOf(0) }
                 val historyCard: @Composable () -> Unit = {
-                    ProbeHistorySection(
-                        panel = panel,
-                        node = node,
-                        history = state.history,
-                        revision = historyRevision,
-                        selectedMetric = chartMetric,
-                        onSelectMetric = { chartMetricName = it.name },
-                        selectedRange = chartRange,
-                        onSelectRange = { chartRangeName = it.name },
-                        selectedLatencyTargetId = selectedLatencyTargetId,
-                        selectedLatencyTargetName = selectedLatencyTargetName,
-                        compareAllLatencies = latencyCompareAll,
-                        duplicateLatencyNames = duplicateLatencyNames,
-                        onSelectCompareAllLatencies = { latencyCompareAll = true },
-                        onSelectLatencyTarget = { targetId, targetName ->
-                            selectedLatencyTargetId = targetId
-                            selectedLatencyTargetName = targetName
-                            latencyCompareAll = false
-                        },
-                        onLoad = onLoadHistory,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                historyCardOffsetY = coords.positionInParent().y.roundToInt()
+                            },
+                    ) {
+                        ProbeHistorySection(
+                            panel = panel,
+                            node = node,
+                            history = state.history,
+                            revision = historyRevision,
+                            selectedMetric = chartMetric,
+                            onSelectMetric = { chartMetricName = it.name },
+                            selectedRange = chartRange,
+                            onSelectRange = { chartRangeName = it.name },
+                            selectedLatencyTargetId = selectedLatencyTargetId,
+                            selectedLatencyTargetName = selectedLatencyTargetName,
+                            compareAllLatencies = latencyCompareAll,
+                            duplicateLatencyNames = duplicateLatencyNames,
+                            onSelectCompareAllLatencies = { latencyCompareAll = true },
+                            onSelectLatencyTarget = { targetId, targetName ->
+                                selectedLatencyTargetId = targetId
+                                selectedLatencyTargetName = targetName
+                                latencyCompareAll = false
+                            },
+                            onLoad = onLoadHistory,
+                        )
+                    }
                 }
+                val focusedTargetId = if (chartMetric == ProbeChartMetric.LATENCY && !latencyCompareAll) selectedLatencyTargetId else null
+                val focusedTargetName = if (chartMetric == ProbeChartMetric.LATENCY && !latencyCompareAll) selectedLatencyTargetName else null
                 val latencyCard: @Composable () -> Unit = {
                     if (panel.kind != ProbeKind.CFSM || latencies.isNotEmpty() || loadedLatencyHistory.isNotEmpty()) {
                         ProbeLatencyCard(
                             latencies = latencies,
                             latencyHistory = loadedLatencyHistory,
                             duplicateLatencyNames = duplicateLatencyNames,
+                            focusedTargetId = focusedTargetId,
+                            focusedTargetName = focusedTargetName,
                             error = state.monitorLatencyError,
                             refreshing = if (panel.kind == ProbeKind.MONITOR) state.monitorLatenciesLoading else state.refreshing,
                             interactive = supportsLatencyHistory,
                             dimmed = dimmed,
                             onSelectTarget = { measurement ->
-                                val sameFocused = chartMetric == ProbeChartMetric.LATENCY &&
-                                    !latencyCompareAll &&
-                                    (
-                                        (measurement.targetId != null && selectedLatencyTargetId == measurement.targetId) ||
-                                            (measurement.targetId == null && selectedLatencyTargetName.equals(measurement.target, ignoreCase = true))
-                                        )
-                                if (sameFocused && latencies.size > 1) {
-                                    latencyCompareAll = true
-                                } else {
-                                    selectedLatencyTargetId = measurement.targetId
-                                    selectedLatencyTargetName = measurement.target
-                                    latencyCompareAll = false
-                                    chartMetricName = ProbeChartMetric.LATENCY.name
+                                selectedLatencyTargetId = measurement.targetId
+                                selectedLatencyTargetName = measurement.target
+                                latencyCompareAll = false
+                                chartMetricName = ProbeChartMetric.LATENCY.name
+                                coroutineScope.launch {
+                                    scrollState.animateScrollTo(historyCardOffsetY.coerceAtLeast(0))
                                 }
                             },
                         )
@@ -368,7 +382,7 @@ internal fun ProbeNodeScreen(
                             .fillMaxSize()
                             .wrapContentWidth(Alignment.CenterHorizontally)
                             .widthIn(max = ProbeContentWidth)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(scrollState)
                             .padding(
                                 start = LayerPageGutter,
                                 end = LayerPageGutter,
@@ -975,6 +989,8 @@ private fun ProbeLatencyCard(
     latencies: List<ProbeLatency>,
     latencyHistory: List<ProbeLatencyHistory>,
     duplicateLatencyNames: Set<String>,
+    focusedTargetId: Long?,
+    focusedTargetName: String?,
     error: ProbeError?,
     refreshing: Boolean,
     interactive: Boolean,
@@ -1023,6 +1039,11 @@ private fun ProbeLatencyCard(
             val matchedHistory = matchLatencyHistory(measurement, latencyHistory)
             val sparklineRecords = matchedHistory?.records ?: measurement.recentSamples
             val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)
+            val isFocused = when {
+                focusedTargetId != null -> measurement.targetId == focusedTargetId
+                focusedTargetName != null -> measurement.targetId == null && measurement.target.equals(focusedTargetName, ignoreCase = true)
+                else -> false
+            }
             HorizontalDivider(color = layers.divider)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val showSparkline = sparklineRecords.isNotEmpty() &&
@@ -1033,8 +1054,11 @@ private fun ProbeLatencyCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
+                        .then(
+                            if (isFocused) Modifier.background(scheme.primaryContainer.copy(alpha = 0.28f)) else Modifier,
+                        )
                         .then(if (interactive) Modifier.clickable { onSelectTarget(measurement) } else Modifier)
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = if (isFocused) 6.dp else 0.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
