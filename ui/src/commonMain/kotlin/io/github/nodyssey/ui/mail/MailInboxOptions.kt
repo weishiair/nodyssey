@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -33,6 +34,7 @@ import io.github.nodyssey.ui.resources.mail_all_mailboxes
 import io.github.nodyssey.ui.resources.mail_copy_address
 import io.github.nodyssey.ui.resources.mail_create_alias
 import io.github.nodyssey.ui.resources.mail_disconnect
+import io.github.nodyssey.ui.resources.mail_folder_drafts
 import io.github.nodyssey.ui.resources.mail_manage
 import io.github.nodyssey.ui.resources.mail_mark_all_read
 import io.github.nodyssey.ui.resources.mail_mode_api_key
@@ -70,6 +72,7 @@ internal fun mailInboxNativeMenu(
     onCreateAlias: () -> Unit,
     onAuthorize: () -> Unit,
     onUseKey: () -> Unit,
+    onOpenDrafts: (() -> Unit)? = null,
     onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
     onDisconnect: () -> Unit,
 ): List<GlassMenuAction> {
@@ -81,6 +84,7 @@ internal fun mailInboxNativeMenu(
         stringResource(Res.string.mail_select)
     }
     val tagsLabel = stringResource(Res.string.mail_tags)
+    val draftsLabel = stringResource(Res.string.mail_folder_drafts)
     val refreshLabel = stringResource(Res.string.action_refresh)
     val createAliasLabel = stringResource(Res.string.mail_create_alias)
     val switchWebLabel = stringResource(Res.string.mail_switch_web_session)
@@ -114,6 +118,16 @@ internal fun mailInboxNativeMenu(
                     onClick = {
                         if (state.isWebSessionOnly) onRequireApiKey(MailApiKeyFeature.TAGS) else onOpenTags()
                     },
+                ),
+            )
+        }
+        if (state.draftCount > 0 && onOpenDrafts != null) {
+            add(
+                GlassMenuAction(
+                    label = draftsLabel,
+                    symbol = "doc.text",
+                    enabled = !busy,
+                    onClick = onOpenDrafts,
                 ),
             )
         }
@@ -178,6 +192,7 @@ internal fun MailInboxOptions(
     onCreateAlias: () -> Unit,
     onAuthorize: () -> Unit,
     onUseKey: () -> Unit,
+    onOpenDrafts: (() -> Unit)? = null,
     onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
     onDisconnect: () -> Unit,
 ) {
@@ -328,6 +343,17 @@ internal fun MailInboxOptions(
                             controls.tags.load()
                             setMenu(MailInboxMenu.Tags)
                         }
+                    },
+                )
+            }
+            if (state.draftCount > 0 && onOpenDrafts != null) {
+                DropdownMenuItem(
+                    leadingIcon = { PlazaIcon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    text = { Text(stringResource(Res.string.mail_folder_drafts)) },
+                    enabled = !busy,
+                    onClick = {
+                        dismiss()
+                        onOpenDrafts()
                     },
                 )
             }

@@ -153,6 +153,7 @@ fun MailInboxRoute(
     onOpenWebsite: (String) -> Unit,
     session: SessionRepository,
     userAgent: UserAgent,
+    onOpenDrafts: (Long) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.refreshSent() }
@@ -218,6 +219,7 @@ fun MailInboxRoute(
         onMarkAllRead = viewModel::markAllRead,
         onOpenMail = { if (state.filter.isSent) sentMail = it else onOpenMail(it) },
         onCompose = { onCompose(state.generation, state.selectedMailboxId) },
+        onOpenDrafts = { onOpenDrafts(state.generation) },
         onOpenWebsite = onOpenWebsite,
         onAuthorize = viewModel::authorize,
         onAuthorizeWebsite = viewModel::authorizeOnWebsite,
@@ -271,6 +273,7 @@ fun MailInboxScreen(
     snackbarHostState: SnackbarHostState = SnackbarHostState(),
     controls: MailInboxControls? = null,
     onCompose: (() -> Unit)? = null,
+    onOpenDrafts: (() -> Unit)? = null,
 ) {
     val appBarState = rememberOneHandAppBarState()
     val listState = rememberMailListState()
@@ -417,6 +420,7 @@ fun MailInboxScreen(
                             onCreateAlias = { creatingAlias = true },
                             onAuthorize = onAuthorize,
                             onUseKey = { openApiKeySheet(null) },
+                            onOpenDrafts = onOpenDrafts,
                             onRequireApiKey = openApiKeySheet,
                             onDisconnect = onDisconnect,
                         )
@@ -474,6 +478,7 @@ fun MailInboxScreen(
                                         onCreateAlias = { creatingAlias = true },
                                         onAuthorize = onAuthorize,
                                         onUseKey = { openApiKeySheet(null) },
+                                        onOpenDrafts = onOpenDrafts,
                                         onRequireApiKey = openApiKeySheet,
                                         onDisconnect = onDisconnect,
                                     )
@@ -755,6 +760,15 @@ fun MailInboxScreen(
                     replacingExistingKey = state.authMode == MailAuthMode.API_KEY,
                     lockedFeature = apiKeySheetReason,
                     error = state.error,
+                    savedDraftCount = state.draftCount,
+                    onOpenDrafts = onOpenDrafts?.let { open ->
+                        {
+                            switchingToKey = false
+                            apiKeySheetReason = null
+                            apiKey.clearText()
+                            open()
+                        }
+                    },
                 )
             }
         }
@@ -810,9 +824,12 @@ private fun MailConnectOnboarding(
 ) {
     val colors = MaterialTheme.colorScheme
     val onboardingListState = rememberMailListState()
-    LaunchedEffect(usingKey, state.error) {
+    val topError = state.error?.takeIf {
+        !usingKey || it in setOf(MailError.CHALLENGE, MailError.WEB_AUTHORIZATION, MailError.FORUM_SIGN_IN)
+    }
+    LaunchedEffect(usingKey) {
         if (usingKey) {
-            val targetIndex = if (state.error != null) 3 else 2
+            val targetIndex = if (topError != null) 3 else 2
             onboardingListState.animateScrollToItem(targetIndex)
         }
     }
@@ -876,10 +893,10 @@ private fun MailConnectOnboarding(
                 }
             }
         }
-        state.error?.let { error ->
+        if (topError != null) {
             item(key = "connect-error") {
                 MailErrorCard(
-                    error = error,
+                    error = topError,
                     state = state,
                     onVerifyChallenge = onVerifyChallenge,
                     onAuthorizeWebsite = onAuthorizeWebsite,
@@ -950,6 +967,7 @@ private fun MailConnectOnboarding(
                     connecting = state.connecting,
                     onConnect = onConnect,
                     onOpenWebsite = onOpenWebsite,
+                    error = state.error,
                 )
             }
         }

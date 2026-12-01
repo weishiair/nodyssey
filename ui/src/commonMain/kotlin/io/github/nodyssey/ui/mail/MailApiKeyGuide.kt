@@ -43,6 +43,7 @@ import io.github.nodyssey.ui.resources.mail_scopes_optional_detail
 import io.github.nodyssey.ui.resources.mail_scopes_optional_label
 import io.github.nodyssey.ui.resources.mail_scopes_required_label
 import io.github.nodyssey.ui.resources.mail_scopes_send_label
+import io.github.nodyssey.ui.resources.mail_view_saved_drafts
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
@@ -82,6 +83,8 @@ internal fun MailApiKeyGuideCard(
     replacingExistingKey: Boolean = false,
     lockedFeature: MailApiKeyFeature? = null,
     error: MailError? = null,
+    savedDraftCount: Int = 0,
+    onOpenDrafts: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val layers = LocalPlazaLayers.current
@@ -112,6 +115,15 @@ internal fun MailApiKeyGuideCard(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+        }
+        if (switching && savedDraftCount > 0 && onOpenDrafts != null) {
+            TextButton(
+                onClick = onOpenDrafts,
+                enabled = !connecting,
+                contentPadding = PaddingValues(horizontal = Spacing.xs),
+            ) {
+                Text(stringResource(Res.string.mail_view_saved_drafts, savedDraftCount))
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {

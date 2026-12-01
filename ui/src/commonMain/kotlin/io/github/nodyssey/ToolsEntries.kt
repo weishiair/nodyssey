@@ -74,6 +74,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 backStack.openFromList(key, MailDetailKey(mail.mailboxId, mail.id), isListDetailExpanded())
             },
             onCompose = { generation, mailboxId -> backStack.add(MailComposeKey(generation, mailboxId)) },
+            onOpenDrafts = { generation -> backStack.add(MailDraftsKey(generation)) },
             onOpenWebsite = openExternalUrl,
             session = container.sessionRepository,
             userAgent = container.userAgent,

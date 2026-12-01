@@ -66,10 +66,11 @@ internal class MailComposeViewModel(
                     saveJob?.cancel()
                     state.value = MailComposeState(loading = false, expired = true)
                 } else if (connection.initialized && connection.authMode == MailAuthMode.WEB_SESSION) {
-                    loadJob?.cancel()
                     sendJob?.cancel()
                     saveJob?.cancel()
-                    state.value = MailComposeState(loading = false, requiresApiKey = true)
+                    state.update { current ->
+                        if (current.expired) current else current.copy(requiresApiKey = true, sending = false, savingDraft = false)
+                    }
                 }
             }
         }
@@ -77,15 +78,12 @@ internal class MailComposeViewModel(
     }
 
     fun loadMailboxes() {
-        if (state.value.expired || state.value.requiresApiKey || loadJob?.isActive == true) return
+        if (state.value.expired || loadJob?.isActive == true) return
         state.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             runCatchingExceptCancellation {
                 repository.initialize()
-                if (repository.connection.value.authMode == MailAuthMode.WEB_SESSION) {
-                    state.value = MailComposeState(loading = false, requiresApiKey = true)
-                    return@runCatchingExceptCancellation null
-                }
+                val webSessionOnly = repository.connection.value.authMode == MailAuthMode.WEB_SESSION
                 if (!draftLoaded) {
                     val drafts = repository.drafts(generation)
                     val saved = if (existingDraftId == null) {
@@ -96,22 +94,36 @@ internal class MailComposeViewModel(
                     draftLoaded = true
                     if (saved != null) {
                         draftId = saved.id
-                        state.update { if (it.expired || it.requiresApiKey) it else it.copy(draft = saved.draft) }
+                        state.update { if (it.expired) it else it.copy(draft = saved.draft) }
                     }
                 }
-                repository.mailboxes(generation).filterNot(Mailbox::sendDisabled)
+                if (webSessionOnly) {
+                    null
+                } else {
+                    repository.mailboxes(generation).filterNot(Mailbox::sendDisabled)
+                }
             }.onSuccess { mailboxes ->
-                if (mailboxes != null) {
-                    state.update { if (it.expired || it.requiresApiKey) it else it.copy(loading = false, mailboxes = mailboxes) }
+                state.update { current ->
+                    when {
+                        current.expired -> current
+                        mailboxes == null -> current.copy(loading = false, requiresApiKey = true)
+                        else -> current.copy(loading = false, mailboxes = mailboxes)
+                    }
                 }
             }.onFailure { failure ->
-                state.update { if (it.expired || it.requiresApiKey) it else it.copy(loading = false, error = failure.mailError()) }
+                state.update { if (it.expired) it else it.copy(loading = false, error = failure.mailError()) }
             }
         }
     }
 
     fun edit(draft: MailDraft) {
-        state.update { if (it.expired || it.sending || it.savingDraft || it.submitted) it else it.copy(draft = draft, draftStorageError = false) }
+        state.update {
+            if (it.expired || it.requiresApiKey || it.sending || it.savingDraft || it.submitted) {
+                it
+            } else {
+                it.copy(draft = draft, draftStorageError = false)
+            }
+        }
     }
 
     fun saveAndClose() = saveThen(MailComposeAction.CLOSE)
@@ -127,6 +139,10 @@ internal class MailComposeViewModel(
     private fun saveThen(action: MailComposeAction) {
         val current = state.value
         if (current.sending || current.savingDraft || current.nextAction != null) return
+        if (current.requiresApiKey) {
+            if (action != MailComposeAction.START_BLANK) finish(action)
+            return
+        }
         if (action != MailComposeAction.CLOSE && (current.loading || current.expired || current.submitted)) return
         if (current.expired || current.submitted || !current.draft.hasText) {
             finish(action)

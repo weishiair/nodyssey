@@ -75,6 +75,7 @@ data class MailInboxUiState(
     val creatingTag: Boolean = false,
     val tagsError: MailError? = null,
     val createdTag: MailTag? = null,
+    val draftCount: Int = 0,
 ) {
     val visibleMessages: List<MailMessage> get() = if (unreadOnly) messages.filterNot(MailMessage::isRead) else messages
     val isWebSessionOnly: Boolean get() = authMode == MailAuthMode.WEB_SESSION
@@ -198,6 +199,19 @@ class MailInboxViewModel(
                     }
                 }
             }
+        }
+        viewModelScope.launch {
+            combine(repository.connection, repository.draftRevision) { connection, _ -> connection }
+                .collectLatest { connection ->
+                    val count = if (connection.initialized && connection.connected) {
+                        runCatchingExceptCancellation { repository.drafts(connection.generation).size }.getOrDefault(0)
+                    } else {
+                        0
+                    }
+                    state.update { current ->
+                        if (current.generation == connection.generation) current.copy(draftCount = count) else current
+                    }
+                }
         }
         initialize()
     }

@@ -2004,6 +2004,8 @@
     <string name="mail_lock_reason_tags">Web sessions are receive-only. Switch to an API key with tag:read / tag:write to filter and manage tags.</string>
     <string name="mail_lock_reason_alias">Web sessions are receive-only. Switch to an API key with mailbox:write to create new mailbox aliases.</string>
     <string name="mail_compose_api_key_required">Web sessions are receive-only. Return to the inbox and switch to an API key with mail:send to send mail.</string>
+    <string name="mail_view_saved_drafts">View saved drafts (%1$d)</string>
+    <string name="mail_compose_web_session_draft_notice">This draft was saved on this device earlier. Copy any text you need before switching to an API key, as drafts are scoped to each credential.</string>
     <string name="mail_tags">Tags</string>
     <string name="mail_tag_create">Create tag</string>
     <string name="mail_tag_name">Tag name</string>

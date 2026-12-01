@@ -232,23 +232,51 @@ class MailViewModelTest {
     }
 
     @Test
-    fun `compose requires api key under web session and never sends`() = runTest(dispatcher) {
+    fun `compose requires api key under web session but still loads saved draft for reading`() = runTest(dispatcher) {
         var sent = 0
+        val saved = SavedMailDraft(
+            id = "legacy-draft",
+            draft = MailDraft(mailboxId = 7, to = "old@example.org", subject = "Old Draft", body = "Keep this text"),
+            savedAt = 100L,
+        )
         val repository = FakeMailRepository().apply {
             connection.value = MailConnection(initialized = true, generation = 1, connected = true, authMode = MailAuthMode.WEB_SESSION)
+            readDraftsAnswer = { listOf(saved) }
             sendAnswer = { sent++ }
         }
-        val composer = MailComposeViewModel(repository, generation = 1, selectedMailboxId = 7)
+        val composer = MailComposeViewModel(repository, generation = 1, selectedMailboxId = 7, existingDraftId = saved.id)
         advanceUntilIdle()
 
         assertTrue(composer.uiState.value.requiresApiKey)
         assertFalse(composer.uiState.value.canSend)
-        composer.edit(MailDraft(mailboxId = 7, to = "test@example.org", subject = "Hello", body = "Message"))
+        assertEquals(saved.draft, composer.uiState.value.draft)
+        composer.edit(MailDraft(mailboxId = 7, to = "new@example.org", subject = "Changed", body = "Ignored"))
+        assertEquals(saved.draft, composer.uiState.value.draft)
         composer.send()
         advanceUntilIdle()
 
         assertEquals(0, sent)
         assertFalse(composer.uiState.value.submitted)
+
+        composer.openDrafts()
+        assertEquals(MailComposeAction.OPEN_DRAFTS, composer.uiState.value.nextAction)
+    }
+
+    @Test
+    fun `web session inbox exposes saved draft count for recovery`() = runTest(dispatcher) {
+        val repository = FakeMailRepository().apply {
+            connection.value = MailConnection(initialized = true, generation = 1, connected = true, authMode = MailAuthMode.WEB_SESSION)
+            readDraftsAnswer = {
+                listOf(
+                    SavedMailDraft("d1", MailDraft(subject = "One", body = "Body 1"), 1L),
+                    SavedMailDraft("d2", MailDraft(subject = "Two", body = "Body 2"), 2L),
+                )
+            }
+        }
+        val inbox = MailInboxViewModel(repository, AppDispatchers(dispatcher, dispatcher))
+        advanceUntilIdle()
+
+        assertEquals(2, inbox.uiState.value.draftCount)
     }
 
     @Test
