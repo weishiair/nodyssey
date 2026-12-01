@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -234,8 +235,7 @@ internal fun probeSeriesColor(index: Int, dimmed: Boolean = false): Color {
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
     if (LocalEinkMode.current) return if (dimmed) scheme.onSurfaceVariant else scheme.onSurface
-    if (dimmed) return scheme.onSurfaceVariant.copy(alpha = 0.5f)
-    return when (index % 6) {
+    val base = when (index % 6) {
         0 -> scheme.primary
         1 -> extra.warning
         2 -> extra.success
@@ -243,17 +243,86 @@ internal fun probeSeriesColor(index: Int, dimmed: Boolean = false): Color {
         4 -> scheme.error
         else -> scheme.secondary
     }
+    return if (dimmed) base.copy(alpha = 0.55f) else base
+}
+
+/**
+ * Matches a latency summary row to its history series without allowing duplicate names to hijack
+ * another target: when [ProbeLatency.targetId] is present, matching is strictly by ID; legacy data
+ * without an ID falls back to case-insensitive name matching only when that name is unique.
+ */
+internal fun matchLatencyHistory(
+    latency: ProbeLatency,
+    history: List<ProbeLatencyHistory>,
+): ProbeLatencyHistory? {
+    if (history.isEmpty()) return null
+    val id = latency.targetId
+    if (id != null) {
+        return history.firstOrNull { it.targetId == id }
+    }
+    val named = history.filter { it.name.equals(latency.target, ignoreCase = true) }
+    return named.singleOrNull()
+}
+
+internal fun deriveLatenciesFromHistory(history: List<ProbeLatencyHistory>): List<ProbeLatency> =
+    history.map { series ->
+        val latest = series.records.lastOrNull()
+        val loss = if (series.records.isEmpty()) {
+            null
+        } else {
+            series.records.count { it.milliseconds == null }.toDouble() / series.records.size * 100.0
+        }
+        ProbeLatency(
+            target = series.name,
+            milliseconds = latest?.milliseconds,
+            lossPercent = loss,
+            targetId = series.targetId,
+        )
+    }
+
+/**
+ * Legend swatch matching [ProbeMultiLatencyChart]'s line styling: solid color dot in normal themes,
+ * and distinct solid / long-dash / short-dash stroke in e-ink mode so monochrome displays stay readable.
+ */
+@Composable
+internal fun ProbeSeriesLegendIndicator(
+    index: Int,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (!LocalEinkMode.current) {
+        Box(modifier = modifier.size(6.dp).clip(CircleShape).background(color))
+    } else {
+        Canvas(modifier = modifier.width(14.dp).height(6.dp)) {
+            val effect = when (index % 3) {
+                0 -> null
+                1 -> PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 2.5.dp.toPx()))
+                else -> PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
+            }
+            val y = size.height / 2f
+            drawLine(
+                color = color,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                pathEffect = effect,
+            )
+        }
+    }
 }
 
 /**
  * Compact smooth sparkline for per-carrier latency readings on overview cards and detail rows.
- * Renders a calm baseline while history is loading or all samples timed out, and splits on gaps.
+ * Caches geometry via [drawWithCache] and reuses [probeChartLinks] so missing intervals break
+ * cleanly instead of bridging across multi-minute sampling gaps.
  */
 @Composable
 internal fun ProbeLatencySparkline(
     records: List<ProbeLatencyRecord>,
     color: Color,
     modifier: Modifier = Modifier,
+    intervalMillis: Long? = null,
     dimmed: Boolean = false,
 ) {
     val layers = LocalPlazaLayers.current
@@ -261,109 +330,134 @@ internal fun ProbeLatencySparkline(
     val strokeColor = if (dimmed) color.copy(alpha = 0.45f) else color
     val baselineColor = layers.divider
 
-    Canvas(modifier = modifier.height(18.dp)) {
-        val recent = if (records.size > 40) records.takeLast(40) else records
-        val valid = recent.mapNotNull { it.milliseconds?.toDouble() }
-        val padY = 2.5.dp.toPx()
-        val plotHeight = (size.height - padY * 2f).coerceAtLeast(1f)
-        val midY = size.height / 2f
+    Box(
+        modifier = modifier
+            .height(18.dp)
+            .drawWithCache {
+                val recent = if (records.size > 40) records.takeLast(40) else records
+                val valid = recent.mapNotNull { it.milliseconds?.toDouble() }
+                val padY = 2.5.dp.toPx()
+                val plotHeight = (size.height - padY * 2f).coerceAtLeast(1f)
+                val midY = size.height / 2f
+                val dashBaseline = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
 
-        if (valid.isEmpty()) {
-            drawLine(
-                color = baselineColor,
-                start = Offset(0f, midY),
-                end = Offset(size.width, midY),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
-            )
-            return@Canvas
-        }
-
-        val minVal = valid.min()
-        val maxVal = valid.max()
-        val rawSpan = maxVal - minVal
-        val displaySpan = maxOf(rawSpan * 1.25, 12.0)
-        val center = (minVal + maxVal) / 2.0
-        val low = (center - displaySpan / 2.0).coerceAtLeast(0.0)
-        val high = low + displaySpan
-
-        val firstTime = recent.first().timestamp
-        val lastTime = recent.last().timestamp
-        val timeSpan = lastTime - firstTime
-        val count = recent.size
-
-        fun xAt(index: Int, timestamp: Long): Float = when {
-            count <= 1 -> size.width / 2f
-            timeSpan > 0L -> ((timestamp - firstTime).toDouble() / timeSpan).toFloat().coerceIn(0f, 1f) * size.width
-            else -> (index.toFloat() / (count - 1)) * size.width
-        }
-
-        fun yAt(ms: Double): Float {
-            val fraction = ((ms - low) / (high - low)).coerceIn(0.0, 1.0).toFloat()
-            return size.height - padY - fraction * plotHeight
-        }
-
-        val runs = mutableListOf<MutableList<Offset>>()
-        var currentRun: MutableList<Offset>? = null
-        recent.forEachIndexed { index, record ->
-            val ms = record.milliseconds
-            if (ms == null) {
-                currentRun = null
-            } else {
-                val point = Offset(xAt(index, record.timestamp), yAt(ms.toDouble()))
-                val targetRun = currentRun ?: mutableListOf<Offset>().also {
-                    runs.add(it)
-                    currentRun = it
-                }
-                targetRun.add(point)
-            }
-        }
-
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val areaBrush = Brush.verticalGradient(
-            listOf(
-                strokeColor.copy(alpha = if (eink) 0f else 0.16f),
-                strokeColor.copy(alpha = 0f),
-            ),
-        )
-        val bottomY = size.height - padY / 2f
-
-        for (run in runs) {
-            if (run.size == 1) {
-                drawLine(
-                    color = baselineColor,
-                    start = Offset(0f, midY),
-                    end = Offset(size.width, midY),
-                    strokeWidth = 1.dp.toPx(),
-                )
-                drawCircle(strokeColor, radius = 2.dp.toPx(), center = run.first())
-                continue
-            }
-            val linePath = Path().apply {
-                moveTo(run[0].x, run[0].y)
-                if (run.size == 2) {
-                    lineTo(run[1].x, run[1].y)
-                } else {
-                    for (i in 1 until run.size - 1) {
-                        val midX = (run[i].x + run[i + 1].x) / 2f
-                        val midYPoint = (run[i].y + run[i + 1].y) / 2f
-                        quadraticTo(run[i].x, run[i].y, midX, midYPoint)
+                if (valid.isEmpty()) {
+                    return@drawWithCache onDrawBehind {
+                        drawLine(
+                            color = baselineColor,
+                            start = Offset(0f, midY),
+                            end = Offset(size.width, midY),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dashBaseline,
+                        )
                     }
-                    lineTo(run.last().x, run.last().y)
                 }
-            }
-            if (!eink) {
-                val fillPath = Path().apply {
-                    addPath(linePath)
-                    lineTo(run.last().x, bottomY)
-                    lineTo(run.first().x, bottomY)
-                    close()
+
+                val minVal = valid.min()
+                val maxVal = valid.max()
+                val rawSpan = maxVal - minVal
+                val displaySpan = maxOf(rawSpan * 1.25, 12.0)
+                val center = (minVal + maxVal) / 2.0
+                val low = (center - displaySpan / 2.0).coerceAtLeast(0.0)
+                val high = low + displaySpan
+
+                val firstTime = recent.first().timestamp
+                val lastTime = recent.last().timestamp
+                val timeSpan = lastTime - firstTime
+                val count = recent.size
+
+                fun xAt(index: Int, timestamp: Long): Float = when {
+                    count <= 1 -> size.width / 2f
+                    timeSpan > 0L -> ((timestamp - firstTime).toDouble() / timeSpan).toFloat().coerceIn(0f, 1f) * size.width
+                    else -> (index.toFloat() / (count - 1)) * size.width
                 }
-                drawPath(fillPath, brush = areaBrush)
-            }
-            drawPath(linePath, color = strokeColor, style = stroke)
-        }
-    }
+
+                fun yAt(ms: Double): Float {
+                    val fraction = ((ms - low) / (high - low)).coerceIn(0.0, 1.0).toFloat()
+                    return size.height - padY - fraction * plotHeight
+                }
+
+                val points = recent.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+                val pointIndex = points.withIndex().associate { it.value to it.index }
+                val solidLinks = probeChartLinks(points, intervalMillis).filterNot { it.acrossGap }
+
+                // Group consecutive solid links into smooth runs; isolated valid points render as dots.
+                val runs = mutableListOf<MutableList<Offset>>()
+                val joined = mutableSetOf<ProbeChartPoint>()
+                var lastEnd: ProbeChartPoint? = null
+                var currentRun: MutableList<Offset>? = null
+                for (link in solidLinks) {
+                    val fromIdx = pointIndex[link.from] ?: 0
+                    val toIdx = pointIndex[link.to] ?: 0
+                    val fromPt = Offset(xAt(fromIdx, link.from.time), yAt(requireNotNull(link.from.value)))
+                    val toPt = Offset(xAt(toIdx, link.to.time), yAt(requireNotNull(link.to.value)))
+                    if (currentRun != null && lastEnd == link.from) {
+                        currentRun.add(toPt)
+                    } else {
+                        currentRun = mutableListOf(fromPt, toPt).also { runs.add(it) }
+                    }
+                    lastEnd = link.to
+                    joined.add(link.from)
+                    joined.add(link.to)
+                }
+
+                val isolatedDots = points.mapIndexedNotNull { idx, pt ->
+                    val v = pt.value
+                    if (v != null && pt !in joined) Offset(xAt(idx, pt.time), yAt(v)) else null
+                }
+
+                val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val areaBrush = Brush.verticalGradient(
+                    listOf(
+                        strokeColor.copy(alpha = if (eink) 0f else 0.16f),
+                        strokeColor.copy(alpha = 0f),
+                    ),
+                )
+                val bottomY = size.height - padY / 2f
+                val compiledRuns = runs.map { run ->
+                    val linePath = Path().apply {
+                        moveTo(run[0].x, run[0].y)
+                        if (run.size == 2) {
+                            lineTo(run[1].x, run[1].y)
+                        } else {
+                            for (i in 1 until run.size - 1) {
+                                val midX = (run[i].x + run[i + 1].x) / 2f
+                                val midYPoint = (run[i].y + run[i + 1].y) / 2f
+                                quadraticTo(run[i].x, run[i].y, midX, midYPoint)
+                            }
+                            lineTo(run.last().x, run.last().y)
+                        }
+                    }
+                    val fillPath = if (eink) {
+                        null
+                    } else {
+                        Path().apply {
+                            addPath(linePath)
+                            lineTo(run.last().x, bottomY)
+                            lineTo(run.first().x, bottomY)
+                            close()
+                        }
+                    }
+                    linePath to fillPath
+                }
+
+                onDrawBehind {
+                    if (compiledRuns.isEmpty()) {
+                        drawLine(
+                            color = baselineColor,
+                            start = Offset(0f, midY),
+                            end = Offset(size.width, midY),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                    for ((linePath, fillPath) in compiledRuns) {
+                        if (fillPath != null) drawPath(fillPath, brush = areaBrush)
+                        drawPath(linePath, color = strokeColor, style = stroke)
+                    }
+                    isolatedDots.forEach { drawCircle(strokeColor, radius = 2.dp.toPx(), center = it) }
+                }
+            },
+    )
 }
 
 @Composable
@@ -388,10 +482,9 @@ internal fun ProbeLatencyInlineRows(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             shown.forEach { latency ->
-                val matched = history.firstOrNull { series ->
-                    (latency.targetId != null && series.targetId == latency.targetId) ||
-                        series.name.equals(latency.target, ignoreCase = true)
-                }
+                val matched = matchLatencyHistory(latency, history)
+                val sparklineRecords = matched?.records ?: latency.recentSamples
+                val sparklineInterval = matched?.intervalMillis
                 val dotAndLineColor = if (dimmed) {
                     scheme.onSurfaceVariant
                 } else {
@@ -433,9 +526,10 @@ internal fun ProbeLatencyInlineRows(
                     )
                     if (showSparkline) {
                         ProbeLatencySparkline(
-                            records = matched?.records.orEmpty(),
+                            records = sparklineRecords,
                             color = dotAndLineColor,
                             modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                            intervalMillis = sparklineInterval,
                             dimmed = dimmed,
                         )
                     }

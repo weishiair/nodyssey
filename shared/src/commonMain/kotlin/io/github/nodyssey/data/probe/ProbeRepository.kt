@@ -112,6 +112,7 @@ data class ProbeLatency(
     val milliseconds: Int?,
     val lossPercent: Double?,
     val targetId: Long? = null,
+    val recentSamples: List<ProbeLatencyRecord> = emptyList(),
 )
 
 @Serializable
@@ -144,11 +145,22 @@ class DefaultProbeRepository(
     private val clock: AppClock,
     private val dispatchers: AppDispatchers,
 ) : ProbeRepository {
-    private data class RefreshKey(val id: String, val address: String, val kind: ProbeKind)
+    private data class RefreshKey(val id: String, val address: String, val kind: ProbeKind, val epoch: Long)
+
+    private sealed interface RefreshCompletion {
+        data object Done : RefreshCompletion
+
+        data class Failed(val error: ProbeError) : RefreshCompletion
+
+        data object Cancelled : RefreshCompletion
+    }
 
     private val client = ProbePanelClient(http)
+
+    // Lock order is strictly writeMutex -> stateMutex (or stateMutex alone) to guarantee deadlock freedom.
+    private val writeMutex = Mutex()
     private val stateMutex = Mutex()
-    private val inFlight = mutableMapOf<RefreshKey, CompletableDeferred<Unit>>()
+    private val inFlight = mutableMapOf<RefreshKey, CompletableDeferred<RefreshCompletion>>()
     private val configEpochs = mutableMapOf<String, Long>()
     private val lastSuccessSeq = mutableMapOf<String, Long>()
     private var seqCounter = 0L
@@ -175,96 +187,115 @@ class DefaultProbeRepository(
         val origin = "https://$host" + (if (url.port != -1 && url.port != 443) ":${url.port}" else "")
         val snapshot = fetch(origin, kind)
         val panel = ProbePanel(id ?: Uuid.random().toString(), name.trim().ifBlank { host }, origin, kind, snapshot)
-        updatePanels { current ->
-            if (id == null) current + panel else current.map { if (it.id == id) panel else it }
-        }
-        stateMutex.withLock {
-            val nextSeq = ++seqCounter
-            configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
-            lastSuccessSeq[panel.id] = nextSeq
+        writeMutex.withLock {
+            updatePanels { current ->
+                if (id == null) current + panel else current.map { if (it.id == id) panel else it }
+            }
+            stateMutex.withLock {
+                val nextSeq = ++seqCounter
+                configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
+                lastSuccessSeq[panel.id] = nextSeq
+            }
         }
     }
 
     override suspend fun remove(id: String) {
-        updatePanels { current -> current.filterNot { it.id == id } }
-        stateMutex.withLock {
-            configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
-            lastSuccessSeq.remove(id)
+        writeMutex.withLock {
+            updatePanels { current -> current.filterNot { it.id == id } }
+            stateMutex.withLock {
+                configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
+                lastSuccessSeq.remove(id)
+            }
         }
     }
 
     override suspend fun refresh(panel: ProbePanel) {
-        val key = RefreshKey(panel.id, panel.address, panel.kind)
-        val existing: CompletableDeferred<Unit>?
-        val owned: CompletableDeferred<Unit>?
-        val startedEpoch: Long
-        val seq: Long
-        stateMutex.withLock {
-            val running = inFlight[key]
-            if (running != null) {
-                existing = running
-                owned = null
-                startedEpoch = 0L
-                seq = 0L
-            } else {
-                existing = null
-                owned = CompletableDeferred()
-                inFlight[key] = owned
-                startedEpoch = configEpochs[panel.id] ?: 0L
-                seq = ++seqCounter
-            }
-        }
-        if (existing != null) {
-            existing.await()
-            return
-        }
-        val signal = requireNotNull(owned)
-        try {
-            val outcome = try {
-                Result.success(fetch(panel.address, panel.kind))
-            } catch (failure: ProbeException) {
-                Result.failure(failure)
-            }
-            val currentEpoch = stateMutex.withLock { configEpochs[panel.id] ?: 0L }
-            if (currentEpoch != startedEpoch) return
-            if (outcome.isFailure) {
-                val supersededBySuccess = stateMutex.withLock { (lastSuccessSeq[panel.id] ?: 0L) > seq }
-                if (supersededBySuccess) return
-            }
-
-            updatePanels { current ->
-                current.map { stored ->
-                    if (stored.id != panel.id || stored.address != panel.address || stored.kind != panel.kind) {
-                        stored
-                    } else {
-                        outcome.fold(
-                            onSuccess = { snapshot ->
-                                stored.copy(snapshot = snapshot, refreshError = null)
-                            },
-                            onFailure = { failure ->
-                                val error = (failure as ProbeException).error
-                                stored.copy(refreshError = error)
-                            },
-                        )
-                    }
+        while (true) {
+            val key: RefreshKey
+            val existing: CompletableDeferred<RefreshCompletion>?
+            val owned: CompletableDeferred<RefreshCompletion>?
+            val startedEpoch: Long
+            val seq: Long
+            stateMutex.withLock {
+                val epoch = configEpochs[panel.id] ?: 0L
+                key = RefreshKey(panel.id, panel.address, panel.kind, epoch)
+                val running = inFlight[key]
+                if (running != null) {
+                    existing = running
+                    owned = null
+                    startedEpoch = epoch
+                    seq = 0L
+                } else {
+                    existing = null
+                    owned = CompletableDeferred()
+                    inFlight[key] = owned
+                    startedEpoch = epoch
+                    seq = ++seqCounter
                 }
             }
-            if (outcome.isSuccess) {
-                stateMutex.withLock {
-                    if ((configEpochs[panel.id] ?: 0L) == startedEpoch) {
-                        lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
-                    }
+            if (existing != null) {
+                when (val completion = existing.await()) {
+                    RefreshCompletion.Done -> return
+                    is RefreshCompletion.Failed -> throw ProbeException(completion.error)
+                    RefreshCompletion.Cancelled -> continue
                 }
             }
-        } finally {
+            val signal = requireNotNull(owned)
+            var completion: RefreshCompletion = RefreshCompletion.Cancelled
             try {
-                withContext(NonCancellable) {
-                    stateMutex.withLock {
-                        if (inFlight[key] === signal) inFlight.remove(key)
+                val outcome = try {
+                    Result.success(fetch(panel.address, panel.kind))
+                } catch (failure: ProbeException) {
+                    Result.failure(failure)
+                }
+                writeMutex.withLock {
+                    val shouldSkip = stateMutex.withLock {
+                        val epochChanged = (configEpochs[panel.id] ?: 0L) != startedEpoch
+                        val supersededFailure = outcome.isFailure && (lastSuccessSeq[panel.id] ?: 0L) > seq
+                        epochChanged || supersededFailure
+                    }
+                    if (!shouldSkip) {
+                        updatePanels { current ->
+                            current.map { stored ->
+                                if (stored.id != panel.id || stored.address != panel.address || stored.kind != panel.kind) {
+                                    stored
+                                } else {
+                                    outcome.fold(
+                                        onSuccess = { snapshot ->
+                                            stored.copy(snapshot = snapshot, refreshError = null)
+                                        },
+                                        onFailure = { failure ->
+                                            val error = (failure as ProbeException).error
+                                            stored.copy(refreshError = error)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        if (outcome.isSuccess) {
+                            stateMutex.withLock {
+                                if ((configEpochs[panel.id] ?: 0L) == startedEpoch) {
+                                    lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
+                                }
+                            }
+                        }
                     }
                 }
+                completion = RefreshCompletion.Done
+                return
+            } catch (failure: ProbeException) {
+                completion = RefreshCompletion.Failed(failure.error)
+                throw failure
             } finally {
-                signal.complete(Unit)
+                try {
+                    withContext(NonCancellable) {
+                        stateMutex.withLock {
+                            if (inFlight[key] === signal) inFlight.remove(key)
+                        }
+                    }
+                } finally {
+                    signal.complete(completion)
+                }
             }
         }
     }
@@ -324,11 +355,12 @@ class DefaultProbeRepository(
             val allGroups = head + tail
             if (allGroups.isEmpty()) return hasCompression
 
+            val canContainIpv4 = !hasCompression || tail.isNotEmpty()
             var totalGroups = 0
             allGroups.forEachIndexed { index, group ->
                 val isLast = index == allGroups.lastIndex
                 if (group.contains('.')) {
-                    if (!isLast || !isValidIpv4(group)) return false
+                    if (!canContainIpv4 || !isLast || !isValidIpv4(group)) return false
                     totalGroups += 2
                 } else {
                     if (group.length !in 1..4 || !group.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {

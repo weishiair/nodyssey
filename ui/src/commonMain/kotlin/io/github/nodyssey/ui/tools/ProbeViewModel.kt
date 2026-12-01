@@ -15,6 +15,7 @@ import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -30,6 +31,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.time.ComparableTimeMark
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal data class ProbeEditorState(
     val panel: ProbePanel?,
@@ -43,6 +47,13 @@ internal data class ProbeHistoryKey(
     val nodeId: String,
     val range: ProbeHistoryRange,
     val kind: ProbeHistoryKind,
+)
+
+internal data class ProbeCardLatencyKey(
+    val panelId: String,
+    val address: String,
+    val kind: ProbeKind,
+    val nodeId: String,
 )
 
 internal data class ProbeHistoryUiState(
@@ -63,17 +74,20 @@ internal data class ProbeUiState(
     val monitorLatencyError: ProbeError? = null,
     val historyRevision: Int = 0,
     val history: Map<ProbeHistoryKey, ProbeHistoryUiState> = emptyMap(),
-    val cardLatencyHistory: Map<String, List<ProbeLatencyHistory>> = emptyMap(),
+    val cardLatencyHistory: Map<ProbeCardLatencyKey, List<ProbeLatencyHistory>> = emptyMap(),
 )
 
-internal class ProbeViewModel(private val repository: ProbeRepository) : ViewModel() {
+internal class ProbeViewModel(
+    private val repository: ProbeRepository,
+    private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
+) : ViewModel() {
     private val state = MutableStateFlow(ProbeUiState())
     private val refreshMutex = Mutex()
     private val coordMutex = Mutex()
     private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
     private val cardSparklineSemaphore = Semaphore(MAX_CONCURRENT_CARD_SPARKLINES)
-    private val cardSparklineLoadedAt = mutableMapOf<String, Long>()
-    private val cardSparklineInFlight = mutableSetOf<String>()
+    private val cardSparklineLoadedAt = LinkedHashMap<ProbeCardLatencyKey, ComparableTimeMark>()
+    private val cardSparklineInFlight = mutableMapOf<ProbeCardLatencyKey, CompletableDeferred<Boolean>>()
     private var pendingUserRefresh = false
     private var completedNodeRefresh = false
     val uiState = state.asStateFlow()
@@ -85,7 +99,22 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
             if (it !is ProbeException) throw it
             state.update { current -> current.copy(storageError = true) }
         }.collect { panels ->
-            state.update { it.copy(panels = panels) }
+            val validKeys = panels.flatMapTo(HashSet()) { panel ->
+                panel.snapshot.nodes.map { node ->
+                    ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id)
+                }
+            }
+            coordMutex.withLock {
+                cardSparklineLoadedAt.keys.retainAll(validKeys)
+            }
+            state.update { current ->
+                val pruned = if (current.cardLatencyHistory.keys.all { it in validKeys }) {
+                    current.cardLatencyHistory
+                } else {
+                    current.cardLatencyHistory.filterKeys { it in validKeys }
+                }
+                current.copy(panels = panels, cardLatencyHistory = pruned)
+            }
         }
     }
 
@@ -197,7 +226,10 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
 
     suspend fun loadHistory(panel: ProbePanel, node: ProbeNode, key: ProbeHistoryKey, revision: Int) {
         val cached = state.value.history[key]
-        if (cached?.data != null && cached.revision == revision && !cached.loading && cached.error == null) return
+        if (cached != null && cached.revision == revision) {
+            if (cached.loading) return
+            if (cached.data != null && cached.error == null) return
+        }
 
         val loading = ProbeHistoryUiState(revision, loading = true, data = cached?.data)
         state.update { current ->
@@ -215,46 +247,91 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     }
 
     /**
-     * Lazily loads 1-hour latency sparklines for currently visible overview cards that already
-     * report inline latency targets (e.g. Komari three-carrier monitoring). Throttled and cached
-     * in memory so scrolling never bursts the panel.
+     * Lazily loads 1-hour latency sparklines for currently visible overview cards (Komari nodes
+     * reporting inline latencies, and online Monitor nodes). Keyed by panel address & kind,
+     * throttled to [MAX_CONCURRENT_CARD_SPARKLINES], bounded in memory, and TTL-gated on a
+     * monotonic clock from completion time.
      */
     suspend fun loadCardLatencySparklines(panel: ProbePanel, node: ProbeNode) {
-        if (panel.kind == ProbeKind.CFSM || node.online != true || node.latencies.isEmpty()) return
-        val cacheKey = "${panel.id}:${node.id}"
-        val fetchedAt = panel.snapshot.fetchedAt
-        val shouldFetch = coordMutex.withLock {
-            if (cacheKey in cardSparklineInFlight) {
-                false
-            } else {
-                val previous = cardSparklineLoadedAt[cacheKey]
-                val hasCached = state.value.cardLatencyHistory.containsKey(cacheKey)
-                val stillFresh = hasCached && previous != null && (fetchedAt - previous) < CARD_SPARKLINE_TTL_MILLIS
-                if (stillFresh) {
-                    false
+        val eligible = node.online == true && when (panel.kind) {
+            ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+            ProbeKind.MONITOR -> true
+            ProbeKind.CFSM -> false // CFSM already embeds recent 2h ping samples inside `/api/servers`.
+        }
+        if (!eligible) return
+        val cacheKey = ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id)
+
+        while (true) {
+            val existing: CompletableDeferred<Boolean>?
+            val owned: CompletableDeferred<Boolean>?
+            coordMutex.withLock {
+                val running = cardSparklineInFlight[cacheKey]
+                if (running != null) {
+                    existing = running
+                    owned = null
                 } else {
-                    cardSparklineInFlight.add(cacheKey)
-                    true
+                    val lastLoaded = cardSparklineLoadedAt[cacheKey]
+                    val hasCached = state.value.cardLatencyHistory.containsKey(cacheKey)
+                    if (hasCached && lastLoaded != null && lastLoaded.elapsedNow() < CARD_SPARKLINE_TTL) {
+                        return
+                    }
+                    existing = null
+                    owned = CompletableDeferred()
+                    cardSparklineInFlight[cacheKey] = owned
                 }
             }
-        }
-        if (!shouldFetch) return
-        try {
-            val loaded = cardSparklineSemaphore.withPermit {
-                repository.history(panel, node, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+            if (existing != null) {
+                if (existing.await()) return
+                continue
             }
-            coordMutex.withLock {
-                cardSparklineLoadedAt[cacheKey] = fetchedAt
-            }
-            state.update { current ->
-                current.copy(cardLatencyHistory = current.cardLatencyHistory + (cacheKey to loaded.latency))
-            }
-        } catch (_: ProbeException) {
-            // Card rows already render live latency & packet loss; retry quietly on a later refresh.
-        } finally {
-            withContext(NonCancellable) {
-                coordMutex.withLock {
-                    cardSparklineInFlight.remove(cacheKey)
+            val signal = requireNotNull(owned)
+            var finished = false
+            try {
+                val loaded = cardSparklineSemaphore.withPermit {
+                    repository.history(panel, node, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+                }
+                val stillCurrent = state.value.panels?.any { currentPanel ->
+                    currentPanel.id == panel.id &&
+                        currentPanel.address == panel.address &&
+                        currentPanel.kind == panel.kind &&
+                        currentPanel.snapshot.nodes.any { it.id == node.id }
+                } != false
+                if (stillCurrent) {
+                    val evictedKeys = coordMutex.withLock {
+                        cardSparklineLoadedAt.remove(cacheKey)
+                        cardSparklineLoadedAt[cacheKey] = timeSource.markNow()
+                        val evicted = mutableListOf<ProbeCardLatencyKey>()
+                        while (cardSparklineLoadedAt.size > MAX_CARD_SPARKLINE_ENTRIES) {
+                            val oldest = cardSparklineLoadedAt.keys.first()
+                            cardSparklineLoadedAt.remove(oldest)
+                            evicted += oldest
+                        }
+                        evicted
+                    }
+                    state.update { current ->
+                        val next = current.cardLatencyHistory.toMutableMap()
+                        evictedKeys.forEach(next::remove)
+                        next[cacheKey] = loaded.latency
+                        current.copy(cardLatencyHistory = next)
+                    }
+                }
+                finished = true
+                return
+            } catch (_: ProbeException) {
+                // Card rows already render live latency & packet loss; retry quietly on a later refresh.
+                finished = true
+                return
+            } finally {
+                try {
+                    withContext(NonCancellable) {
+                        coordMutex.withLock {
+                            if (cardSparklineInFlight[cacheKey] === signal) {
+                                cardSparklineInFlight.remove(cacheKey)
+                            }
+                        }
+                    }
+                } finally {
+                    signal.complete(finished)
                 }
             }
         }
@@ -293,7 +370,8 @@ internal class ProbeViewModel(private val repository: ProbeRepository) : ViewMod
     companion object {
         private const val MAX_CONCURRENT_PANEL_REFRESHES = 4
         private const val MAX_CONCURRENT_CARD_SPARKLINES = 2
-        private const val CARD_SPARKLINE_TTL_MILLIS = 60_000L
+        private const val MAX_CARD_SPARKLINE_ENTRIES = 64
+        private val CARD_SPARKLINE_TTL = 60.seconds
 
         fun factory(repository: ProbeRepository) = viewModelFactory { initializer { ProbeViewModel(repository) } }
     }

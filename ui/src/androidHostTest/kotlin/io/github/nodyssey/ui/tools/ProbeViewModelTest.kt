@@ -24,8 +24,11 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProbeViewModelTest {
@@ -110,47 +113,72 @@ class ProbeViewModelTest {
     }
 
     @Test
-    fun `card latency sparklines cache within TTL and refresh after TTL elapses`() = runTest(mainDispatcher) {
-        var historyCalls = 0
-        val panel = samplePanel(ProbeKind.KOMARI).let { base ->
-            val nodeWithLatencies = base.snapshot.nodes.single().copy(
-                latencies = listOf(ProbeLatency("联通", 168, 0.0, targetId = 1L)),
-            )
-            base.copy(snapshot = base.snapshot.copy(nodes = listOf(nodeWithLatencies)))
-        }
-        val repo = FakeProbeRepository(
-            initial = listOf(panel),
-            onHistory = { _, _, _, _ ->
-                historyCalls++
-                ProbeHistory(
-                    endAt = 10_000L,
-                    latency = listOf(
-                        ProbeLatencyHistory(
-                            targetId = 1L,
-                            name = "联通",
-                            records = listOf(ProbeLatencyRecord(9_000L, 168)),
-                            intervalMillis = 60_000L,
-                        ),
-                    ),
+    fun `card latency sparklines use monotonic TTL, isolate panel address changes, evict stale entries, and support Monitor`() =
+        runTest(mainDispatcher) {
+            var historyCalls = 0
+            val timeSource = TestTimeSource()
+            val panelA = samplePanel(ProbeKind.KOMARI).let { base ->
+                val nodeWithLatencies = base.snapshot.nodes.single().copy(
+                    latencies = listOf(ProbeLatency("联通", 168, 0.0, targetId = 1L)),
                 )
-            },
-        )
-        val viewModel = ProbeViewModel(repo)
-        advanceUntilIdle()
+                base.copy(snapshot = base.snapshot.copy(nodes = listOf(nodeWithLatencies)))
+            }
+            val panelB = panelA.copy(address = "https://other.example")
+            val monitorPanel = samplePanel(ProbeKind.MONITOR).copy(id = "m1", address = "https://mon.example")
 
-        val node = panel.snapshot.nodes.single()
-        viewModel.loadCardLatencySparklines(panel, node)
-        assertEquals(1, historyCalls)
-        assertEquals(1, viewModel.uiState.value.cardLatencyHistory["${panel.id}:${node.id}"]?.size)
+            val repo = FakeProbeRepository(
+                initial = listOf(panelA, monitorPanel),
+                onHistory = { panel, _, _, _ ->
+                    historyCalls++
+                    ProbeHistory(
+                        endAt = 10_000L,
+                        latency = listOf(
+                            ProbeLatencyHistory(
+                                targetId = 1L,
+                                name = if (panel.address.contains("other")) "NewNet" else "联通",
+                                records = listOf(ProbeLatencyRecord(9_000L, 168)),
+                                intervalMillis = 60_000L,
+                            ),
+                        ),
+                    )
+                },
+            )
+            val viewModel = ProbeViewModel(repo, timeSource = timeSource)
+            advanceUntilIdle()
 
-        // Within 60s TTL, repeated visibility does not re-fetch.
-        viewModel.loadCardLatencySparklines(panel.copy(snapshot = panel.snapshot.copy(fetchedAt = 40_000L)), node)
-        assertEquals(1, historyCalls)
+            val node = panelA.snapshot.nodes.single()
+            val keyA = ProbeCardLatencyKey(panelA.id, panelA.address, panelA.kind, node.id)
+            viewModel.loadCardLatencySparklines(panelA, node)
+            assertEquals(1, historyCalls)
+            assertEquals(1, viewModel.uiState.value.cardLatencyHistory[keyA]?.size)
 
-        // After 60s TTL, a newer snapshot refreshes sparklines.
-        viewModel.loadCardLatencySparklines(panel.copy(snapshot = panel.snapshot.copy(fetchedAt = 80_000L)), node)
-        assertEquals(2, historyCalls)
-    }
+            // Within 60s monotonic TTL, repeated loads do not re-fetch.
+            timeSource += 30.seconds
+            viewModel.loadCardLatencySparklines(panelA, node)
+            assertEquals(1, historyCalls)
+
+            // After 60s monotonic TTL, a newer call refreshes.
+            timeSource += 35.seconds
+            viewModel.loadCardLatencySparklines(panelA, node)
+            assertEquals(2, historyCalls)
+
+            // Editing panel address evicts old key and isolates cache for new address.
+            repo.panels.value = listOf(panelB, monitorPanel)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(keyA))
+
+            val keyB = ProbeCardLatencyKey(panelB.id, panelB.address, panelB.kind, node.id)
+            viewModel.loadCardLatencySparklines(panelB, node)
+            assertEquals(3, historyCalls)
+            assertEquals("NewNet", viewModel.uiState.value.cardLatencyHistory[keyB]?.single()?.name)
+
+            // Monitor overview cards without inline latencies also fetch sparklines lazily.
+            val monNode = monitorPanel.snapshot.nodes.single()
+            val monKey = ProbeCardLatencyKey(monitorPanel.id, monitorPanel.address, monitorPanel.kind, monNode.id)
+            viewModel.loadCardLatencySparklines(monitorPanel, monNode)
+            assertEquals(4, historyCalls)
+            assertTrue(viewModel.uiState.value.cardLatencyHistory[monKey]?.isNotEmpty() == true)
+        }
 
     private fun samplePanel(kind: ProbeKind) = ProbePanel(
         id = "p1",

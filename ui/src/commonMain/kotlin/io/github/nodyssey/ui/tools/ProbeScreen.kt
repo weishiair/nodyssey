@@ -486,10 +486,16 @@ internal fun ProbeScreen(
                                         }
                                     } else {
                                         items(section.entries, key = { it.key }) { entry ->
+                                            val cardKey = ProbeCardLatencyKey(
+                                                panelId = entry.panel.id,
+                                                address = entry.panel.address,
+                                                kind = entry.panel.kind,
+                                                nodeId = entry.node.id,
+                                            )
                                             ProbeNodeCard(
                                                 entry = entry,
                                                 nowMillis = entry.panel.snapshot.fetchedAt,
-                                                latencyHistory = state.cardLatencyHistory[entry.key].orEmpty(),
+                                                latencyHistory = state.cardLatencyHistory[cardKey].orEmpty(),
                                                 onLoadLatencies = { onLoadCardLatencies(entry.panel, entry.node) },
                                                 onOpen = { onOpenNode(entry.panel.id, entry.node.id) },
                                             )
@@ -847,10 +853,22 @@ private fun ProbeNodeCard(
     val dimmed = entry.isDimmed
     val uptimeShort = if (entry.isOnline && !entry.isStale) probeUptimeShort(node.uptimeSeconds) else null
 
-    if (entry.isOnline && !entry.isStale && node.latencies.isNotEmpty() && entry.panel.kind != ProbeKind.CFSM) {
-        LaunchedEffect(entry.key, entry.panel.snapshot.fetchedAt / 60_000L) {
+    val shouldFetchLatencies = entry.isOnline && !entry.isStale && when (entry.panel.kind) {
+        ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+        ProbeKind.MONITOR -> true
+        ProbeKind.CFSM -> false
+    }
+    if (shouldFetchLatencies) {
+        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, node.id, entry.panel.snapshot.fetchedAt) {
             onLoadLatencies()
         }
+    }
+    val displayLatencies = if (node.latencies.isNotEmpty()) {
+        node.latencies
+    } else if (entry.panel.kind == ProbeKind.MONITOR) {
+        deriveLatenciesFromHistory(latencyHistory)
+    } else {
+        emptyList()
     }
 
     val metaParts = buildList {
@@ -982,10 +1000,10 @@ private fun ProbeNodeCard(
             )
         }
 
-        if (node.latencies.isNotEmpty()) {
+        if (displayLatencies.isNotEmpty()) {
             HorizontalDivider(color = layers.divider)
             ProbeLatencyInlineRows(
-                latencies = node.latencies,
+                latencies = displayLatencies,
                 history = latencyHistory,
                 dimmed = dimmed,
             )

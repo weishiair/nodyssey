@@ -1,5 +1,7 @@
 package io.github.nodyssey.data.probe
 
+import kotlinx.serialization.Serializable
+
 enum class ProbeHistoryRange(val hours: Int) {
     ONE_HOUR(1),
     SIX_HOURS(6),
@@ -34,4 +36,5 @@ data class ProbeLatencyHistory(
     val intervalMillis: Long?,
 )
 
+@Serializable
 data class ProbeLatencyRecord(val timestamp: Long, val milliseconds: Int?)

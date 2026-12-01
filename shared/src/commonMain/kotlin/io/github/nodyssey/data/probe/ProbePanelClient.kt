@@ -15,13 +15,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
@@ -115,7 +118,12 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                     ProbeHistory(endAt, latency = latency)
                 }
 
-                ProbeKind.CFSM -> ProbeHistory(endAt)
+                ProbeKind.CFSM -> {
+                    val response = read<List<CfsmHistoryRecord>>(
+                        HttpRequest("$origin/api/history/all?id=${nodeId.urlEncode()}&hours=${range.hours}"),
+                    )
+                    ProbeHistory(endAt, latency = cfsmLatencyHistory(response))
+                }
             }
         }
     }
@@ -137,7 +145,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         }
         val response = read<KomariPingResponse>(HttpRequest("$origin/api/rpc2", method = "POST", body = HttpBody.Text(body.toString())))
         val result = response.result ?: throw komariFailure(response.error)
-        val tasks = result.tasks.orEmpty().associateBy { it.id }
+        val taskList = result.tasks.orEmpty()
+        val tasks = taskList.associateBy { it.id }
+        // Preserve upstream task weight ordering returned in `tasks`; unknown IDs follow sorted ascending.
+        val taskOrder = taskList.mapIndexed { index, task -> task.id to index }.toMap()
         return result.records.groupBy { it.taskId }.map { (id, points) ->
             val task = tasks[id]
             ProbeLatencyHistory(
@@ -150,7 +161,35 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 }.sortedBy { it.timestamp },
                 intervalMillis = task?.interval?.takeIf { it > 0 }?.times(1_000),
             )
-        }.sortedBy { it.targetId }
+        }.sortedWith(compareBy<ProbeLatencyHistory> { taskOrder[it.targetId] ?: Int.MAX_VALUE }.thenBy { it.targetId })
+    }
+
+    private fun cfsmLatencyHistory(rows: List<CfsmHistoryRecord>): List<ProbeLatencyHistory> {
+        val sortedRows = rows.mapNotNull { row ->
+            row.timestamp?.asLongValue()?.let(::normalizeEpochMillis)?.let { ts -> ts to row }
+        }.sortedBy { it.first }
+        if (sortedRows.isEmpty()) return emptyList()
+        return CFSM_CARRIERS.mapNotNull { carrier ->
+            val hasRealSignal = sortedRows.any { (_, row) ->
+                carrier.historyPing(row).asLatencyMillis() != null || carrier.historyLoss(row).asLossPercent() != null
+            }
+            if (!hasRealSignal) return@mapNotNull null
+            val records = sortedRows.mapNotNull { (ts, row) ->
+                val pingElem = carrier.historyPing(row)
+                if (pingElem.isExplicitFalse()) return@mapNotNull null
+                val ms = pingElem.asLatencyMillis()
+                val loss = carrier.historyLoss(row).asLossPercent()
+                if (ms == null && loss == null && pingElem !is JsonNull) return@mapNotNull null
+                ProbeLatencyRecord(ts, ms)
+            }
+            if (records.isEmpty()) return@mapNotNull null
+            ProbeLatencyHistory(
+                targetId = carrier.id,
+                name = carrier.label,
+                records = records,
+                intervalMillis = null,
+            )
+        }
     }
 
     private suspend fun <T : Any> panelRequest(fetch: suspend () -> T): T = withTimeoutOrNull(15_000) {
@@ -204,14 +243,20 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                     diskTotal = report?.diskTotal?.takeIf { it > 0L } ?: node.diskTotal?.takeIf { it > 0L },
                     downloadRate = report?.downloadRate?.takeIf { it >= 0L },
                     uploadRate = report?.uploadRate?.takeIf { it >= 0L },
-                    latencies = report?.ping.orEmpty().map { (id, measurement) ->
-                        ProbeLatency(
-                            target = measurement.name.ifBlank { id },
-                            milliseconds = measurement.latest?.takeIf { it >= 0 },
-                            lossPercent = measurement.loss?.finitePercent(),
-                            targetId = id.toLongOrNull(),
+                    latencies = report?.ping.orEmpty().entries.map { (id, measurement) ->
+                        val numericId = id.toLongOrNull()
+                        Triple(
+                            numericId,
+                            id,
+                            ProbeLatency(
+                                target = measurement.name.ifBlank { id },
+                                milliseconds = measurement.latest?.takeIf { it >= 0 },
+                                lossPercent = measurement.loss?.finitePercent(),
+                                targetId = numericId,
+                            ),
                         )
-                    }.sortedWith(compareBy<ProbeLatency> { it.targetId ?: Long.MAX_VALUE }.thenBy { it.target }),
+                    }.sortedWith(compareBy<Triple<Long?, String, ProbeLatency>> { it.first ?: Long.MAX_VALUE }.thenBy { it.second })
+                        .map { it.third },
                     weight = node.weight ?: 0,
                     os = node.os?.trim()?.takeIf { it.isNotEmpty() },
                     cpuName = node.cpuName?.trim()?.takeIf { it.isNotEmpty() },
@@ -545,9 +590,19 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
     @Serializable
     private data class CfsmSysConfig(
-        @SerialName("show_price") val showPrice: Boolean? = null,
-        @SerialName("show_expire") val showExpire: Boolean? = null,
-        @SerialName("show_tf") val showTraffic: Boolean? = null,
+        @SerialName("show_price") val showPrice: JsonElement? = null,
+        @SerialName("show_expire") val showExpire: JsonElement? = null,
+        @SerialName("show_tf") val showTraffic: JsonElement? = null,
+        @SerialName("show_three_net_details") val showThreeNetDetails: JsonElement? = null,
+    )
+
+    @Serializable
+    private data class CfsmPingSample(
+        val ts: JsonElement? = null,
+        val ct: JsonElement? = null,
+        val cu: JsonElement? = null,
+        val cm: JsonElement? = null,
+        val bd: JsonElement? = null,
     )
 
     @Serializable
@@ -558,39 +613,59 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         @SerialName("server_group") val serverGroup: String? = null,
         val os: String? = null,
         val arch: String? = null,
-        @SerialName("cpu_cores") val cpuCores: Int? = null,
-        @SerialName("sort_order") val sortOrder: Int? = null,
+        @SerialName("cpu_info") val cpuInfo: String? = null,
+        @SerialName("cpu_cores") val cpuCores: JsonElement? = null,
+        @SerialName("sort_order") val sortOrder: JsonElement? = null,
         @SerialName("is_hidden") val isHidden: JsonElement? = null,
-        val cpu: Double? = null,
+        // Decode numeric telemetry via JsonElement so a single malformed or overflowed literal (e.g. 1e309)
+        // degrades that metric to null instead of failing the entire panel refresh.
+        val cpu: JsonElement? = null,
         @SerialName("load_avg") val loadAvg: String? = null,
-        @SerialName("ram_total") val ramTotalMb: Double? = null,
-        @SerialName("ram_used") val ramUsedMb: Double? = null,
-        @SerialName("swap_total") val swapTotalMb: Double? = null,
-        @SerialName("swap_used") val swapUsedMb: Double? = null,
-        @SerialName("disk_total") val diskTotalMb: Double? = null,
-        @SerialName("disk_used") val diskUsedMb: Double? = null,
-        @SerialName("net_in_speed") val netInSpeed: Long? = null,
-        @SerialName("net_out_speed") val netOutSpeed: Long? = null,
-        @SerialName("net_rx") val netRx: Long? = null,
-        @SerialName("net_tx") val netTx: Long? = null,
-        val processes: Int? = null,
-        @SerialName("tcp_conn") val tcpConn: Int? = null,
-        @SerialName("udp_conn") val udpConn: Int? = null,
+        @SerialName("ram_total") val ramTotalMb: JsonElement? = null,
+        @SerialName("ram_used") val ramUsedMb: JsonElement? = null,
+        @SerialName("swap_total") val swapTotalMb: JsonElement? = null,
+        @SerialName("swap_used") val swapUsedMb: JsonElement? = null,
+        @SerialName("disk_total") val diskTotalMb: JsonElement? = null,
+        @SerialName("disk_used") val diskUsedMb: JsonElement? = null,
+        @SerialName("net_in_speed") val netInSpeed: JsonElement? = null,
+        @SerialName("net_out_speed") val netOutSpeed: JsonElement? = null,
+        @SerialName("net_rx") val netRx: JsonElement? = null,
+        @SerialName("net_tx") val netTx: JsonElement? = null,
+        val processes: JsonElement? = null,
+        @SerialName("tcp_conn") val tcpConn: JsonElement? = null,
+        @SerialName("udp_conn") val udpConn: JsonElement? = null,
         @SerialName("boot_time") val bootTime: JsonElement? = null,
-        @SerialName("last_updated") val lastUpdated: Long? = null,
+        @SerialName("last_updated") val lastUpdated: JsonElement? = null,
         val price: JsonElement? = null,
         val currency: String? = null,
         @SerialName("billing_cycle") val billingCycle: JsonElement? = null,
         @SerialName("expire_date") val expireDate: String? = null,
         @SerialName("traffic_limit") val trafficLimitGb: JsonElement? = null,
         @SerialName("traffic_calc_type") val trafficCalcType: String? = null,
-        @SerialName("reset_day") val resetDay: Int? = null,
-        @SerialName("net_rx_monthly") val netRxMonthly: Long? = null,
-        @SerialName("net_tx_monthly") val netTxMonthly: Long? = null,
+        @SerialName("reset_day") val resetDay: JsonElement? = null,
+        @SerialName("net_rx_monthly") val netRxMonthly: JsonElement? = null,
+        @SerialName("net_tx_monthly") val netTxMonthly: JsonElement? = null,
+        @SerialName("ping_ct") val pingCt: JsonElement? = null,
+        @SerialName("ping_cu") val pingCu: JsonElement? = null,
+        @SerialName("ping_cm") val pingCm: JsonElement? = null,
+        @SerialName("ping_bd") val pingBd: JsonElement? = null,
+        @SerialName("ping_node_1") val pingNode1: JsonElement? = null,
+        @SerialName("ping_node_2") val pingNode2: JsonElement? = null,
+        @SerialName("ping_node_3") val pingNode3: JsonElement? = null,
+        @SerialName("ping_node_4") val pingNode4: JsonElement? = null,
+        @SerialName("loss_ct") val lossCt: JsonElement? = null,
+        @SerialName("loss_cu") val lossCu: JsonElement? = null,
+        @SerialName("loss_cm") val lossCm: JsonElement? = null,
+        @SerialName("loss_bd") val lossBd: JsonElement? = null,
+        @SerialName("loss_node_1") val lossNode1: JsonElement? = null,
+        @SerialName("loss_node_2") val lossNode2: JsonElement? = null,
+        @SerialName("loss_node_3") val lossNode3: JsonElement? = null,
+        @SerialName("loss_node_4") val lossNode4: JsonElement? = null,
+        val ping: List<CfsmPingSample>? = null,
         val tags: String? = null,
     ) {
         fun toNode(nowMillis: Long, visibility: CfsmSysConfig?): ProbeNode {
-            val sampled = lastUpdated?.let(::normalizeEpochMillis)
+            val sampled = lastUpdated?.asLongValue()?.let(::normalizeEpochMillis)
             // Upstream CFSM counts missing or stale timestamps as offline; also reject timestamps far in the future.
             val online = sampled != null && (nowMillis - sampled) in -MAX_FUTURE_SKEW_MILLIS..CFSM_FRESHNESS_MILLIS
             val bootMillis = bootTime?.asLongValue()?.let(::normalizeEpochMillis)
@@ -600,13 +675,16 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 ?.takeIf { it.isNotEmpty() }
                 ?.split(Regex("""\s+"""))
                 .orEmpty()
+            val tcp = tcpConn?.asIntValue()
+            val udp = udpConn?.asIntValue()
             val totalConnections = when {
-                tcpConn != null || udpConn != null -> (tcpConn ?: 0) + (udpConn ?: 0)
+                tcp != null || udp != null -> (tcp ?: 0) + (udp ?: 0)
                 else -> null
             }
-            val showPrice = visibility?.showPrice != false
-            val showExpire = visibility?.showExpire != false
-            val showTraffic = visibility?.showTraffic != false
+            val showPrice = visibility?.showPrice?.asBooleanFlag() != false
+            val showExpire = visibility?.showExpire?.asBooleanFlag() != false
+            val showTraffic = visibility?.showTraffic?.asBooleanFlag() != false
+            val showThreeNet = visibility?.showThreeNetDetails?.asBooleanFlag() != false
             val limitBytes = if (showTraffic) {
                 trafficLimitGb?.asDoubleValue()
                     ?.finiteNonNegative()
@@ -622,8 +700,9 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 billingCycle = if (showPrice) billingCycle?.asScalarString() else null,
                 trafficLimitBytes = limitBytes,
                 trafficMode = if (showTraffic) trafficCalcType else null,
-                trafficResetDay = if (showTraffic) resetDay?.takeIf { it in 1..31 } else null,
+                trafficResetDay = if (showTraffic) resetDay?.asIntValue()?.takeIf { it in 1..31 } else null,
             )
+            val latencies = if (showThreeNet) extractLatencies() else emptyList()
             return ProbeNode(
                 id = id,
                 name = name,
@@ -631,56 +710,113 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 group = serverGroup?.trim()?.takeIf { it.isNotEmpty() },
                 online = online,
                 sampledAt = sampled,
-                cpuPercent = cpu?.finitePercent(),
-                memoryUsed = ramUsedMb?.mbToBytes(),
-                memoryTotal = ramTotalMb?.mbToBytes()?.takeIf { it > 0L },
-                diskUsed = diskUsedMb?.mbToBytes(),
-                diskTotal = diskTotalMb?.mbToBytes()?.takeIf { it > 0L },
-                downloadRate = netInSpeed?.takeIf { it >= 0L },
-                uploadRate = netOutSpeed?.takeIf { it >= 0L },
-                weight = sortOrder ?: 0,
+                cpuPercent = cpu?.asDoubleValue()?.finitePercent(),
+                memoryUsed = ramUsedMb?.asDoubleValue()?.mbToBytes(),
+                memoryTotal = ramTotalMb?.asDoubleValue()?.mbToBytes()?.takeIf { it > 0L },
+                diskUsed = diskUsedMb?.asDoubleValue()?.mbToBytes(),
+                diskTotal = diskTotalMb?.asDoubleValue()?.mbToBytes()?.takeIf { it > 0L },
+                downloadRate = netInSpeed?.asLongValue()?.takeIf { it >= 0L },
+                uploadRate = netOutSpeed?.asLongValue()?.takeIf { it >= 0L },
+                latencies = latencies,
+                weight = sortOrder?.asIntValue() ?: 0,
                 os = os?.trim()?.takeIf { it.isNotEmpty() },
-                cpuCores = cpuCores?.takeIf { it > 0 },
+                cpuName = cpuInfo?.trim()?.takeIf { it.isNotEmpty() },
+                cpuCores = cpuCores?.asIntValue()?.takeIf { it > 0 },
                 arch = arch?.trim()?.takeIf { it.isNotEmpty() },
-                swapUsed = swapUsedMb?.mbToBytes(),
-                swapTotal = swapTotalMb?.mbToBytes()?.takeIf { it > 0L },
-                netTotalIn = netRx?.takeIf { it >= 0L },
-                netTotalOut = netTx?.takeIf { it >= 0L },
+                swapUsed = swapUsedMb?.asDoubleValue()?.mbToBytes(),
+                swapTotal = swapTotalMb?.asDoubleValue()?.mbToBytes()?.takeIf { it > 0L },
+                netTotalIn = netRx?.asLongValue()?.takeIf { it >= 0L },
+                netTotalOut = netTx?.asLongValue()?.takeIf { it >= 0L },
                 load1 = loadTokens.getOrNull(0)?.toDoubleOrNull()?.finiteNonNegative(),
                 load5 = loadTokens.getOrNull(1)?.toDoubleOrNull()?.finiteNonNegative(),
                 load15 = loadTokens.getOrNull(2)?.toDoubleOrNull()?.finiteNonNegative(),
                 uptimeSeconds = uptimeSeconds,
-                processCount = processes?.takeIf { it >= 0 },
+                processCount = processes?.asIntValue()?.takeIf { it >= 0 },
                 connectionCount = totalConnections?.takeIf { it >= 0 },
-                trafficIn = if (showTraffic) netRxMonthly?.takeIf { it >= 0L } else null,
-                trafficOut = if (showTraffic) netTxMonthly?.takeIf { it >= 0L } else null,
+                trafficIn = if (showTraffic) netRxMonthly?.asLongValue()?.takeIf { it >= 0L } else null,
+                trafficOut = if (showTraffic) netTxMonthly?.asLongValue()?.takeIf { it >= 0L } else null,
                 tags = ProbePlan.parseTags(tags),
                 plan = plan,
             )
+        }
+
+        private fun extractLatencies(): List<ProbeLatency> {
+            val inlineSamples = ping.orEmpty()
+            return CFSM_CARRIERS.mapNotNull { carrier ->
+                val pingElem = carrier.serverPing(this)
+                val lossElem = carrier.serverLoss(this)
+                if (pingElem.isExplicitFalse()) return@mapNotNull null
+                val samples = carrier.sampleValue?.let { extract ->
+                    inlineSamples.mapNotNull { sample ->
+                        val ts = sample.ts?.asLongValue()?.let(::normalizeEpochMillis) ?: return@mapNotNull null
+                        val valueElem = extract(sample)
+                        if (valueElem == null || valueElem.isExplicitFalse()) return@mapNotNull null
+                        ProbeLatencyRecord(ts, valueElem.asLatencyMillis())
+                    }.sortedBy { it.timestamp }
+                }.orEmpty()
+                val hasPing = pingElem != null
+                val hasLoss = lossElem != null && !lossElem.isExplicitFalse() && lossElem !is JsonNull
+                val hasSamples = samples.any { it.milliseconds != null }
+                if (!hasPing && !hasLoss && !hasSamples) return@mapNotNull null
+                val ms = pingElem.asLatencyMillis() ?: samples.lastOrNull { it.milliseconds != null }?.milliseconds
+                ProbeLatency(
+                    target = carrier.label,
+                    milliseconds = ms,
+                    lossPercent = lossElem.asLossPercent(),
+                    targetId = carrier.id,
+                    recentSamples = samples,
+                )
+            }
         }
     }
 
     @Serializable
     private data class CfsmHistoryRecord(
-        val timestamp: Long,
-        val cpu: Double? = null,
-        @SerialName("ram_used") val ramUsedMb: Double? = null,
-        @SerialName("disk_used") val diskUsedMb: Double? = null,
-        @SerialName("net_in_speed") val netInSpeed: Long? = null,
-        @SerialName("net_out_speed") val netOutSpeed: Long? = null,
+        val timestamp: JsonElement? = null,
+        val cpu: JsonElement? = null,
+        @SerialName("ram_used") val ramUsedMb: JsonElement? = null,
+        @SerialName("disk_used") val diskUsedMb: JsonElement? = null,
+        @SerialName("net_in_speed") val netInSpeed: JsonElement? = null,
+        @SerialName("net_out_speed") val netOutSpeed: JsonElement? = null,
+        @SerialName("ping_ct") val pingCt: JsonElement? = null,
+        @SerialName("ping_cu") val pingCu: JsonElement? = null,
+        @SerialName("ping_cm") val pingCm: JsonElement? = null,
+        @SerialName("ping_bd") val pingBd: JsonElement? = null,
+        @SerialName("ping_node_1") val pingNode1: JsonElement? = null,
+        @SerialName("ping_node_2") val pingNode2: JsonElement? = null,
+        @SerialName("ping_node_3") val pingNode3: JsonElement? = null,
+        @SerialName("ping_node_4") val pingNode4: JsonElement? = null,
+        @SerialName("loss_ct") val lossCt: JsonElement? = null,
+        @SerialName("loss_cu") val lossCu: JsonElement? = null,
+        @SerialName("loss_cm") val lossCm: JsonElement? = null,
+        @SerialName("loss_bd") val lossBd: JsonElement? = null,
+        @SerialName("loss_node_1") val lossNode1: JsonElement? = null,
+        @SerialName("loss_node_2") val lossNode2: JsonElement? = null,
+        @SerialName("loss_node_3") val lossNode3: JsonElement? = null,
+        @SerialName("loss_node_4") val lossNode4: JsonElement? = null,
     ) {
         fun toResourceRecord(): ProbeResourceRecord? {
-            val epochMillis = normalizeEpochMillis(timestamp) ?: return null
+            val epochMillis = timestamp?.asLongValue()?.let(::normalizeEpochMillis) ?: return null
             return ProbeResourceRecord(
                 timestamp = epochMillis,
-                cpuPercent = cpu?.finitePercent(),
-                memoryBytes = ramUsedMb?.mbToBytes(),
-                diskBytes = diskUsedMb?.mbToBytes(),
-                downloadBytesPerSecond = netInSpeed?.takeIf { it >= 0L },
-                uploadBytesPerSecond = netOutSpeed?.takeIf { it >= 0L },
+                cpuPercent = cpu?.asDoubleValue()?.finitePercent(),
+                memoryBytes = ramUsedMb?.asDoubleValue()?.mbToBytes(),
+                diskBytes = diskUsedMb?.asDoubleValue()?.mbToBytes(),
+                downloadBytesPerSecond = netInSpeed?.asLongValue()?.takeIf { it >= 0L },
+                uploadBytesPerSecond = netOutSpeed?.asLongValue()?.takeIf { it >= 0L },
             )
         }
     }
+
+    private data class CfsmCarrierSpec(
+        val id: Long,
+        val label: String,
+        val serverPing: (CfsmServer) -> JsonElement?,
+        val serverLoss: (CfsmServer) -> JsonElement?,
+        val historyPing: (CfsmHistoryRecord) -> JsonElement?,
+        val historyLoss: (CfsmHistoryRecord) -> JsonElement?,
+        val sampleValue: ((CfsmPingSample) -> JsonElement?)? = null,
+    )
 
     private companion object {
         const val BYTES_PER_MIB = 1_048_576.0
@@ -691,10 +827,24 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         const val EPOCH_SECONDS_FLOOR = 1_000_000_000L
         const val EPOCH_MILLIS_FLOOR = 100_000_000_000L
 
+        val CFSM_CARRIERS = listOf(
+            CfsmCarrierSpec(1L, "CT", { it.pingCt }, { it.lossCt }, { it.pingCt }, { it.lossCt }, { it.ct }),
+            CfsmCarrierSpec(2L, "CU", { it.pingCu }, { it.lossCu }, { it.pingCu }, { it.lossCu }, { it.cu }),
+            CfsmCarrierSpec(3L, "CM", { it.pingCm }, { it.lossCm }, { it.pingCm }, { it.lossCm }, { it.cm }),
+            CfsmCarrierSpec(4L, "BGP", { it.pingBd }, { it.lossBd }, { it.pingBd }, { it.lossBd }, { it.bd }),
+            CfsmCarrierSpec(5L, "Node 1", { it.pingNode1 }, { it.lossNode1 }, { it.pingNode1 }, { it.lossNode1 }),
+            CfsmCarrierSpec(6L, "Node 2", { it.pingNode2 }, { it.lossNode2 }, { it.pingNode2 }, { it.lossNode2 }),
+            CfsmCarrierSpec(7L, "Node 3", { it.pingNode3 }, { it.lossNode3 }, { it.pingNode3 }, { it.lossNode3 }),
+            CfsmCarrierSpec(8L, "Node 4", { it.pingNode4 }, { it.lossNode4 }, { it.pingNode4 }, { it.lossNode4 }),
+        )
+
         val json = Json { ignoreUnknownKeys = true }
 
-        fun monitorDefaultBucketMillis(range: ProbeHistoryRange): Long =
-            (range.hours * 3_600_000L) / MONITOR_HISTORY_POINTS
+        // Upstream Monitor rounds bucket width up to whole minutes (minimum 1 minute = 60s for 1h).
+        fun monitorDefaultBucketMillis(range: ProbeHistoryRange): Long {
+            val minutes = ((range.hours * 60L + MONITOR_HISTORY_POINTS - 1L) / MONITOR_HISTORY_POINTS).coerceAtLeast(1L)
+            return minutes * 60_000L
+        }
 
         fun normalizeEpochMillis(raw: Long): Long? = when {
             raw >= EPOCH_MILLIS_FLOOR -> raw
@@ -708,15 +858,55 @@ internal class ProbePanelClient(private val http: HttpTransport) {
 
         fun Double.finitePercent(): Double? = takeIf { it.isFinite() && it in 0.0..100.0 }
 
-        fun Double.mbToBytes(): Long? = finiteNonNegative()?.let { (it * BYTES_PER_MIB).roundToLong() }
+        fun Double.mbToBytes(): Long? = finiteNonNegative()
+            ?.takeIf { it * BYTES_PER_MIB <= Long.MAX_VALUE.toDouble() }
+            ?.let { (it * BYTES_PER_MIB).roundToLong() }
 
         fun JsonElement.asScalarString(): String? = (this as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
-        fun JsonElement.asDoubleValue(): Double? = (this as? JsonPrimitive)?.let { it.doubleOrNull ?: it.contentOrNull?.trim()?.toDoubleOrNull() }
+        fun JsonElement.asDoubleValue(): Double? = (this as? JsonPrimitive)?.let {
+            if (it is JsonNull || it.booleanOrNull != null) null else it.doubleOrNull ?: it.contentOrNull?.trim()?.toDoubleOrNull()
+        }
 
-        fun JsonElement.asLongValue(): Long? = (this as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.trim()?.toLongOrNull() }
+        fun JsonElement.asLongValue(): Long? = (this as? JsonPrimitive)?.let {
+            if (it is JsonNull || it.booleanOrNull != null) {
+                null
+            } else {
+                it.longOrNull
+                    ?: it.contentOrNull?.trim()?.toLongOrNull()
+                    ?: it.doubleOrNull?.finiteOrNull()?.takeIf { value -> value in Long.MIN_VALUE.toDouble()..Long.MAX_VALUE.toDouble() }?.roundToLong()
+            }
+        }
+
+        fun JsonElement.asIntValue(): Int? = (this as? JsonPrimitive)?.let {
+            if (it is JsonNull || it.booleanOrNull != null) {
+                null
+            } else {
+                it.intOrNull ?: it.contentOrNull?.trim()?.toIntOrNull()
+            }
+        }
 
         fun JsonElement.asBooleanValue(): Boolean? = (this as? JsonPrimitive)?.booleanOrNull
+
+        fun JsonElement.asBooleanFlag(): Boolean? = (this as? JsonPrimitive)?.let { primitive ->
+            primitive.booleanOrNull ?: when (primitive.contentOrNull?.trim()?.lowercase()) {
+                "true", "1" -> true
+                "false", "0" -> false
+                else -> null
+            }
+        }
+
+        fun JsonElement?.isExplicitFalse(): Boolean = (this as? JsonPrimitive)?.booleanOrNull == false
+
+        fun JsonElement?.asLatencyMillis(): Int? {
+            if (this == null || this is JsonNull || isExplicitFalse()) return null
+            return asDoubleValue()?.finiteNonNegative()?.takeIf { it <= Int.MAX_VALUE.toDouble() }?.roundToInt()
+        }
+
+        fun JsonElement?.asLossPercent(): Double? {
+            if (this == null || this is JsonNull || isExplicitFalse()) return null
+            return asDoubleValue()?.finitePercent()
+        }
 
         fun parseDateMillis(raw: String?): Long? {
             val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null

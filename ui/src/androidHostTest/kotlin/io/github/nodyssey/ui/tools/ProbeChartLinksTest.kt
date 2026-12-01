@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import org.junit.Assert.assertEquals
@@ -55,24 +56,40 @@ class ProbeChartLinksTest {
     }
 
     @Test
-    fun `duplicate latency target names resolve cleanly by targetId`() {
+    fun `duplicate latency target names resolve cleanly by targetId and never hijack missing targets`() {
         val series = listOf(
             ProbeLatencyHistory(targetId = 1L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
             ProbeLatencyHistory(targetId = 2L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
         )
         assertEquals(2L, resolveLatencySeries(series, selectedTargetId = 2L, selectedTargetName = "Tokyo")?.targetId)
         assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = "tokyo")?.targetId)
-        assertEquals(1L, resolveLatencySeries(series, selectedTargetId = 99L, selectedTargetName = "Tokyo")?.targetId)
+        assertNull(resolveLatencySeries(series, selectedTargetId = 99L, selectedTargetName = "Tokyo"))
+        assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = null)?.targetId)
+
+        // matchLatencyHistory must strictly honor targetId and reject ambiguous duplicate names without ID.
+        assertEquals(2L, matchLatencyHistory(ProbeLatency("Tokyo", 20, 0.0, targetId = 2L), series)?.targetId)
+        assertNull(matchLatencyHistory(ProbeLatency("Tokyo", 20, 0.0, targetId = 99L), series))
+        assertNull(matchLatencyHistory(ProbeLatency("Tokyo", 20, 0.0, targetId = null), series))
     }
 
     @Test
-    fun `nearestLatencySampleAt matches closest sample within tolerance and rejects distant points`() {
+    fun `nearestLatencySampleAt rejects arbitrary future points, preserves timeouts, and adapts to downsampled spacing`() {
         val records = listOf(
             ProbeLatencyRecord(60_000L, 158),
-            ProbeLatencyRecord(120_000L, 169),
+            ProbeLatencyRecord(120_000L, null),
             ProbeLatencyRecord(300_000L, 210),
         )
-        assertEquals(169, nearestLatencySampleAt(records, targetTime = 135_000L, toleranceMillis = 60_000L)?.milliseconds)
-        assertNull(nearestLatencySampleAt(records, targetTime = 210_000L, toleranceMillis = 60_000L))
+        // Explicit timeout at 120s is preserved as a null-latency sample rather than skipped.
+        val timeoutSample = nearestLatencySampleAt(records, targetTime = 120_000L, toleranceMillis = 60_000L)
+        assertEquals(120_000L, timeoutSample?.timestamp)
+        assertNull(timeoutSample?.milliseconds)
+
+        // Future sample 50s ahead is outside the 10s jitter window and must not be pulled backward.
+        assertEquals(60_000L, nearestLatencySampleAt(records, targetTime = 70_000L, toleranceMillis = 60_000L)?.timestamp)
+        assertNull(nearestLatencySampleAt(records, targetTime = 240_000L, toleranceMillis = 60_000L))
+
+        // Downsampled 3-minute spacing widens effective tolerance automatically.
+        val downsampled = (0..5).map { i -> ProbeLatencyRecord(i * 180_000L, 100 + i) }
+        assertEquals(180_000L, effectiveSeriesIntervalMillis(downsampled, reportedIntervalMillis = 60_000L))
     }
 }

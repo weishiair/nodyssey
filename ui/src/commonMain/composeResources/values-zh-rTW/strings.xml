@@ -1159,7 +1159,6 @@
     <string name="probe_history_prev_sample">上一個採樣點</string>
     <string name="probe_history_next_sample">下一個採樣點</string>
     <string name="probe_history_latest_sample">回到最新採樣點</string>
-    <string name="probe_history_latency_unsupported">目前面板類型暫不提供延遲歷史曲線</string>
     <string name="probe_latency_tap_hint">點擊線路查看對應延遲趨勢</string>
     <string name="probe_latency_all_targets">全部對比</string>
     <string name="probe_latency_more_targets">還有 %1$d 條線路，點擊查看全部</string>

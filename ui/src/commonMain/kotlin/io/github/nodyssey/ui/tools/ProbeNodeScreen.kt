@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -115,6 +117,7 @@ import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
+import io.github.plaza.designsys.theme.LocalPlazaFontScale
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
@@ -212,9 +215,23 @@ internal fun ProbeNodeScreen(
 
             panel != null && node != null -> {
                 val dimmed = node.online != true || panel.refreshError != null
-                val latencies = if (panel.kind == ProbeKind.KOMARI) node.latencies else state.monitorLatencies
+                val latencies = if (panel.kind == ProbeKind.MONITOR) state.monitorLatencies else node.latencies
                 val nowMillis = panel.snapshot.fetchedAt
-                val supportsLatencyHistory = panel.kind != ProbeKind.CFSM
+                val supportsLatencyHistory = panel.kind != ProbeKind.CFSM || latencies.isNotEmpty()
+                val preloadLatencyKey = ProbeHistoryKey(
+                    address = panel.address,
+                    provider = panel.kind,
+                    nodeId = node.id,
+                    range = ProbeHistoryRange.ONE_HOUR,
+                    kind = ProbeHistoryKind.LATENCY,
+                )
+                // Preload 1-hour latency history once per detail visit so inline sparklines render on entry
+                // and share the exact cache entry when the user switches the chart tab to Latency.
+                if (supportsLatencyHistory && (panel.kind == ProbeKind.MONITOR || latencies.isNotEmpty())) {
+                    LaunchedEffect(preloadLatencyKey, historyRevision) {
+                        onLoadHistory(panel, node, preloadLatencyKey, historyRevision)
+                    }
+                }
 
                 val identityAndNotice: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -254,9 +271,7 @@ internal fun ProbeNodeScreen(
                         onLoad = onLoadHistory,
                     )
                 }
-                val loadedLatencyHistory = state.history[
-                    ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY),
-                ]?.data?.latency
+                val loadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
                     ?: state.history.entries.firstOrNull { (k, v) ->
                         k.address == panel.address &&
                             k.provider == panel.kind &&
@@ -264,9 +279,11 @@ internal fun ProbeNodeScreen(
                             k.kind == ProbeHistoryKind.LATENCY &&
                             v.data != null
                     }?.value?.data?.latency
-                    ?: state.cardLatencyHistory["${panel.id}:${node.id}"].orEmpty()
+                    ?: state.cardLatencyHistory[
+                        ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id),
+                    ].orEmpty()
                 val latencyCard: @Composable () -> Unit = {
-                    if (panel.kind != ProbeKind.CFSM || latencies.isNotEmpty()) {
+                    if (panel.kind != ProbeKind.CFSM || latencies.isNotEmpty() || loadedLatencyHistory.isNotEmpty()) {
                         ProbeLatencyCard(
                             latencies = latencies,
                             latencyHistory = loadedLatencyHistory,
@@ -951,67 +968,74 @@ private fun ProbeLatencyCard(
                 color = scheme.onSurfaceVariant,
             )
         }
+        val fontScale = LocalDensity.current.fontScale
+        val plazaFontScale = LocalPlazaFontScale.current
         latencies.forEach { measurement ->
-            val matchedHistory = latencyHistory.firstOrNull { series ->
-                (measurement.targetId != null && series.targetId == measurement.targetId) ||
-                    series.name.equals(measurement.target, ignoreCase = true)
-            }
+            val matchedHistory = matchLatencyHistory(measurement, latencyHistory)
+            val sparklineRecords = matchedHistory?.records ?: measurement.recentSamples
             val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)
             HorizontalDivider(color = layers.divider)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .then(if (interactive) Modifier.clickable { onSelectTarget(measurement) } else Modifier)
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = if (matchedHistory != null) Modifier.widthIn(min = 78.dp, max = 112.dp) else Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val showSparkline = sparklineRecords.isNotEmpty() &&
+                    maxWidth >= 250.dp &&
+                    fontScale <= 1.2f &&
+                    plazaFontScale <= 1.15f
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .then(if (interactive) Modifier.clickable { onSelectTarget(measurement) } else Modifier)
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = measurement.target,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    measurement.lossPercent?.let { loss ->
-                        val tone = when {
-                            loss >= 10.0 -> BadgeTone.Warning
-                            loss > 0.0 -> BadgeTone.Caution
-                            else -> BadgeTone.Muted
+                    Column(
+                        modifier = if (showSparkline) Modifier.widthIn(min = 78.dp, max = 112.dp) else Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = measurement.target,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        measurement.lossPercent?.let { loss ->
+                            val tone = when {
+                                loss >= 10.0 -> BadgeTone.Warning
+                                loss > 0.0 -> BadgeTone.Caution
+                                else -> BadgeTone.Muted
+                            }
+                            BadgeChip(
+                                text = stringResource(Res.string.probe_loss_badge, probeLossFormat(loss)),
+                                tone = tone,
+                            )
                         }
-                        BadgeChip(
-                            text = stringResource(Res.string.probe_loss_badge, probeLossFormat(loss)),
-                            tone = tone,
+                    }
+                    if (showSparkline) {
+                        ProbeLatencySparkline(
+                            records = sparklineRecords,
+                            color = lineColor,
+                            modifier = Modifier.weight(1f),
+                            intervalMillis = matchedHistory?.intervalMillis,
+                            dimmed = dimmed,
                         )
                     }
-                }
-                if (matchedHistory != null) {
-                    ProbeLatencySparkline(
-                        records = matchedHistory.records,
+                    Text(
+                        text = measurement.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = TABULAR_FIGURES,
+                        ),
                         color = lineColor,
-                        modifier = Modifier.weight(1f),
-                        dimmed = dimmed,
                     )
-                }
-                Text(
-                    text = measurement.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = TABULAR_FIGURES,
-                    ),
-                    color = lineColor,
-                )
-                if (interactive) {
-                    PlazaIcon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (interactive) {
+                        PlazaIcon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

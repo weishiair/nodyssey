@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
-import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
@@ -75,7 +73,6 @@ import io.github.nodyssey.ui.resources.probe_history_drag_hint
 import io.github.nodyssey.ui.resources.probe_history_empty
 import io.github.nodyssey.ui.resources.probe_history_gap
 import io.github.nodyssey.ui.resources.probe_history_latency
-import io.github.nodyssey.ui.resources.probe_history_latency_unsupported
 import io.github.nodyssey.ui.resources.probe_history_latest_sample
 import io.github.nodyssey.ui.resources.probe_history_next_sample
 import io.github.nodyssey.ui.resources.probe_history_one_sample
@@ -136,21 +133,14 @@ internal fun ProbeHistorySection(
     var retry by remember { mutableIntStateOf(0) }
     val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
     val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind)
-    val latencyUnsupported = selectedMetric == ProbeChartMetric.LATENCY && panel.kind == ProbeKind.CFSM
 
-    LaunchedEffect(key, revision, retry, latencyUnsupported) {
-        if (!latencyUnsupported) onLoad(panel, node, key, revision)
+    LaunchedEffect(key, revision, retry) {
+        onLoad(panel, node, key, revision)
     }
 
     val current = history[key]
     val layers = LocalPlazaLayers.current
-    val availableMetrics = remember(panel.kind) {
-        if (panel.kind == ProbeKind.CFSM) {
-            ProbeChartMetric.entries.filterNot { it == ProbeChartMetric.LATENCY }
-        } else {
-            ProbeChartMetric.entries
-        }
-    }
+    val availableMetrics = ProbeChartMetric.entries
 
     LayerCard(
         modifier = Modifier.fillMaxWidth(),
@@ -174,11 +164,13 @@ internal fun ProbeHistorySection(
         }
 
         val metricScroll = rememberScrollState()
-        LaunchedEffect(selectedMetric) {
-            if (selectedMetric == ProbeChartMetric.LATENCY || selectedMetric == ProbeChartMetric.UPLOAD) {
-                metricScroll.animateScrollTo(metricScroll.maxValue)
-            } else if (selectedMetric == ProbeChartMetric.CPU) {
-                metricScroll.animateScrollTo(0)
+        LaunchedEffect(selectedMetric, metricScroll.maxValue) {
+            val max = metricScroll.maxValue
+            if (max == Int.MAX_VALUE || max <= 0) return@LaunchedEffect
+            when (selectedMetric) {
+                ProbeChartMetric.LATENCY, ProbeChartMetric.UPLOAD -> metricScroll.animateScrollTo(max)
+                ProbeChartMetric.CPU -> metricScroll.animateScrollTo(0)
+                else -> Unit
             }
         }
         Row(
@@ -210,17 +202,6 @@ internal fun ProbeHistorySection(
             modifier = Modifier.fillMaxWidth(),
         ) {
             ChoiceSegments(periods, range.ordinal, onSelect = { rangeName = ProbeHistoryRange.entries[it].name })
-        }
-
-        if (latencyUnsupported) {
-            Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(Res.string.probe_history_latency_unsupported),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@LayerCard
         }
 
         val data = current?.data
@@ -286,7 +267,7 @@ internal fun ProbeHistorySection(
                         onClick = { onSelectLatencyTarget(series.targetId, series.name) },
                         label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = if (canCompareAll) {
-                            { Box(Modifier.size(7.dp).clip(CircleShape).background(seriesColor)) }
+                            { ProbeSeriesLegendIndicator(index = index, color = seriesColor) }
                         } else {
                             null
                         },
@@ -466,6 +447,7 @@ private fun ProbeLineChart(
     val selectedIndex = selected?.let { visible.indexOf(it).takeIf { idx -> idx >= 0 } }
     fun stepSelection(delta: Int): Boolean {
         if (visible.size <= 1) return false
+        if (selected == null && delta > 0) return false
         val currentIdx = selectedIndex ?: visible.lastIndex
         val nextIdx = (currentIdx + delta).coerceIn(0, visible.lastIndex)
         if (nextIdx == currentIdx && selected != null) return false
@@ -684,22 +666,43 @@ internal fun resolveLatencySeries(
 ): ProbeLatencyHistory? {
     if (series.isEmpty()) return null
     if (selectedTargetId != null) {
-        series.firstOrNull { it.targetId == selectedTargetId }?.let { return it }
+        return series.firstOrNull { it.targetId == selectedTargetId }
     }
     if (!selectedTargetName.isNullOrBlank()) {
-        series.firstOrNull { it.name.equals(selectedTargetName, ignoreCase = true) }?.let { return it }
+        return series.firstOrNull { it.name.equals(selectedTargetName, ignoreCase = true) }
     }
     return series.first()
+}
+
+internal fun effectiveSeriesIntervalMillis(
+    records: List<ProbeLatencyRecord>,
+    reportedIntervalMillis: Long?,
+): Long {
+    val gaps = records
+        .zipWithNext { a, b -> b.timestamp - a.timestamp }
+        .filter { it > 0L }
+        .sorted()
+    val medianGap = if (gaps.isEmpty()) null else gaps[gaps.size / 2]
+    return maxOf(reportedIntervalMillis ?: 60_000L, medianGap ?: 60_000L, 60_000L)
+        .coerceAtMost(30 * 60_000L)
 }
 
 internal fun nearestLatencySampleAt(
     records: List<ProbeLatencyRecord>,
     targetTime: Long,
     toleranceMillis: Long,
+    forwardJitterMillis: Long = 10_000L,
 ): ProbeLatencyRecord? {
     if (records.isEmpty()) return null
-    val nearest = records.minByOrNull { abs(it.timestamp - targetTime) } ?: return null
-    return nearest.takeIf { abs(it.timestamp - targetTime) <= toleranceMillis }
+    val windowStart = targetTime - toleranceMillis
+    val windowEnd = targetTime + forwardJitterMillis
+    return records
+        .asSequence()
+        .filter { it.timestamp in windowStart..windowEnd }
+        .minWithOrNull(
+            compareBy<ProbeLatencyRecord> { abs(it.timestamp - targetTime) }
+                .thenByDescending { it.timestamp <= targetTime },
+        )
 }
 
 @Composable
@@ -722,13 +725,17 @@ private fun ProbeMultiLatencyChart(
             series to inWindow
         }
     }
+    val hasValidSample = remember(clipped) {
+        clipped.any { (_, records) -> records.any { it.milliseconds != null } }
+    }
+    // Keep all-timeout timestamps on the timeline so scrubbing and latest readouts stay honest during outages.
     val timeline = remember(clipped) {
         clipped
-            .flatMap { (_, records) -> records.filter { it.milliseconds != null }.map { it.timestamp } }
+            .flatMap { (_, records) -> records.map { it.timestamp } }
             .distinct()
             .sorted()
     }
-    if (timeline.isEmpty()) {
+    if (!hasValidSample || timeline.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
             Text(
                 text = stringResource(Res.string.probe_history_empty),
@@ -762,6 +769,7 @@ private fun ProbeMultiLatencyChart(
     val selectedIndex = selectedTime?.let { timeline.indexOf(it).takeIf { idx -> idx >= 0 } }
     fun stepSelection(delta: Int): Boolean {
         if (timeline.size <= 1) return false
+        if (selectedTime == null && delta > 0) return false
         val currentIdx = selectedIndex ?: timeline.lastIndex
         val nextIdx = (currentIdx + delta).coerceIn(0, timeline.lastIndex)
         if (nextIdx == currentIdx && selectedTime != null) return false
@@ -770,14 +778,10 @@ private fun ProbeMultiLatencyChart(
         return true
     }
 
-    val readouts = remember(clipped, selectedTime) {
+    val readouts = remember(clipped, activeTime) {
         clipped.map { (series, records) ->
-            val tolerance = maxOf(series.intervalMillis ?: 60_000L, 60_000L)
-            val sample = if (selectedTime != null) {
-                nearestLatencySampleAt(records, selectedTime!!, tolerance)
-            } else {
-                records.lastOrNull { it.milliseconds != null }
-            }
+            val tolerance = effectiveSeriesIntervalMillis(records, series.intervalMillis)
+            val sample = nearestLatencySampleAt(records, activeTime, tolerance)
             val validValues = records.mapNotNull { it.milliseconds?.toDouble() }
             val avg = if (validValues.isEmpty()) null else validValues.average()
             Triple(series, sample, avg)
@@ -787,6 +791,9 @@ private fun ProbeMultiLatencyChart(
     val duplicateNames = remember(seriesList) {
         seriesList.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
     }
+
+    fun displayNameFor(series: ProbeLatencyHistory): String =
+        if (series.name in duplicateNames) "${series.name} #${series.targetId}" else series.name
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
@@ -801,8 +808,9 @@ private fun ProbeMultiLatencyChart(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             readouts.forEachIndexed { index, (series, sample, avg) ->
-                val label = if (series.name in duplicateNames) "${series.name} #${series.targetId}" else series.name
+                val label = displayNameFor(series)
                 val msText = sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC
+                val shiftedStamp = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { TimeFormat.clock(it.timestamp) }
                 val color = seriesColors[index]
                 Row(
                     modifier = Modifier
@@ -813,7 +821,7 @@ private fun ProbeMultiLatencyChart(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+                    ProbeSeriesLegendIndicator(index = index, color = color)
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
@@ -829,7 +837,14 @@ private fun ProbeMultiLatencyChart(
                         color = if (dimmed) scheme.onSurfaceVariant else scheme.onSurface,
                         maxLines = 1,
                     )
-                    if (selectedTime == null && avg != null) {
+                    if (shiftedStamp != null) {
+                        Text(
+                            text = shiftedStamp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    } else if (selectedTime == null && avg != null) {
                         Text(
                             text = stringResource(Res.string.probe_latency_avg_short, "${avg.roundToInt()} ms"),
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
@@ -844,7 +859,8 @@ private fun ProbeMultiLatencyChart(
 
     val chartLabel = stringResource(Res.string.probe_latency_all_targets)
     val stateSummary = readouts.joinToString(", ") { (series, sample, _) ->
-        "${series.name} ${sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC}"
+        val shifted = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { " (${TimeFormat.clock(it.timestamp)})" }.orEmpty()
+        "${displayNameFor(series)} ${sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC}$shifted"
     } + " · ${TimeFormat.absolute(activeTime)}"
     val prevSampleLabel = stringResource(Res.string.probe_history_prev_sample)
     val nextSampleLabel = stringResource(Res.string.probe_history_next_sample)
@@ -853,7 +869,8 @@ private fun ProbeMultiLatencyChart(
     val seriesLinks = remember(clipped) {
         clipped.map { (series, records) ->
             val points = records.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
-            Triple(series, points, probeChartLinks(points, series.intervalMillis))
+            val effectiveInterval = effectiveSeriesIntervalMillis(records, series.intervalMillis)
+            Triple(series, points, probeChartLinks(points, effectiveInterval))
         }
     }
 
@@ -943,12 +960,20 @@ private fun ProbeMultiLatencyChart(
                         PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
                     )
                     val compiled = seriesLinks.mapIndexed { index, (_, points, links) ->
+                        // Build continuous sub-paths per contiguous run so dash patterns flow smoothly across dense samples.
                         val path = Path()
                         val joined = mutableSetOf<ProbeChartPoint>()
+                        var lastEnd: ProbeChartPoint? = null
                         for (link in links) {
-                            if (link.acrossGap) continue
-                            path.moveTo(xAt(link.from.time), yAt(requireNotNull(link.from.value)))
+                            if (link.acrossGap) {
+                                lastEnd = null
+                                continue
+                            }
+                            if (lastEnd != link.from) {
+                                path.moveTo(xAt(link.from.time), yAt(requireNotNull(link.from.value)))
+                            }
                             path.lineTo(xAt(link.to.time), yAt(requireNotNull(link.to.value)))
+                            lastEnd = link.to
                             joined.add(link.from)
                             joined.add(link.to)
                         }

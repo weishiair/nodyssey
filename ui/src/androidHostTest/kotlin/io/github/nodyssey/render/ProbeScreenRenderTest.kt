@@ -19,6 +19,7 @@ import io.github.nodyssey.data.probe.ProbePlan
 import io.github.nodyssey.data.probe.ProbeResourceRecord
 import io.github.nodyssey.data.probe.ProbeSnapshot
 import io.github.nodyssey.data.probe.ProbeTrafficMode
+import io.github.nodyssey.ui.tools.ProbeCardLatencyKey
 import io.github.nodyssey.ui.tools.ProbeChartMetric
 import io.github.nodyssey.ui.tools.ProbeEditorState
 import io.github.nodyssey.ui.tools.ProbeHistoryKey
@@ -138,8 +139,8 @@ class ProbeScreenRenderTest {
             state = ProbeUiState(
                 panels = PANELS,
                 cardLatencyHistory = mapOf(
-                    "komari-1:hk-01" to HK_LATENCY_SERIES,
-                    "komari-1:jp-02" to JP_LATENCY_SERIES,
+                    ProbeCardLatencyKey("komari-1", "https://status.example.com", ProbeKind.KOMARI, "hk-01") to HK_LATENCY_SERIES,
+                    ProbeCardLatencyKey("komari-1", "https://status.example.com", ProbeKind.KOMARI, "jp-02") to JP_LATENCY_SERIES,
                 ),
             ),
             onBack = {},

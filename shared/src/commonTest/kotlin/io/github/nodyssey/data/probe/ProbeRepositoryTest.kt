@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -430,7 +431,7 @@ class ProbeRepositoryTest {
         )
         val repo = Fixture(this, transport).repository()
 
-        for (bad in listOf("https://[abc]", "https://[2001:db8:::1]", "https://[2001:db8::gggg]")) {
+        for (bad in listOf("https://[abc]", "https://[2001:db8:::1]", "https://[2001:db8::gggg]", "https://[192.0.2.1::]")) {
             assertEquals(ProbeError.ADDRESS, assertFailsWith<ProbeException> { repo.save(null, "", bad, ProbeKind.MONITOR) }.error)
         }
         assertTrue(transport.requests.isEmpty())
@@ -450,17 +451,227 @@ class ProbeRepositoryTest {
             httpResponse(MONITOR_NODES),
             httpResponse("""{"metrics":[{"ts":1794290040,"cpu":12.0}]}"""),
             httpResponse("""{"metrics":[],"ping":[{"task_id":12,"ts":1794290040,"latency":20}],"probes":{"12":"Tokyo"}}"""),
+            httpResponse("""{"metrics":[{"ts":1794290040,"cpu":15.0}]}"""),
         )
         val repo = Fixture(this, transport).repository()
         repo.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
         val panel = repo.panels.first().single()
         val node = panel.snapshot.nodes.last()
 
-        val resources = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.RESOURCES)
-        assertEquals(480_000L, resources.resourceIntervalMillis)
+        val resources24h = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.RESOURCES)
+        assertEquals(480_000L, resources24h.resourceIntervalMillis)
 
-        val ping = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.LATENCY)
-        assertEquals(480_000L, ping.latency.single().intervalMillis)
+        val ping24h = repo.history(panel, node, ProbeHistoryRange.ONE_DAY, ProbeHistoryKind.LATENCY)
+        assertEquals(480_000L, ping24h.latency.single().intervalMillis)
+
+        val resources1h = repo.history(panel, node, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+        assertEquals(60_000L, resources1h.resourceIntervalMillis)
+    }
+
+    @Test
+    fun `same-config save cannot be overwritten by a stale refresh paused before DataStore write`() = runTest {
+        val refreshFetched = CompletableDeferred<Unit>()
+        val allowRefreshWrite = CompletableDeferred<Unit>()
+        var requestCount = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requestCount++
+                return when (requestCount) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        // Refresh A fetches stale data, then pauses before committing to DataStore.
+                        refreshFetched.complete(Unit)
+                        allowRefreshWrite.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"StaleRefresh","online":false}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"SavedFresh","online":true}]}""")
+                }
+            }
+        }
+        val fixture = Fixture(this, transport)
+        val repo = fixture.repository()
+        repo.save(null, "Original", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        val staleRefresh = launch { repo.refresh(initial) }
+        refreshFetched.await()
+
+        // User renames panel keeping exact same address & kind and saves fresh data.
+        repo.save(initial.id, "Renamed", "probe.example", ProbeKind.MONITOR)
+        allowRefreshWrite.complete(Unit)
+        staleRefresh.join()
+
+        val stored = repo.panels.first().single()
+        assertEquals("Renamed", stored.name)
+        assertEquals("SavedFresh", stored.snapshot.nodes.single().name)
+        assertNull(stored.refreshError)
+    }
+
+    @Test
+    fun `coalesced refresh waiter receives storage error and takes over when owner is cancelled`() = runTest {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val allowRefresh = CompletableDeferred<Unit>()
+        var requests = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requests++
+                return when (requests) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        refreshStarted.complete(Unit)
+                        allowRefresh.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"AfterFail","online":true}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"TakeoverFresh","online":true}]}""")
+                }
+            }
+        }
+        var failWrite = false
+        val fixture = Fixture(this, transport, onBeforeUpdate = { if (failWrite) throw IOException("disk full") })
+        val repo = fixture.repository()
+        repo.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        // Part 1: owner hits DataStore IOException -> waiter ALSO receives ProbeError.STORAGE.
+        failWrite = true
+        var ownerError: ProbeError? = null
+        var waiterError: ProbeError? = null
+        val ownerJob = launch {
+            ownerError = assertFailsWith<ProbeException> { repo.refresh(initial) }.error
+        }
+        refreshStarted.await()
+        val waiterJob = launch {
+            waiterError = assertFailsWith<ProbeException> { repo.refresh(initial) }.error
+        }
+        allowRefresh.complete(Unit)
+        ownerJob.join()
+        waiterJob.join()
+        assertEquals(ProbeError.STORAGE, ownerError)
+        assertEquals(ProbeError.STORAGE, waiterError)
+
+        // Part 2: owner cancels mid-flight -> active waiter takes over and commits fresh data.
+        failWrite = false
+        val secondStarted = CompletableDeferred<Unit>()
+        val neverComplete = CompletableDeferred<Unit>()
+        var secondAttempt = 0
+        val takeoverTransport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                secondAttempt++
+                return when (secondAttempt) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        secondStarted.complete(Unit)
+                        neverComplete.await()
+                        httpResponse(MONITOR_NODES)
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"TakeoverFresh","online":true}]}""")
+                }
+            }
+        }
+        val repo2 = Fixture(this, takeoverTransport).repository()
+        repo2.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val panel2 = repo2.panels.first().single()
+        val cancelledOwner = launch { repo2.refresh(panel2) }
+        secondStarted.await()
+        val activeWaiter = launch { repo2.refresh(panel2) }
+        testScheduler.runCurrent()
+        cancelledOwner.cancel()
+        activeWaiter.join()
+        assertEquals("TakeoverFresh", repo2.panels.first().single().snapshot.nodes.single().name)
+    }
+
+    @Test
+    fun `CFSM parses three-net latencies, inline samples, latency history, visibility toggle, and 1e309 overflow safely`() = runTest {
+        val visibleServersJson = """{
+            "sysConfig":{"show_three_net_details":true},
+            "servers":[
+                {
+                    "id":"good-node","name":"Good","last_updated":1800000050,
+                    "cpu":14.5,"ram_used":512,"ram_total":1024,
+                    "ping_ct":42,"loss_ct":0,"ping_cu":168,"loss_cu":2.5,"ping_cm":null,"loss_cm":100,"ping_bd":false,
+                    "ping":[
+                        {"ts":1800000000,"ct":40,"cu":165,"cm":null,"bd":false},
+                        {"ts":1800000050,"ct":42,"cu":168,"cm":null,"bd":false}
+                    ]
+                },
+                {
+                    "id":"overflow-node","name":"Overflow","last_updated":1800000050,
+                    "cpu":1e309,"ram_used":1e309,"ram_total":2048
+                }
+            ]
+        }"""
+        val hiddenServersJson = """{
+            "sysConfig":{"show_three_net_details":false},
+            "servers":[
+                {"id":"good-node","name":"Good","last_updated":1800000050,"ping_ct":42,"loss_ct":0}
+            ]
+        }"""
+        val historyJson = """[
+            {"timestamp":1800000000,"cpu":1e309,"ping_ct":40,"loss_ct":0,"ping_cu":165,"loss_cu":0,"ping_cm":null,"loss_cm":100,"ping_node_1":null},
+            {"timestamp":1800000060,"cpu":15.0,"ping_ct":44,"loss_ct":0,"ping_cu":170,"loss_cu":0,"ping_cm":null,"loss_cm":100,"ping_node_1":null}
+        ]"""
+        val transport = RecordingTransport(
+            httpResponse(visibleServersJson),
+            httpResponse(historyJson),
+            httpResponse(hiddenServersJson),
+        )
+        val fixture = Fixture(this, transport).apply { now = 1_800_000_060_000L }
+        val repo = fixture.repository()
+        repo.save(null, "CF", "cf.example", ProbeKind.CFSM)
+
+        val panel = repo.panels.first().single()
+        val nodes = panel.snapshot.nodes.associateBy { it.id }
+        val good = nodes.getValue("good-node")
+        assertEquals(listOf("CT", "CU", "CM"), good.latencies.map { it.target })
+        assertEquals(42, good.latencies[0].milliseconds)
+        assertEquals(2, good.latencies[0].recentSamples.size)
+        assertNull(good.latencies[2].milliseconds)
+        assertEquals(100.0, good.latencies[2].lossPercent)
+
+        val overflow = nodes.getValue("overflow-node")
+        assertNull(overflow.cpuPercent)
+        assertNull(overflow.memoryUsed)
+        assertEquals(2_147_483_648L, overflow.memoryTotal)
+
+        val latencyHistory = repo.history(panel, good, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals(listOf("CT", "CU", "CM"), latencyHistory.latency.map { it.name })
+        assertEquals(listOf(40, 44), latencyHistory.latency[0].records.map { it.milliseconds })
+
+        repo.refresh(panel)
+        assertTrue(repo.panels.first().single().snapshot.nodes.single().latencies.isEmpty())
+    }
+
+    @Test
+    fun `Komari latency history preserves upstream task weight ordering`() = runTest {
+        val pingHistory = """{
+            "jsonrpc":"2.0","id":1,
+            "result":{
+                "tasks":[
+                    {"id":9,"name":"Priority","interval":60},
+                    {"id":2,"name":"Secondary","interval":60}
+                ],
+                "records":[
+                    {"task_id":2,"time":"2026-11-10T06:48:00Z","value":50},
+                    {"task_id":9,"time":"2026-11-10T06:48:00Z","value":20}
+                ]
+            }
+        }"""
+        val transport = RecordingTransport(
+            httpResponse(KOMARI_NODES),
+            httpResponse(Fixtures.load("probe/komari-latest.json")),
+            httpResponse(pingHistory),
+        )
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Komari", "k.example", ProbeKind.KOMARI)
+        val panel = repo.panels.first().single()
+        val history = repo.history(panel, panel.snapshot.nodes.first(), ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals(listOf(9L, 2L), history.latency.map { it.targetId })
     }
 
     @Test
@@ -504,6 +715,7 @@ class ProbeRepositoryTest {
         scope: TestScope,
         private val transport: HttpTransport,
         initial: Preferences = emptyPreferences(),
+        private val onBeforeUpdate: suspend () -> Unit = {},
     ) {
         var now = 10_000L
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)
@@ -512,6 +724,7 @@ class ProbeRepositoryTest {
             private val mutex = Mutex()
 
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = mutex.withLock {
+                onBeforeUpdate()
                 transform(data.value).also { data.value = it }
             }
         }
