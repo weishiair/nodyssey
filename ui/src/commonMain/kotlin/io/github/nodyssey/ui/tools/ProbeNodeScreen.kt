@@ -226,7 +226,14 @@ internal fun ProbeNodeScreen(
                     range = ProbeHistoryRange.ONE_HOUR,
                     kind = ProbeHistoryKind.LATENCY,
                 )
-                val loadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
+                val activeLatencyKey = ProbeHistoryKey(
+                    address = panel.address,
+                    provider = panel.kind,
+                    nodeId = node.id,
+                    range = chartRange,
+                    kind = ProbeHistoryKind.LATENCY,
+                )
+                val rawLoadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
                     ?: state.history.entries.firstOrNull { (k, v) ->
                         k.address == panel.address &&
                             k.provider == panel.kind &&
@@ -237,10 +244,33 @@ internal fun ProbeNodeScreen(
                     ?: state.cardLatencyHistory[
                         ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id),
                     ].orEmpty()
+                val loadedLatencyHistory = remember(rawLoadedLatencyHistory, panel.snapshot.latencyTargetNames, node.latencies) {
+                    applySnapshotLatencyNames(panel, node, rawLoadedLatencyHistory)
+                }
+                val activeLatencyHistory = remember(
+                    state.history[activeLatencyKey]?.data?.latency,
+                    panel.snapshot.latencyTargetNames,
+                    node.latencies,
+                ) {
+                    applySnapshotLatencyNames(panel, node, state.history[activeLatencyKey]?.data?.latency.orEmpty())
+                }
                 val latencies = when (panel.kind) {
                     ProbeKind.MONITOR -> state.monitorLatencies
                     ProbeKind.CFSM -> node.latencies.ifEmpty { deriveLatenciesFromHistory(loadedLatencyHistory) }
                     ProbeKind.KOMARI -> node.latencies
+                }
+                // Merge current readings and visible history by targetId so detail rows, chart filter chips,
+                // and multi-line legends always share the exact same case-insensitive disambiguation set.
+                val duplicateLatencyNames = remember(latencies, loadedLatencyHistory, activeLatencyHistory) {
+                    val byId = linkedMapOf<Long, String>()
+                    val idLess = mutableListOf<String>()
+                    loadedLatencyHistory.forEach { byId[it.targetId] = it.name }
+                    activeLatencyHistory.forEach { byId[it.targetId] = it.name }
+                    latencies.forEach { latency ->
+                        val id = latency.targetId
+                        if (id != null) byId[id] = latency.target else idLess += latency.target
+                    }
+                    duplicateTargetNameKeys(byId.values + idLess)
                 }
                 val supportsLatencyHistory = true
                 // Preload 1-hour latency history once per detail visit so inline sparklines render on entry.
@@ -288,6 +318,7 @@ internal fun ProbeNodeScreen(
                         selectedLatencyTargetId = selectedLatencyTargetId,
                         selectedLatencyTargetName = selectedLatencyTargetName,
                         compareAllLatencies = latencyCompareAll,
+                        duplicateLatencyNames = duplicateLatencyNames,
                         onSelectCompareAllLatencies = { latencyCompareAll = true },
                         onSelectLatencyTarget = { targetId, targetName ->
                             selectedLatencyTargetId = targetId
@@ -302,6 +333,7 @@ internal fun ProbeNodeScreen(
                         ProbeLatencyCard(
                             latencies = latencies,
                             latencyHistory = loadedLatencyHistory,
+                            duplicateLatencyNames = duplicateLatencyNames,
                             error = state.monitorLatencyError,
                             refreshing = if (panel.kind == ProbeKind.MONITOR) state.monitorLatenciesLoading else state.refreshing,
                             interactive = supportsLatencyHistory,
@@ -942,6 +974,7 @@ private fun ProbeSpecRow(
 private fun ProbeLatencyCard(
     latencies: List<ProbeLatency>,
     latencyHistory: List<ProbeLatencyHistory>,
+    duplicateLatencyNames: Set<String>,
     error: ProbeError?,
     refreshing: Boolean,
     interactive: Boolean,
@@ -985,11 +1018,8 @@ private fun ProbeLatencyCard(
         }
         val fontScale = LocalDensity.current.fontScale
         val plazaFontScale = LocalPlazaFontScale.current
-        val duplicateNames = remember(latencies) {
-            duplicateTargetNameKeys(latencies.map { it.target })
-        }
         latencies.forEach { measurement ->
-            val displayTarget = disambiguatedTargetName(measurement.target, measurement.targetId, duplicateNames)
+            val displayTarget = disambiguatedTargetName(measurement.target, measurement.targetId, duplicateLatencyNames)
             val matchedHistory = matchLatencyHistory(measurement, latencyHistory)
             val sparklineRecords = matchedHistory?.records ?: measurement.recentSamples
             val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)

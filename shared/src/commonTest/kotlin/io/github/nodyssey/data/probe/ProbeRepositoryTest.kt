@@ -737,6 +737,133 @@ class ProbeRepositoryTest {
     }
 
     @Test
+    fun `refresh registered during a failing save or remove cannot reuse the next epoch and overwrite a later save`() = runTest {
+        // Case 1: save1 suspends in DataStore write -> refresh starts -> save1 fails -> refresh starts HTTP ->
+        // save2 succeeds -> stale refresh returns and MUST NOT overwrite save2.
+        val save1Writing = CompletableDeferred<Unit>()
+        val releaseSave1 = CompletableDeferred<Unit>()
+        val refreshInHttp = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        var httpCalls = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                httpCalls++
+                return when (httpCalls) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> httpResponse("""{"nodes":[{"id":2,"name":"FailedSavePayload","online":true}]}""")
+
+                    3 -> {
+                        refreshInHttp.complete(Unit)
+                        releaseRefresh.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"StaleRefresh","online":false}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"SecondSaveWins","online":true}]}""")
+                }
+            }
+        }
+        var writeCount = 0
+        val repo = Fixture(
+            scope = this,
+            transport = transport,
+            onBeforeUpdate = {
+                writeCount++
+                if (writeCount == 2) {
+                    save1Writing.complete(Unit)
+                    releaseSave1.await()
+                    throw IOException("disk full during save1")
+                }
+            },
+        ).repository()
+        repo.save(null, "Original", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        val save1 = launch {
+            assertEquals(
+                ProbeError.STORAGE,
+                assertFailsWith<ProbeException> { repo.save(initial.id, "FailedRename", "probe.example", ProbeKind.MONITOR) }.error,
+            )
+        }
+        save1Writing.await()
+        val interleavedRefresh = launch { repo.refresh(initial) }
+        testScheduler.runCurrent()
+        // Refresh must wait on writeMutex until save1 finishes/fails (no HTTP yet).
+        assertEquals(2, httpCalls)
+
+        releaseSave1.complete(Unit)
+        save1.join()
+        refreshInHttp.await()
+
+        // Second save succeeds on the same address & kind, advancing the real epoch.
+        repo.save(initial.id, "SecondSave", "probe.example", ProbeKind.MONITOR)
+        releaseRefresh.complete(Unit)
+        interleavedRefresh.join()
+
+        val stored = repo.panels.first().single()
+        assertEquals("SecondSave", stored.name)
+        assertEquals("SecondSaveWins", stored.snapshot.nodes.single().name)
+
+        // Case 2: remove suspends in DataStore write -> refresh queues -> remove fails -> later save wins.
+        val removeWriting = CompletableDeferred<Unit>()
+        val releaseRemove = CompletableDeferred<Unit>()
+        val removeRefreshInHttp = CompletableDeferred<Unit>()
+        val releaseRemoveRefresh = CompletableDeferred<Unit>()
+        var removeHttpCalls = 0
+        val removeTransport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                removeHttpCalls++
+                return when (removeHttpCalls) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        removeRefreshInHttp.complete(Unit)
+                        releaseRemoveRefresh.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"StaleAfterFailedRemove","online":false}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"SavedAfterFailedRemove","online":true}]}""")
+                }
+            }
+        }
+        var removeWrites = 0
+        val repo2 = Fixture(
+            scope = this,
+            transport = removeTransport,
+            onBeforeUpdate = {
+                removeWrites++
+                if (removeWrites == 2) {
+                    removeWriting.complete(Unit)
+                    releaseRemove.await()
+                    throw IOException("disk full during remove")
+                }
+            },
+        ).repository()
+        repo2.save(null, "KeepMe", "probe.example", ProbeKind.MONITOR)
+        val panel2 = repo2.panels.first().single()
+
+        val failedRemove = launch {
+            assertEquals(ProbeError.STORAGE, assertFailsWith<ProbeException> { repo2.remove(panel2.id) }.error)
+        }
+        removeWriting.await()
+        val refreshDuringRemove = launch { repo2.refresh(panel2) }
+        testScheduler.runCurrent()
+        assertEquals(1, removeHttpCalls)
+
+        releaseRemove.complete(Unit)
+        failedRemove.join()
+        removeRefreshInHttp.await()
+
+        repo2.save(panel2.id, "SavedCleanly", "probe.example", ProbeKind.MONITOR)
+        releaseRemoveRefresh.complete(Unit)
+        refreshDuringRemove.join()
+
+        val finalPanel = repo2.panels.first().single()
+        assertEquals("SavedCleanly", finalPanel.name)
+        assertEquals("SavedAfterFailedRemove", finalPanel.snapshot.nodes.single().name)
+    }
+
+    @Test
     fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, cold all-null history, and overflow bounds safely`() = runTest {
         val visibleServersJson = """{
             "sysConfig":{
@@ -772,6 +899,16 @@ class ProbeRepositoryTest {
                     "traffic_limit":1e300,
                     "net_rx":9223372036854775808,
                     "tcp_conn":2147483648,"udp_conn":4
+                },
+                {
+                    "id":"empty-window-node","name":"EmptyWindow","last_updated":1800000050,
+                    "ping_ct":null,"loss_ct":100,"ping_bd":false,
+                    "ping":[{"ts":1800000000},{"ts":1800000060}],
+                    "tcp_conn":-0.4,"udp_conn":4
+                },
+                {
+                    "id":"fractional-conn-node","name":"FractionalConn","last_updated":1800000050,
+                    "tcp_conn":2147483647.4,"udp_conn":0
                 }
             ]
         }"""
@@ -823,6 +960,18 @@ class ProbeRepositoryTest {
         assertNull(overflow.netTotalIn)
         // Out-of-range tcp_conn (2^31) must degrade total connectionCount to null instead of reporting partial udp_conn=4.
         assertNull(overflow.connectionCount)
+
+        // All-empty `{ts}` inline window preserves placeholder timestamps for live-confirmed carriers, skips `false`,
+        // and fractional connection counts (`-0.4`, `2147483647.4`) are rejected instead of rounded.
+        val emptyWindow = nodes.getValue("empty-window-node")
+        assertEquals(listOf("电信CN2"), emptyWindow.latencies.map { it.target })
+        assertNull(emptyWindow.latencies.single().milliseconds)
+        assertEquals(
+            listOf(ProbeLatencyRecord(1_800_000_000_000L, null), ProbeLatencyRecord(1_800_000_060_000L, null)),
+            emptyWindow.latencies.single().recentSamples,
+        )
+        assertNull(emptyWindow.connectionCount)
+        assertNull(nodes.getValue("fractional-conn-node").connectionCount)
 
         // Single `/api/history/all` returns both resources & latency, preserves custom names and explicit-null CM,
         // while excluding disabled (`false`) BD and omitted node_2.

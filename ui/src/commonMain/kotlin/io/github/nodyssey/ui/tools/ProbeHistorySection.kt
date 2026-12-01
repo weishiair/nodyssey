@@ -128,6 +128,7 @@ internal fun ProbeHistorySection(
     selectedLatencyTargetId: Long?,
     selectedLatencyTargetName: String?,
     compareAllLatencies: Boolean,
+    duplicateLatencyNames: Set<String> = emptySet(),
     onSelectCompareAllLatencies: () -> Unit,
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
@@ -239,17 +240,20 @@ internal fun ProbeHistorySection(
         }
 
         val dimmed = node.online == false || panel.refreshError != null
-        val canCompareAll = selectedMetric == ProbeChartMetric.LATENCY && data.latency.size > 1
+        val displayLatency = remember(data.latency, panel.snapshot.latencyTargetNames, node.latencies) {
+            applySnapshotLatencyNames(panel, node, data.latency)
+        }
+        val effectiveDuplicateNames = remember(displayLatency, duplicateLatencyNames) {
+            duplicateLatencyNames + duplicateTargetNameKeys(displayLatency.map { it.name })
+        }
+        val canCompareAll = selectedMetric == ProbeChartMetric.LATENCY && displayLatency.size > 1
         val showAllLatencies = canCompareAll && compareAllLatencies
         val target = if (selectedMetric == ProbeChartMetric.LATENCY && !showAllLatencies) {
-            resolveLatencySeries(data.latency, selectedLatencyTargetId, selectedLatencyTargetName)
+            resolveLatencySeries(displayLatency, selectedLatencyTargetId, selectedLatencyTargetName)
         } else {
             null
         }
-        if (selectedMetric == ProbeChartMetric.LATENCY && data.latency.isNotEmpty()) {
-            val duplicateNames = remember(data.latency) {
-                duplicateTargetNameKeys(data.latency.map { it.name })
-            }
+        if (selectedMetric == ProbeChartMetric.LATENCY && displayLatency.isNotEmpty()) {
             val targetScroll = rememberScrollState()
             Row(
                 modifier = Modifier
@@ -269,9 +273,9 @@ internal fun ProbeHistorySection(
                         border = PlazaChipDefaults.border(showAllLatencies),
                     )
                 }
-                data.latency.forEachIndexed { index, series ->
+                displayLatency.forEachIndexed { index, series ->
                     val selected = !showAllLatencies && series.targetId == target?.targetId
-                    val chipLabel = disambiguatedTargetName(series.name, series.targetId, duplicateNames)
+                    val chipLabel = disambiguatedTargetName(series.name, series.targetId, effectiveDuplicateNames)
                     val seriesColor = probeSeriesColor(index, dimmed = dimmed)
                     FilterChip(
                         selected = selected,
@@ -290,20 +294,28 @@ internal fun ProbeHistorySection(
             }
         }
 
+        val windowStart = data.endAt - range.hours * 3_600_000L
+        val windowEnd = data.endAt
         if (showAllLatencies) {
             ProbeMultiLatencyChart(
-                seriesList = data.latency,
-                start = data.endAt - range.hours * 3_600_000L,
-                end = data.endAt,
+                seriesList = displayLatency,
+                start = windowStart,
+                end = windowEnd,
                 dimmed = dimmed,
                 insetColor = layers.inset,
+                duplicateNames = effectiveDuplicateNames,
                 onFocusSeries = { series -> onSelectLatencyTarget(series.targetId, series.name) },
             )
         } else {
-            val points = remember(data, target, selectedMetric) {
+            // Clip latency records to the visible window before computing cadence so single-line
+            // and multi-line views apply the exact same gap decision on every window.
+            val clippedTargetRecords = remember(target, windowStart, windowEnd) {
+                target?.records.orEmpty().filter { it.timestamp in windowStart..windowEnd }
+            }
+            val points = remember(data, clippedTargetRecords, selectedMetric) {
                 when (selectedMetric) {
                     ProbeChartMetric.LATENCY ->
-                        target?.records.orEmpty().map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
+                        clippedTargetRecords.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
 
                     else -> data.resources.map { ProbeChartPoint(it.timestamp, it.valueFor(selectedMetric)) }
                 }
@@ -311,12 +323,12 @@ internal fun ProbeHistorySection(
 
             ProbeLineChart(
                 points = points,
-                start = data.endAt - range.hours * 3_600_000L,
-                end = data.endAt,
+                start = windowStart,
+                end = windowEnd,
                 metric = selectedMetric,
                 node = node,
                 interval = if (selectedMetric == ProbeChartMetric.LATENCY) {
-                    target?.let { seriesLinkIntervalMillis(it.records, it.intervalMillis) }
+                    target?.let { seriesLinkIntervalMillis(clippedTargetRecords, it.intervalMillis) }
                 } else {
                     data.resourceIntervalMillis
                 },
@@ -751,6 +763,7 @@ private fun ProbeMultiLatencyChart(
     end: Long,
     dimmed: Boolean,
     insetColor: androidx.compose.ui.graphics.Color,
+    duplicateNames: Set<String>,
     onFocusSeries: (ProbeLatencyHistory) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -826,10 +839,6 @@ private fun ProbeMultiLatencyChart(
             val avg = if (validValues.isEmpty()) null else validValues.average()
             Triple(series, sample, avg)
         }
-    }
-
-    val duplicateNames = remember(seriesList) {
-        duplicateTargetNameKeys(seriesList.map { it.name })
     }
 
     fun displayNameFor(series: ProbeLatencyHistory): String =
@@ -1076,8 +1085,20 @@ private fun ProbeMultiLatencyChart(
                             readouts.forEachIndexed { index, (_, sample, _) ->
                                 val ms = sample?.milliseconds ?: return@forEachIndexed
                                 val center = Offset(xAt(sample.timestamp), yAt(ms.toDouble()))
-                                drawCircle(cardColor, 5.dp.toPx(), center)
-                                drawCircle(seriesColors[index], 3.2.dp.toPx(), center)
+                                if (eink) {
+                                    // Preserve each series' distinct e-ink marker shape on the selected cursor highlight.
+                                    drawCircle(cardColor, 5.2.dp.toPx(), center)
+                                    drawProbeEinkMarker(
+                                        marker = probeEinkSeriesStyle(index).marker,
+                                        center = center,
+                                        color = seriesColors[index],
+                                        background = cardColor,
+                                        radiusPx = 3.6.dp.toPx(),
+                                    )
+                                } else {
+                                    drawCircle(cardColor, 5.dp.toPx(), center)
+                                    drawCircle(seriesColors[index], 3.2.dp.toPx(), center)
+                                }
                             }
                         }
                     }

@@ -195,27 +195,11 @@ class DefaultProbeRepository(
         val panel = ProbePanel(id ?: Uuid.random().toString(), name.trim().ifBlank { host }, origin, kind, snapshot)
         writeMutex.withLock {
             withContext(NonCancellable) {
-                // Advance the config epoch before DataStore emits the saved panel so any refresh
-                // triggered by the emission registers on the new epoch; roll back on STORAGE failure
-                // so in-flight refreshes on the untouched persisted config can still commit.
-                val previousEpoch = stateMutex.withLock {
-                    val current = configEpochs[panel.id] ?: 0L
-                    configEpochs[panel.id] = current + 1L
-                    current
-                }
-                try {
-                    updatePanels { current ->
-                        if (id == null) current + panel else current.map { if (it.id == id) panel else it }
-                    }
-                } catch (failure: Throwable) {
-                    stateMutex.withLock {
-                        if (configEpochs[panel.id] == previousEpoch + 1L) {
-                            if (previousEpoch == 0L) configEpochs.remove(panel.id) else configEpochs[panel.id] = previousEpoch
-                        }
-                    }
-                    throw failure
+                updatePanels { current ->
+                    if (id == null) current + panel else current.map { if (it.id == id) panel else it }
                 }
                 stateMutex.withLock {
+                    configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
                     lastSuccessSeq[panel.id] = ++seqCounter
                 }
             }
@@ -226,22 +210,9 @@ class DefaultProbeRepository(
     override suspend fun remove(id: String) {
         writeMutex.withLock {
             withContext(NonCancellable) {
-                val previousEpoch = stateMutex.withLock {
-                    val current = configEpochs[id] ?: 0L
-                    configEpochs[id] = current + 1L
-                    current
-                }
-                try {
-                    updatePanels { current -> current.filterNot { it.id == id } }
-                } catch (failure: Throwable) {
-                    stateMutex.withLock {
-                        if (configEpochs[id] == previousEpoch + 1L) {
-                            if (previousEpoch == 0L) configEpochs.remove(id) else configEpochs[id] = previousEpoch
-                        }
-                    }
-                    throw failure
-                }
+                updatePanels { current -> current.filterNot { it.id == id } }
                 stateMutex.withLock {
+                    configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
                     lastSuccessSeq.remove(id)
                 }
             }
@@ -256,21 +227,25 @@ class DefaultProbeRepository(
             val owned: CompletableDeferred<RefreshCompletion>?
             val startedEpoch: Long
             val seq: Long
-            stateMutex.withLock {
-                val epoch = configEpochs[panel.id] ?: 0L
-                key = RefreshKey(panel.id, panel.address, panel.kind, epoch)
-                val running = inFlight[key]
-                if (running != null) {
-                    existing = running
-                    owned = null
-                    startedEpoch = epoch
-                    seq = 0L
-                } else {
-                    existing = null
-                    owned = CompletableDeferred()
-                    inFlight[key] = owned
-                    startedEpoch = epoch
-                    seq = ++seqCounter
+            // Briefly serialize registration with writeMutex so a refresh never observes a transient
+            // pre-commit epoch during save/remove, then release writeMutex before performing HTTP.
+            writeMutex.withLock {
+                stateMutex.withLock {
+                    val epoch = configEpochs[panel.id] ?: 0L
+                    key = RefreshKey(panel.id, panel.address, panel.kind, epoch)
+                    val running = inFlight[key]
+                    if (running != null) {
+                        existing = running
+                        owned = null
+                        startedEpoch = epoch
+                        seq = 0L
+                    } else {
+                        existing = null
+                        owned = CompletableDeferred()
+                        inFlight[key] = owned
+                        startedEpoch = epoch
+                        seq = ++seqCounter
+                    }
                 }
             }
             if (existing != null) {

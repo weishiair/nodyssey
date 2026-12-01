@@ -1,8 +1,12 @@
 package io.github.nodyssey.ui.tools
 
+import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeLatencyRecord
+import io.github.nodyssey.data.probe.ProbeNode
+import io.github.nodyssey.data.probe.ProbePanel
+import io.github.nodyssey.data.probe.ProbeSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -117,6 +121,67 @@ class ProbeChartLinksTest {
             listOf(true),
             probeChartLinks(sparseTwo.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, twoInterval).map { it.acrossGap },
         )
+
+        // probeChartLinks must honor explicit interval=10s directly without re-widening on [0, 70, 150]s.
+        val allGapWindow = listOf(
+            ProbeLatencyRecord(0L, 20),
+            ProbeLatencyRecord(70_000L, 22),
+            ProbeLatencyRecord(150_000L, 25),
+        )
+        val allGapInterval = seriesLinkIntervalMillis(allGapWindow, reportedIntervalMillis = 10_000L)
+        assertEquals(10_000L, allGapInterval)
+        assertEquals(
+            listOf(true, true),
+            probeChartLinks(allGapWindow.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, allGapInterval).map { it.acrossGap },
+        )
+
+        // Clipping to [0, 80]s before cadence calculation ensures pre-window samples cannot skew gap detection.
+        val withPreWindow = listOf(
+            ProbeLatencyRecord(-180_000L, 18),
+            ProbeLatencyRecord(-120_000L, 19),
+            ProbeLatencyRecord(-60_000L, 19),
+            ProbeLatencyRecord(0L, 20),
+            ProbeLatencyRecord(10_000L, 21),
+            ProbeLatencyRecord(80_000L, 24),
+        ).filter { it.timestamp in 0L..80_000L }
+        val clippedInterval = seriesLinkIntervalMillis(withPreWindow, reportedIntervalMillis = 10_000L)
+        assertEquals(10_000L, clippedInterval)
+        assertEquals(
+            listOf(false, true),
+            probeChartLinks(withPreWindow.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, clippedInterval).map { it.acrossGap },
+        )
+    }
+
+    @Test
+    fun `applySnapshotLatencyNames updates cached CFSM history labels from accepted snapshot`() {
+        val node = ProbeNode(
+            id = "n1",
+            name = "Node 1",
+            region = "HK",
+            group = null,
+            online = true,
+            sampledAt = 10_000L,
+            cpuPercent = 10.0,
+            memoryUsed = 100L,
+            memoryTotal = 1000L,
+            diskUsed = 100L,
+            diskTotal = 1000L,
+            downloadRate = 10L,
+            uploadRate = 10L,
+        )
+        val panel = ProbePanel(
+            id = "cf1",
+            name = "CF",
+            address = "https://cf.example",
+            kind = ProbeKind.CFSM,
+            snapshot = ProbeSnapshot(
+                nodes = listOf(node),
+                fetchedAt = 10_000L,
+                latencyTargetNames = mapOf(1L to "新电信"),
+            ),
+        )
+        val cached = listOf(ProbeLatencyHistory(1L, "旧电信", listOf(ProbeLatencyRecord(9_000L, 40)), intervalMillis = null))
+        assertEquals(listOf("新电信"), applySnapshotLatencyNames(panel, node, cached).map { it.name })
     }
 
     @Test

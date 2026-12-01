@@ -693,13 +693,13 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 .orEmpty()
             val rawTcp = raw["tcp_conn"]?.takeUnless { it is JsonNull }
             val rawUdp = raw["udp_conn"]?.takeUnless { it is JsonNull }
-            val tcp = rawTcp?.asLongValue()?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }
-            val udp = rawUdp?.asLongValue()?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }
+            val tcp = rawTcp?.asExactNonNegativeInt()
+            val udp = rawUdp?.asExactNonNegativeInt()
             val totalConnections = when {
                 (rawTcp != null && tcp == null) || (rawUdp != null && udp == null) -> null
 
                 tcp != null || udp != null -> {
-                    val sum = (tcp ?: 0L) + (udp ?: 0L)
+                    val sum = (tcp?.toLong() ?: 0L) + (udp?.toLong() ?: 0L)
                     sum.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
                 }
 
@@ -770,8 +770,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 val pingElem = raw[carrier.pingField]
                 val lossElem = raw[carrier.lossField]
                 if (pingElem.isExplicitFalse()) return@mapNotNull null
+                val hasLivePing = pingElem != null
                 val hasInlinePingKey = inlinePing.any { carrier.sampleKey in it }
-                val pingEntries = if (hasInlinePingKey) {
+                val hasAllEmptyInlinePing = inlinePing.isNotEmpty() && inlinePing.all { it.keys.all { k -> k == "ts" } }
+                val pingEntries = if (hasInlinePingKey || (hasLivePing && hasAllEmptyInlinePing)) {
                     inlinePing.mapNotNull { sample ->
                         val ts = sample["ts"]?.asLongValue()?.let(::normalizeEpochMillis) ?: return@mapNotNull null
                         val valueElem = sample[carrier.sampleKey]
@@ -797,7 +799,6 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 } else {
                     emptyList()
                 }
-                val hasLivePing = pingElem != null
                 val hasLiveLoss = lossElem != null && !lossElem.isExplicitFalse() && lossElem !is JsonNull
                 val hasInlinePingSignal = samples.any { it.milliseconds != null }
                 val hasInlineLossSignal = lossSamples.any { it.second != null }
@@ -910,6 +911,13 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             } else {
                 it.intOrNull ?: it.contentOrNull?.trim()?.toIntOrNull()
             }
+        }
+
+        // Exact non-negative integer check that rejects fractional literals like `-0.4` or `2147483647.4`.
+        fun JsonElement.asExactNonNegativeInt(): Int? = (this as? JsonPrimitive)?.let { primitive ->
+            if (primitive is JsonNull || primitive.booleanOrNull != null) return null
+            val raw = primitive.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            raw.toIntOrNull()?.takeIf { it >= 0 }
         }
 
         fun JsonElement.asBooleanValue(): Boolean? = (this as? JsonPrimitive)?.booleanOrNull

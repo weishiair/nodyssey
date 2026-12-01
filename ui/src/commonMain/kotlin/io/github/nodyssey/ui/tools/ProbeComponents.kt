@@ -60,6 +60,7 @@ import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeLatencyRecord
 import io.github.nodyssey.data.probe.ProbeNode
+import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbePlan
 import io.github.nodyssey.data.probe.ProbeRegion
 import io.github.nodyssey.data.probe.ProbeSpotlight
@@ -374,6 +375,26 @@ internal fun disambiguatedTargetName(
     targetId: Long?,
     duplicateLowerNames: Set<String>,
 ): String = if (targetId != null && name.lowercase() in duplicateLowerNames) "$name #$targetId" else name
+
+/**
+ * Applies the currently accepted CFSM snapshot's custom carrier names to cached or in-flight
+ * latency history by stable [ProbeLatencyHistory.targetId], so renamed carriers update immediately
+ * across chart chips, legends, and detail rows without re-fetching `/api/history/all`.
+ */
+internal fun applySnapshotLatencyNames(
+    panel: ProbePanel,
+    node: ProbeNode,
+    history: List<ProbeLatencyHistory>,
+): List<ProbeLatencyHistory> {
+    if (panel.kind != ProbeKind.CFSM || history.isEmpty()) return history
+    val names = panel.snapshot.latencyTargetNames +
+        node.latencies.mapNotNull { latency -> latency.targetId?.let { id -> id to latency.target } }.toMap()
+    if (names.isEmpty()) return history
+    return history.map { series ->
+        val updated = names[series.targetId]?.trim()?.takeIf { it.isNotEmpty() }
+        if (updated != null && updated != series.name) series.copy(name = updated) else series
+    }
+}
 
 /**
  * Derives summary rows from latency history, carrying through only upstream-reported window
