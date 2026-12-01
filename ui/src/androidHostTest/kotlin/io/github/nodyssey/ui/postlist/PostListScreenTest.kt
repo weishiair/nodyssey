@@ -208,6 +208,59 @@ class PostListScreenTest {
         assertEquals("daily", slug)
     }
 
+    @OptIn(ExperimentalPagingApi::class)
+    @Test
+    fun `a board still reading cached rows does not offer to leave as if it were empty`() {
+        val cacheRead = CompletableDeferred<Unit>()
+        val cachedPost = feedPost(1, "cached post")
+        val pager =
+            Pager(
+                config = PagingConfig(pageSize = 20, enablePlaceholders = false),
+                remoteMediator =
+                object : RemoteMediator<Int, FeedPost>() {
+                    override suspend fun initialize(): InitializeAction = InitializeAction.SKIP_INITIAL_REFRESH
+
+                    override suspend fun load(loadType: LoadType, state: PagingState<Int, FeedPost>): MediatorResult =
+                        MediatorResult.Success(endOfPaginationReached = true)
+                },
+            ) {
+                object : PagingSource<Int, FeedPost>() {
+                    override fun getRefreshKey(state: PagingState<Int, FeedPost>): Int? = null
+
+                    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FeedPost> {
+                        cacheRead.await()
+                        return LoadResult.Page(data = listOf(cachedPost), prevKey = null, nextKey = null)
+                    }
+                }
+            }
+        lateinit var items: LazyPagingItems<FeedPost>
+        composeRule.setContent {
+            val scope = rememberCoroutineScope()
+            val feed = remember(scope) { pager.flow.cachedIn(scope) }
+            PlazaTheme {
+                items = feed.collectAsLazyPagingItems()
+                PostListScreen(
+                    state = PostListUiState(boards = boards, categorySlug = "daily"),
+                    postsFor = { items },
+                    onPostClick = {},
+                    onBoardClick = {},
+                    onSortChange = {},
+                    onSignInClick = {},
+                    onRecoverInBrowser = {},
+                    onOpenBrowser = {},
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) { items.loadState.mediator?.refresh is LoadState.NotLoading }
+        assertTrue(items.loadState.source.refresh is LoadState.Loading)
+        composeRule.onNodeWithText("换个版块").assertDoesNotExist()
+
+        composeRule.runOnIdle { cacheRead.complete(Unit) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cachedPost.summary.title).assertIsDisplayed()
+    }
+
     /** There is nothing before 综合 to swipe to, and the pager simply springs back. */
     @Test
     fun `swiping back from the first board stays put`() {
