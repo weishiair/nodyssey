@@ -37,6 +37,7 @@ import io.github.nodyssey.data.dns.DohSupport
 import io.github.nodyssey.data.imagehost.ImageHostRepository
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.mail.MailRepository
+import io.github.nodyssey.data.probe.ProbeRepository
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxySettings
 import io.github.nodyssey.data.session.AccountRepository
@@ -73,6 +74,7 @@ import io.github.plaza.core.update.ApkInstaller
 interface AppContainer {
     val lotteryRepository: LotteryRepository? get() = null
     val vpsCalculatorRepository: VpsCalculatorRepository? get() = null
+    val probeRepository: ProbeRepository? get() = null
 
     val mailRepository: MailRepository
     val dispatchers: AppDispatchers

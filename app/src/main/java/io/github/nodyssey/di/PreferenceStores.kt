@@ -88,6 +88,8 @@ internal val Context.vpsCalculatorDataStore: DataStore<Preferences> by preferenc
     name = "vps-calculator",
 )
 
+internal val Context.probeDataStore: DataStore<Preferences> by preferencesDataStore(name = "server-probes")
+
 internal val Context.offlineDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "offline",
 )

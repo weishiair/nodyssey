@@ -1,0 +1,25 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "records": [
+      {
+        "task_id": 7,
+        "time": "2026-11-10T06:49:00Z",
+        "value": -1
+      },
+      {
+        "task_id": 7,
+        "time": "2026-11-10T06:48:00Z",
+        "value": 0
+      }
+    ],
+    "tasks": [
+      {
+        "id": 7,
+        "name": "Tokyo",
+        "interval": 60
+      }
+    ]
+  }
+}

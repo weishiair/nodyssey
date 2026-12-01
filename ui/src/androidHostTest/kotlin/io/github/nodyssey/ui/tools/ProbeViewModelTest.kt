@@ -1,0 +1,369 @@
+package io.github.nodyssey.ui.tools
+
+import io.github.nodyssey.data.probe.ProbeError
+import io.github.nodyssey.data.probe.ProbeException
+import io.github.nodyssey.data.probe.ProbeHistory
+import io.github.nodyssey.data.probe.ProbeHistoryKind
+import io.github.nodyssey.data.probe.ProbeHistoryRange
+import io.github.nodyssey.data.probe.ProbeKind
+import io.github.nodyssey.data.probe.ProbeLatency
+import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeLatencyRecord
+import io.github.nodyssey.data.probe.ProbeNode
+import io.github.nodyssey.data.probe.ProbePanel
+import io.github.nodyssey.data.probe.ProbeRepository
+import io.github.nodyssey.data.probe.ProbeResourceRecord
+import io.github.nodyssey.data.probe.ProbeSnapshot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProbeViewModelTest {
+    private val mainDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `user pull-to-refresh during a background refresh is queued instead of dropped and bumps history revision`() = runTest(mainDispatcher) {
+        val bgStarted = CompletableDeferred<Unit>()
+        val releaseBg = CompletableDeferred<Unit>()
+        var refreshCalls = 0
+        val panel = samplePanel(ProbeKind.KOMARI)
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onRefresh = {
+                refreshCalls++
+                if (refreshCalls == 1) {
+                    bgStarted.complete(Unit)
+                    releaseBg.await()
+                }
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        val bgJob = launch { viewModel.refresh(panel.id, "n1", userInitiated = false) }
+        bgStarted.await()
+        assertEquals(0, viewModel.uiState.value.historyRevision)
+
+        // User pulls to refresh while background refresh holds the mutex.
+        viewModel.refreshNow(panel.id, "n1")
+        advanceUntilIdle()
+        assertEquals(true, viewModel.uiState.value.userRefreshing)
+
+        releaseBg.complete(Unit)
+        bgJob.join()
+        advanceUntilIdle()
+
+        assertEquals(2, refreshCalls)
+        assertEquals(1, viewModel.uiState.value.historyRevision)
+        assertFalse(viewModel.uiState.value.refreshing)
+        assertFalse(viewModel.uiState.value.userRefreshing)
+
+        // Subsequent background tick also keeps history in sync.
+        viewModel.refresh(panel.id, "n1", userInitiated = false)
+        assertEquals(2, viewModel.uiState.value.historyRevision)
+    }
+
+    @Test
+    fun `Monitor detail refresh runs panel refresh and 1H latency history concurrently without duplicate ping calls`() = runTest(mainDispatcher) {
+        val panelStarted = CompletableDeferred<Unit>()
+        val latencyStarted = CompletableDeferred<Unit>()
+        var historyCalls = 0
+        val panel = samplePanel(ProbeKind.MONITOR)
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onRefresh = {
+                panelStarted.complete(Unit)
+                latencyStarted.await()
+            },
+            onHistory = { _, _, _, _ ->
+                historyCalls++
+                latencyStarted.complete(Unit)
+                panelStarted.await()
+                ProbeHistory(
+                    endAt = 10_000L,
+                    latency = listOf(
+                        ProbeLatencyHistory(
+                            targetId = 12L,
+                            name = "Tokyo",
+                            records = listOf(ProbeLatencyRecord(9_000L, 18)),
+                            intervalMillis = 60_000L,
+                            lossPercent = 35.5,
+                        ),
+                    ),
+                )
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        viewModel.refresh(panel.id, "n1", userInitiated = false)
+
+        assertEquals(1, historyCalls)
+        assertEquals(listOf(ProbeLatency("Tokyo", 18, 35.5, targetId = 12L)), viewModel.uiState.value.monitorLatencies)
+        assertFalse(viewModel.uiState.value.monitorLatenciesLoading)
+        val key = ProbeHistoryKey(panel.address, panel.kind, "n1", ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals(1, viewModel.uiState.value.history[key]?.data?.latency?.size)
+
+        // Second entry point (preload/chart) at same revision reuses cached result with zero extra HTTP calls.
+        viewModel.loadHistory(panel, panel.snapshot.nodes.single(), key, revision = viewModel.uiState.value.historyRevision)
+        assertEquals(1, historyCalls)
+    }
+
+    @Test
+    fun `same-revision fast failure is reused across dual entry points until explicit retry`() = runTest(mainDispatcher) {
+        var calls = 0
+        var shouldFail = true
+        val panel = samplePanel(ProbeKind.MONITOR)
+        val node = panel.snapshot.nodes.single()
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onHistory = { _, _, _, _ ->
+                calls++
+                if (shouldFail) throw ProbeException(ProbeError.ACCESS)
+                ProbeHistory(
+                    endAt = 10_000L,
+                    latency = listOf(ProbeLatencyHistory(12L, "Tokyo", listOf(ProbeLatencyRecord(9_000L, 18)), 60_000L, 0.0)),
+                )
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        val key = ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        viewModel.refresh(panel.id, node.id, userInitiated = false)
+        assertEquals(1, calls)
+        assertEquals(ProbeError.ACCESS, viewModel.uiState.value.history[key]?.error)
+
+        // Second entry point arriving after fast failure at the same revision reuses the error without re-fetching.
+        viewModel.loadHistory(panel, node, key, revision = viewModel.uiState.value.historyRevision, forceRefresh = false)
+        assertEquals(1, calls)
+
+        // Explicit retry forces a fresh fetch and succeeds.
+        shouldFail = false
+        viewModel.loadHistory(panel, node, key, revision = viewModel.uiState.value.historyRevision, forceRefresh = true)
+        assertEquals(2, calls)
+        assertEquals(null, viewModel.uiState.value.history[key]?.error)
+        assertEquals(1, viewModel.uiState.value.history[key]?.data?.latency?.size)
+    }
+
+    @Test
+    fun `cancelling a history caller mid-flight never sticks loading true and CFSM shares one history call`() = runTest(mainDispatcher) {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val panel = samplePanel(ProbeKind.CFSM)
+        val node = panel.snapshot.nodes.single()
+        val repo = FakeProbeRepository(
+            initial = listOf(panel),
+            onHistory = { _, _, _, _ ->
+                calls++
+                started.complete(Unit)
+                release.await()
+                ProbeHistory(
+                    endAt = 10_000L,
+                    resources = listOf(ProbeResourceRecord(9_000L, 12.0, 500L, 500L, 100L, 50L)),
+                    latency = listOf(
+                        ProbeLatencyHistory(1L, "CT", listOf(ProbeLatencyRecord(9_000L, 42)), intervalMillis = null),
+                    ),
+                )
+            },
+        )
+        val viewModel = ProbeViewModel(repo)
+        advanceUntilIdle()
+
+        val resKey = ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+        val latKey = ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+
+        val firstCaller = launch { viewModel.loadHistory(panel, node, resKey, revision = 0) }
+        started.await()
+        assertTrue(viewModel.uiState.value.history[resKey]?.loading == true)
+
+        // Simulate user switching away (cancelling first LaunchedEffect) and switching back on same revision.
+        firstCaller.cancel()
+        val reentryCaller = launch { viewModel.loadHistory(panel, node, resKey, revision = 0) }
+        val latencyPreload = launch { viewModel.loadHistory(panel, node, latKey, revision = 0) }
+        release.complete(Unit)
+        reentryCaller.join()
+        latencyPreload.join()
+        advanceUntilIdle()
+
+        assertEquals(1, calls)
+        assertFalse(viewModel.uiState.value.history[resKey]?.loading == true)
+        assertFalse(viewModel.uiState.value.history[latKey]?.loading == true)
+        assertEquals(1, viewModel.uiState.value.history[resKey]?.data?.resources?.size)
+        assertEquals(1, viewModel.uiState.value.history[latKey]?.data?.latency?.size)
+    }
+
+    @Test
+    fun `card latency sparklines use monotonic TTL, true LRU recency, failure stale tracking, and Monitor support`() =
+        runTest(mainDispatcher) {
+            var historyCalls = 0
+            var failNext = false
+            val timeSource = TestTimeSource()
+            val panelA = samplePanel(ProbeKind.KOMARI).let { base ->
+                val nodes = (1..66).map { i ->
+                    base.snapshot.nodes.single().copy(
+                        id = "n$i",
+                        name = "Node $i",
+                        latencies = listOf(ProbeLatency("联通", 168, 0.0, targetId = 1L)),
+                    )
+                }
+                base.copy(snapshot = base.snapshot.copy(nodes = nodes))
+            }
+            val panelB = panelA.copy(address = "https://other.example")
+            val monitorPanel = samplePanel(ProbeKind.MONITOR).copy(id = "m1", address = "https://mon.example")
+
+            val repo = FakeProbeRepository(
+                initial = listOf(panelA, monitorPanel),
+                onHistory = { panel, _, _, _ ->
+                    historyCalls++
+                    if (failNext) throw ProbeException(ProbeError.NETWORK)
+                    ProbeHistory(
+                        endAt = 10_000L,
+                        latency = listOf(
+                            ProbeLatencyHistory(
+                                targetId = 1L,
+                                name = if (panel.address.contains("other")) "NewNet" else "联通",
+                                records = listOf(ProbeLatencyRecord(9_000L, 168)),
+                                intervalMillis = 60_000L,
+                                lossPercent = 0.0,
+                            ),
+                        ),
+                    )
+                },
+            )
+            val viewModel = ProbeViewModel(repo, timeSource = timeSource)
+            advanceUntilIdle()
+
+            val node1 = panelA.snapshot.nodes[0]
+            val node2 = panelA.snapshot.nodes[1]
+            val key1 = ProbeCardLatencyKey(panelA.id, panelA.address, panelA.kind, node1.id)
+            val key2 = ProbeCardLatencyKey(panelA.id, panelA.address, panelA.kind, node2.id)
+            viewModel.loadCardLatencySparklines(panelA, node1)
+            assertEquals(1, historyCalls)
+            assertEquals(1, viewModel.uiState.value.cardLatencyHistory[key1]?.size)
+
+            // Within 60s monotonic TTL, repeated load does not re-fetch and refreshes LRU recency.
+            timeSource += 30.seconds
+            viewModel.loadCardLatencySparklines(panelA, node1)
+            assertEquals(1, historyCalls)
+
+            // Fill remaining 63 slots (n2..n64), touch n1 within TTL, then insert n65 -> n2 is evicted, n1 survives!
+            for (i in 1 until 64) {
+                viewModel.loadCardLatencySparklines(panelA, panelA.snapshot.nodes[i])
+            }
+            viewModel.loadCardLatencySparklines(panelA, node1) // touch n1 recency (still within 60s TTL)
+            viewModel.loadCardLatencySparklines(panelA, panelA.snapshot.nodes[64]) // 65th item triggers eviction
+            assertTrue(viewModel.uiState.value.cardLatencyHistory.containsKey(key1))
+            assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(key2))
+
+            // Original TTL timestamp on n1 was preserved -> after +35s (total 65s), n1 refreshes.
+            timeSource += 35.seconds
+            val callsBeforeRefresh = historyCalls
+            viewModel.loadCardLatencySparklines(panelA, node1)
+            assertEquals(callsBeforeRefresh + 1, historyCalls)
+
+            // Failed refresh marks key stale until a later call succeeds.
+            timeSource += 65.seconds
+            failNext = true
+            viewModel.loadCardLatencySparklines(panelA, node1)
+            assertTrue(key1 in viewModel.uiState.value.cardLatencyFailed)
+            failNext = false
+            viewModel.loadCardLatencySparklines(panelA, node1)
+            assertFalse(key1 in viewModel.uiState.value.cardLatencyFailed)
+
+            // Editing panel address evicts old key and isolates cache for new address.
+            repo.panels.value = listOf(panelB, monitorPanel)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(key1))
+
+            val keyB = ProbeCardLatencyKey(panelB.id, panelB.address, panelB.kind, node1.id)
+            viewModel.loadCardLatencySparklines(panelB, node1)
+            assertEquals("NewNet", viewModel.uiState.value.cardLatencyHistory[keyB]?.single()?.name)
+
+            // Monitor overview cards without inline latencies also fetch sparklines lazily.
+            val monNode = monitorPanel.snapshot.nodes.single()
+            val monKey = ProbeCardLatencyKey(monitorPanel.id, monitorPanel.address, monitorPanel.kind, monNode.id)
+            viewModel.loadCardLatencySparklines(monitorPanel, monNode)
+            assertTrue(viewModel.uiState.value.cardLatencyHistory[monKey]?.isNotEmpty() == true)
+        }
+
+    private fun samplePanel(kind: ProbeKind) = ProbePanel(
+        id = "p1",
+        name = "Panel",
+        address = "https://probe.example",
+        kind = kind,
+        snapshot = ProbeSnapshot(
+            nodes = listOf(
+                ProbeNode(
+                    id = "n1",
+                    name = "Node 1",
+                    region = "HK",
+                    group = null,
+                    online = true,
+                    sampledAt = 10_000L,
+                    cpuPercent = 12.0,
+                    memoryUsed = 500L,
+                    memoryTotal = 1000L,
+                    diskUsed = 500L,
+                    diskTotal = 1000L,
+                    downloadRate = 100L,
+                    uploadRate = 50L,
+                ),
+            ),
+            fetchedAt = 10_000L,
+        ),
+    )
+
+    private class FakeProbeRepository(
+        initial: List<ProbePanel>,
+        private val onRefresh: suspend (ProbePanel) -> Unit = {},
+        private val onMonitorLatencies: suspend (ProbePanel, ProbeNode) -> List<ProbeLatency> = { _, _ -> emptyList() },
+        private val onHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryRange, ProbeHistoryKind) -> ProbeHistory = { _, _, _, _ ->
+            ProbeHistory(endAt = 10_000L)
+        },
+    ) : ProbeRepository {
+        override val panels = MutableStateFlow(initial)
+
+        override suspend fun save(id: String?, name: String, address: String, kind: ProbeKind) = Unit
+
+        override suspend fun remove(id: String) = Unit
+
+        override suspend fun refresh(panel: ProbePanel) = onRefresh(panel)
+
+        override suspend fun monitorLatencies(panel: ProbePanel, node: ProbeNode) = onMonitorLatencies(panel, node)
+
+        override suspend fun history(
+            panel: ProbePanel,
+            node: ProbeNode,
+            range: ProbeHistoryRange,
+            kind: ProbeHistoryKind,
+        ) = onHistory(panel, node, range, kind)
+    }
+}
