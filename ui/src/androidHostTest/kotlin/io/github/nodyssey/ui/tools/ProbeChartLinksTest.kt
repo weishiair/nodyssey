@@ -56,15 +56,21 @@ class ProbeChartLinksTest {
     }
 
     @Test
-    fun `duplicate latency target names resolve cleanly by targetId and never hijack missing targets`() {
+    fun `duplicate latency target names resolve cleanly by targetId and reject ambiguous ID-less selections`() {
         val series = listOf(
             ProbeLatencyHistory(targetId = 1L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
             ProbeLatencyHistory(targetId = 2L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
         )
         assertEquals(2L, resolveLatencySeries(series, selectedTargetId = 2L, selectedTargetName = "Tokyo")?.targetId)
-        assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = "tokyo")?.targetId)
+        assertNull(resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = "tokyo"))
         assertNull(resolveLatencySeries(series, selectedTargetId = 99L, selectedTargetName = "Tokyo"))
         assertEquals(1L, resolveLatencySeries(series, selectedTargetId = null, selectedTargetName = null)?.targetId)
+
+        val uniqueSeries = listOf(
+            ProbeLatencyHistory(targetId = 1L, name = "Tokyo", records = emptyList(), intervalMillis = 60_000L),
+            ProbeLatencyHistory(targetId = 2L, name = "Singapore", records = emptyList(), intervalMillis = 60_000L),
+        )
+        assertEquals(1L, resolveLatencySeries(uniqueSeries, selectedTargetId = null, selectedTargetName = "tokyo")?.targetId)
 
         // matchLatencyHistory must strictly honor targetId and reject ambiguous duplicate names without ID.
         assertEquals(2L, matchLatencyHistory(ProbeLatency("Tokyo", 20, 0.0, targetId = 2L), series)?.targetId)
@@ -73,7 +79,7 @@ class ProbeChartLinksTest {
     }
 
     @Test
-    fun `nearestLatencySampleAt rejects arbitrary future points, preserves timeouts, and adapts to downsampled spacing`() {
+    fun `nearestLatencySampleAt rejects arbitrary future points, preserves timeouts, and separates link gap from scrub tolerance`() {
         val records = listOf(
             ProbeLatencyRecord(60_000L, 158),
             ProbeLatencyRecord(120_000L, null),
@@ -88,8 +94,39 @@ class ProbeChartLinksTest {
         assertEquals(60_000L, nearestLatencySampleAt(records, targetTime = 70_000L, toleranceMillis = 60_000L)?.timestamp)
         assertNull(nearestLatencySampleAt(records, targetTime = 240_000L, toleranceMillis = 60_000L))
 
-        // Downsampled 3-minute spacing widens effective tolerance automatically.
+        // Downsampled 3-minute spacing widens effective scrub tolerance automatically.
         val downsampled = (0..5).map { i -> ProbeLatencyRecord(i * 180_000L, 100 + i) }
         assertEquals(180_000L, effectiveSeriesIntervalMillis(downsampled, reportedIntervalMillis = 60_000L))
+
+        // Short-period 10s Komari series keeps its 10s link interval so a 70s gap breaks cleanly.
+        val shortPeriod = listOf(
+            ProbeLatencyRecord(0L, 20),
+            ProbeLatencyRecord(10_000L, 21),
+            ProbeLatencyRecord(80_000L, 24),
+            ProbeLatencyRecord(90_000L, 25),
+        )
+        val linkInterval = seriesLinkIntervalMillis(shortPeriod, reportedIntervalMillis = 10_000L)
+        assertEquals(10_000L, linkInterval)
+        val links = probeChartLinks(shortPeriod.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }, linkInterval)
+        assertEquals(listOf(false, true, false), links.map { it.acrossGap })
+    }
+
+    @Test
+    fun `deriveLatenciesFromHistory prefers upstream window lossPercent and e-ink palette covers 8 distinct styles`() {
+        val history = listOf(
+            ProbeLatencyHistory(
+                targetId = 12L,
+                name = "Tokyo",
+                records = listOf(ProbeLatencyRecord(60_000L, 37), ProbeLatencyRecord(120_000L, null)),
+                intervalMillis = 60_000L,
+                lossPercent = 35.5,
+            ),
+        )
+        val derived = deriveLatenciesFromHistory(history).single()
+        assertNull(derived.milliseconds)
+        assertEquals(35.5, derived.lossPercent)
+
+        val styles = (0 until 8).map(::probeEinkSeriesStyle).toSet()
+        assertEquals(8, styles.size)
     }
 }

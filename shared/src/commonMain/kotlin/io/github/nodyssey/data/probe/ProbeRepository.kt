@@ -10,6 +10,7 @@ import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.WebUrl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -22,6 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okio.IOException
+import kotlin.coroutines.coroutineContext
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -188,25 +190,37 @@ class DefaultProbeRepository(
         val snapshot = fetch(origin, kind)
         val panel = ProbePanel(id ?: Uuid.random().toString(), name.trim().ifBlank { host }, origin, kind, snapshot)
         writeMutex.withLock {
-            updatePanels { current ->
-                if (id == null) current + panel else current.map { if (it.id == id) panel else it }
-            }
-            stateMutex.withLock {
-                val nextSeq = ++seqCounter
-                configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
-                lastSuccessSeq[panel.id] = nextSeq
+            withContext(NonCancellable) {
+                // Advance the config epoch before DataStore emits the saved panel so any refresh
+                // triggered by the emission registers on the new epoch instead of coalescing with
+                // a pre-save in-flight refresh.
+                stateMutex.withLock {
+                    configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
+                }
+                updatePanels { current ->
+                    if (id == null) current + panel else current.map { if (it.id == id) panel else it }
+                }
+                stateMutex.withLock {
+                    lastSuccessSeq[panel.id] = ++seqCounter
+                }
             }
         }
+        coroutineContext.ensureActive()
     }
 
     override suspend fun remove(id: String) {
         writeMutex.withLock {
-            updatePanels { current -> current.filterNot { it.id == id } }
-            stateMutex.withLock {
-                configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
-                lastSuccessSeq.remove(id)
+            withContext(NonCancellable) {
+                stateMutex.withLock {
+                    configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
+                }
+                updatePanels { current -> current.filterNot { it.id == id } }
+                stateMutex.withLock {
+                    lastSuccessSeq.remove(id)
+                }
             }
         }
+        coroutineContext.ensureActive()
     }
 
     override suspend fun refresh(panel: ProbePanel) {
@@ -249,39 +263,44 @@ class DefaultProbeRepository(
                     Result.failure(failure)
                 }
                 writeMutex.withLock {
-                    val shouldSkip = stateMutex.withLock {
-                        val epochChanged = (configEpochs[panel.id] ?: 0L) != startedEpoch
-                        val supersededFailure = outcome.isFailure && (lastSuccessSeq[panel.id] ?: 0L) > seq
-                        epochChanged || supersededFailure
-                    }
-                    if (!shouldSkip) {
-                        updatePanels { current ->
-                            current.map { stored ->
-                                if (stored.id != panel.id || stored.address != panel.address || stored.kind != panel.kind) {
-                                    stored
-                                } else {
-                                    outcome.fold(
-                                        onSuccess = { snapshot ->
-                                            stored.copy(snapshot = snapshot, refreshError = null)
-                                        },
-                                        onFailure = { failure ->
-                                            val error = (failure as ProbeException).error
-                                            stored.copy(refreshError = error)
-                                        },
-                                    )
+                    withContext(NonCancellable) {
+                        val shouldSkip = stateMutex.withLock {
+                            val epochChanged = (configEpochs[panel.id] ?: 0L) != startedEpoch
+                            val supersededFailure = outcome.isFailure && (lastSuccessSeq[panel.id] ?: 0L) > seq
+                            epochChanged || supersededFailure
+                        }
+                        if (!shouldSkip) {
+                            updatePanels { current ->
+                                current.map { stored ->
+                                    if (stored.id != panel.id || stored.address != panel.address || stored.kind != panel.kind) {
+                                        stored
+                                    } else {
+                                        outcome.fold(
+                                            onSuccess = { snapshot ->
+                                                stored.copy(snapshot = snapshot, refreshError = null)
+                                            },
+                                            onFailure = { failure ->
+                                                val error = (failure as ProbeException).error
+                                                stored.copy(refreshError = error)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            if (outcome.isSuccess) {
+                                stateMutex.withLock {
+                                    if ((configEpochs[panel.id] ?: 0L) == startedEpoch) {
+                                        lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
+                                    }
                                 }
                             }
                         }
-                        if (outcome.isSuccess) {
-                            stateMutex.withLock {
-                                if ((configEpochs[panel.id] ?: 0L) == startedEpoch) {
-                                    lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
-                                }
-                            }
-                        }
+                        // Commit and completion publication share the same non-cancellable section so a
+                        // cancellation right after DataStore write never tells waiters the refresh cancelled.
+                        completion = RefreshCompletion.Done
                     }
                 }
-                completion = RefreshCompletion.Done
+                coroutineContext.ensureActive()
                 return
             } catch (failure: ProbeException) {
                 completion = RefreshCompletion.Failed(failure.error)
@@ -306,7 +325,10 @@ class DefaultProbeRepository(
 
     override suspend fun history(panel: ProbePanel, node: ProbeNode, range: ProbeHistoryRange, kind: ProbeHistoryKind): ProbeHistory =
         withContext(dispatchers.io) {
-            client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis())
+            val knownTargetNames = node.latencies.mapNotNull { latency ->
+                latency.targetId?.let { id -> id to latency.target }
+            }.toMap()
+            client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames)
         }
 
     private suspend fun fetch(origin: String, kind: ProbeKind): ProbeSnapshot = withContext(dispatchers.io) {

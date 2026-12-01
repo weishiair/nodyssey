@@ -26,9 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +48,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +123,8 @@ internal fun ProbeHistorySection(
     revision: Int,
     selectedMetric: ProbeChartMetric,
     onSelectMetric: (ProbeChartMetric) -> Unit,
+    selectedRange: ProbeHistoryRange,
+    onSelectRange: (ProbeHistoryRange) -> Unit,
     selectedLatencyTargetId: Long?,
     selectedLatencyTargetName: String?,
     compareAllLatencies: Boolean,
@@ -128,8 +132,7 @@ internal fun ProbeHistorySection(
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int) -> Unit,
 ) {
-    var rangeName by rememberSaveable { mutableStateOf(ProbeHistoryRange.ONE_HOUR.name) }
-    val range = ProbeHistoryRange.entries.firstOrNull { it.name == rangeName } ?: ProbeHistoryRange.ONE_HOUR
+    val range = selectedRange
     var retry by remember { mutableIntStateOf(0) }
     val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
     val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind)
@@ -164,14 +167,21 @@ internal fun ProbeHistorySection(
         }
 
         val metricScroll = rememberScrollState()
-        LaunchedEffect(selectedMetric, metricScroll.maxValue) {
+        val chipBounds = remember { mutableStateMapOf<ProbeChartMetric, Pair<Int, Int>>() }
+        val selectedChipBounds = chipBounds[selectedMetric]
+        LaunchedEffect(selectedMetric, metricScroll.maxValue, metricScroll.viewportSize, selectedChipBounds) {
             val max = metricScroll.maxValue
-            if (max == Int.MAX_VALUE || max <= 0) return@LaunchedEffect
-            when (selectedMetric) {
-                ProbeChartMetric.LATENCY, ProbeChartMetric.UPLOAD -> metricScroll.animateScrollTo(max)
-                ProbeChartMetric.CPU -> metricScroll.animateScrollTo(0)
-                else -> Unit
+            val viewport = metricScroll.viewportSize
+            val bounds = selectedChipBounds ?: return@LaunchedEffect
+            if (max == Int.MAX_VALUE || max <= 0 || viewport <= 0) return@LaunchedEffect
+            val (left, right) = bounds
+            val currentOffset = metricScroll.value
+            val target = when {
+                left < currentOffset -> left
+                right > currentOffset + viewport -> (right - viewport).coerceAtMost(max)
+                else -> currentOffset
             }
+            if (target != currentOffset) metricScroll.animateScrollTo(target.coerceIn(0, max))
         }
         Row(
             modifier = Modifier
@@ -186,6 +196,11 @@ internal fun ProbeHistorySection(
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectMetric(option) },
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        val left = coords.positionInParent().x.roundToInt()
+                        val right = left + coords.size.width
+                        chipBounds[option] = left to right
+                    },
                     label = { Text(probeChartMetricLabel(option), maxLines = 1) },
                     shape = PlazaChipDefaults.shape,
                     colors = PlazaChipDefaults.filterChipColors(inCard = true),
@@ -198,10 +213,10 @@ internal fun ProbeHistorySection(
         AdaptiveSegmentedTabRow(
             tabs = periods.map { TabLabel(it) },
             selectedIndex = range.ordinal,
-            onSelect = { rangeName = ProbeHistoryRange.entries[it].name },
+            onSelect = { onSelectRange(ProbeHistoryRange.entries[it]) },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            ChoiceSegments(periods, range.ordinal, onSelect = { rangeName = ProbeHistoryRange.entries[it].name })
+            ChoiceSegments(periods, range.ordinal, onSelect = { onSelectRange(ProbeHistoryRange.entries[it]) })
         }
 
         val data = current?.data
@@ -669,23 +684,42 @@ internal fun resolveLatencySeries(
         return series.firstOrNull { it.targetId == selectedTargetId }
     }
     if (!selectedTargetName.isNullOrBlank()) {
-        return series.firstOrNull { it.name.equals(selectedTargetName, ignoreCase = true) }
+        // Match legacy ID-less selections only when the name is unambiguous; duplicates return null
+        // so selecting one target never silently plots a different series of the same name.
+        return series.filter { it.name.equals(selectedTargetName, ignoreCase = true) }.singleOrNull()
     }
     return series.first()
+}
+
+/**
+ * Computes the sampling interval for gap detection in [probeChartLinks] without forcing a 60s
+ * floor, so short-period targets (e.g. 10s Komari ping) still break cleanly across real outages.
+ */
+internal fun seriesLinkIntervalMillis(
+    records: List<ProbeLatencyRecord>,
+    reportedIntervalMillis: Long?,
+): Long? {
+    val gaps = records
+        .zipWithNext { a, b -> b.timestamp - a.timestamp }
+        .filter { it > 0L }
+        .sorted()
+    val medianGap = if (gaps.isEmpty()) null else gaps[gaps.size / 2]
+    return when {
+        reportedIntervalMillis != null && medianGap != null -> maxOf(reportedIntervalMillis, medianGap)
+        reportedIntervalMillis != null -> reportedIntervalMillis
+        else -> medianGap
+    }?.coerceAtMost(30 * 60_000L)
 }
 
 internal fun effectiveSeriesIntervalMillis(
     records: List<ProbeLatencyRecord>,
     reportedIntervalMillis: Long?,
 ): Long {
-    val gaps = records
-        .zipWithNext { a, b -> b.timestamp - a.timestamp }
-        .filter { it > 0L }
-        .sorted()
-    val medianGap = if (gaps.isEmpty()) null else gaps[gaps.size / 2]
-    return maxOf(reportedIntervalMillis ?: 60_000L, medianGap ?: 60_000L, 60_000L)
-        .coerceAtMost(30 * 60_000L)
+    val observed = seriesLinkIntervalMillis(records, reportedIntervalMillis)
+    return maxOf(observed ?: 60_000L, 60_000L).coerceAtMost(30 * 60_000L)
 }
+
+private fun clockWithSeconds(millis: Long): String = TimeFormat.absolute(millis).substringAfter(' ')
 
 internal fun nearestLatencySampleAt(
     records: List<ProbeLatencyRecord>,
@@ -728,14 +762,15 @@ private fun ProbeMultiLatencyChart(
     val hasValidSample = remember(clipped) {
         clipped.any { (_, records) -> records.any { it.milliseconds != null } }
     }
-    // Keep all-timeout timestamps on the timeline so scrubbing and latest readouts stay honest during outages.
+    // Keep all-timeout timestamps on the timeline so scrubbing, keyboard navigation, and TalkBack
+    // stay usable even during a full outage window with zero successful RTT answers.
     val timeline = remember(clipped) {
         clipped
             .flatMap { (_, records) -> records.map { it.timestamp } }
             .distinct()
             .sorted()
     }
-    if (!hasValidSample || timeline.isEmpty()) {
+    if (timeline.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(PlotHeight), contentAlignment = Alignment.Center) {
             Text(
                 text = stringResource(Res.string.probe_history_empty),
@@ -810,7 +845,7 @@ private fun ProbeMultiLatencyChart(
             readouts.forEachIndexed { index, (series, sample, avg) ->
                 val label = displayNameFor(series)
                 val msText = sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC
-                val shiftedStamp = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { TimeFormat.clock(it.timestamp) }
+                val shiftedStamp = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { clockWithSeconds(it.timestamp) }
                 val color = seriesColors[index]
                 Row(
                     modifier = Modifier
@@ -859,7 +894,7 @@ private fun ProbeMultiLatencyChart(
 
     val chartLabel = stringResource(Res.string.probe_latency_all_targets)
     val stateSummary = readouts.joinToString(", ") { (series, sample, _) ->
-        val shifted = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { " (${TimeFormat.clock(it.timestamp)})" }.orEmpty()
+        val shifted = sample?.takeIf { abs(it.timestamp - activeTime) >= 30_000L }?.let { " (${clockWithSeconds(it.timestamp)})" }.orEmpty()
         "${displayNameFor(series)} ${sample?.milliseconds?.let { "$it ms" } ?: PROBE_EMPTY_METRIC}$shifted"
     } + " · ${TimeFormat.absolute(activeTime)}"
     val prevSampleLabel = stringResource(Res.string.probe_history_prev_sample)
@@ -869,8 +904,8 @@ private fun ProbeMultiLatencyChart(
     val seriesLinks = remember(clipped) {
         clipped.map { (series, records) ->
             val points = records.map { ProbeChartPoint(it.timestamp, it.milliseconds?.toDouble()) }
-            val effectiveInterval = effectiveSeriesIntervalMillis(records, series.intervalMillis)
-            Triple(series, points, probeChartLinks(points, effectiveInterval))
+            val linkInterval = seriesLinkIntervalMillis(records, series.intervalMillis)
+            Triple(series, points, probeChartLinks(points, linkInterval))
         }
     }
 
@@ -954,11 +989,6 @@ private fun ProbeMultiLatencyChart(
                     fun yAt(value: Double) = bottom - (bottom - padding) * (value / ceiling).coerceIn(0.0, 1.0).toFloat()
 
                     val gridStroke = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                    val einkPatterns = listOf(
-                        null,
-                        PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 3.dp.toPx())),
-                        PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
-                    )
                     val compiled = seriesLinks.mapIndexed { index, (_, points, links) ->
                         // Build continuous sub-paths per contiguous run so dash patterns flow smoothly across dense samples.
                         val path = Path()
@@ -977,16 +1007,32 @@ private fun ProbeMultiLatencyChart(
                             joined.add(link.from)
                             joined.add(link.to)
                         }
-                        val dots = points
-                            .filter { it.value != null && it !in joined }
+                        val validPoints = points.filter { it.value != null }
+                        val dots = validPoints
+                            .filter { it !in joined }
                             .map { Offset(xAt(it.time), yAt(requireNotNull(it.value))) }
+                        val einkStyle = if (eink) probeEinkSeriesStyle(index) else null
+                        val markerOffsets = if (einkStyle != null && einkStyle.marker != ProbeEinkMarker.NONE && validPoints.isNotEmpty()) {
+                            val stride = (validPoints.size / 6).coerceAtLeast(1)
+                            validPoints.mapIndexedNotNull { idx, point ->
+                                if (idx % stride == 0 || idx == validPoints.lastIndex) {
+                                    Offset(xAt(point.time), yAt(requireNotNull(point.value)))
+                                } else {
+                                    null
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        }
                         val stroke = Stroke(
                             width = 2.2.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
-                            pathEffect = if (eink) einkPatterns[index % einkPatterns.size] else null,
+                            pathEffect = einkStyle?.dashDp?.let { pattern ->
+                                PathEffect.dashPathEffect(FloatArray(pattern.size) { i -> pattern[i].dp.toPx() })
+                            },
                         )
-                        Triple(path, dots, stroke)
+                        Triple(Triple(path, dots, stroke), einkStyle?.marker ?: ProbeEinkMarker.NONE, markerOffsets)
                     }
 
                     onDrawBehind {
@@ -994,10 +1040,17 @@ private fun ProbeMultiLatencyChart(
                         drawLine(grid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.dp.toPx(), pathEffect = gridStroke)
                         drawLine(grid, Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
 
-                        compiled.forEachIndexed { index, (path, dots, stroke) ->
+                        compiled.forEachIndexed { index, (geometry, marker, markerOffsets) ->
+                            val (path, dots, stroke) = geometry
                             val color = seriesColors[index]
                             drawPath(path, color, style = stroke)
                             dots.forEach { drawCircle(color, 2.2.dp.toPx(), it) }
+                            if (marker != ProbeEinkMarker.NONE) {
+                                val radius = 2.8.dp.toPx()
+                                markerOffsets.forEach { center ->
+                                    drawProbeEinkMarker(marker, center, color, cardColor, radius)
+                                }
+                            }
                         }
 
                         selectedTime?.let { chosenTime ->
@@ -1025,12 +1078,12 @@ private fun ProbeMultiLatencyChart(
             horizontalAlignment = Alignment.End,
         ) {
             Text(
-                text = chartValue(ceiling, ProbeChartMetric.LATENCY),
+                text = if (hasValidSample) chartValue(ceiling, ProbeChartMetric.LATENCY) else PROBE_EMPTY_METRIC,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                 color = axis,
             )
             Text(
-                text = chartValue(ceiling / 2.0, ProbeChartMetric.LATENCY),
+                text = if (hasValidSample) chartValue(ceiling / 2.0, ProbeChartMetric.LATENCY) else PROBE_EMPTY_METRIC,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                 color = axis,
             )

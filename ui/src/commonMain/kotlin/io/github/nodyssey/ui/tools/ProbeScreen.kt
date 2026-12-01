@@ -60,8 +60,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -496,6 +498,7 @@ internal fun ProbeScreen(
                                                 entry = entry,
                                                 nowMillis = entry.panel.snapshot.fetchedAt,
                                                 latencyHistory = state.cardLatencyHistory[cardKey].orEmpty(),
+                                                latencyStale = cardKey in state.cardLatencyFailed,
                                                 onLoadLatencies = { onLoadCardLatencies(entry.panel, entry.node) },
                                                 onOpen = { onOpenNode(entry.panel.id, entry.node.id) },
                                             )
@@ -844,6 +847,7 @@ private fun ProbeNodeCard(
     entry: ProbeNodeEntry,
     nowMillis: Long,
     latencyHistory: List<ProbeLatencyHistory>,
+    latencyStale: Boolean,
     onLoadLatencies: suspend () -> Unit,
     onOpen: () -> Unit,
 ) {
@@ -858,9 +862,15 @@ private fun ProbeNodeCard(
         ProbeKind.MONITOR -> true
         ProbeKind.CFSM -> false
     }
+    val latestFetchedAt by rememberUpdatedState(entry.panel.snapshot.fetchedAt)
+    val latestOnLoadLatencies by rememberUpdatedState(onLoadLatencies)
     if (shouldFetchLatencies) {
-        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, node.id, entry.panel.snapshot.fetchedAt) {
-            onLoadLatencies()
+        // Key only on node/panel identity so snapshot refreshes re-check TTL via snapshotFlow without
+        // cancelling an already-running or queued sparkline request for the same node.
+        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, node.id) {
+            snapshotFlow { latestFetchedAt }.collect {
+                latestOnLoadLatencies()
+            }
         }
     }
     val displayLatencies = if (node.latencies.isNotEmpty()) {
@@ -870,6 +880,7 @@ private fun ProbeNodeCard(
     } else {
         emptyList()
     }
+    val latencyDimmed = dimmed || (entry.panel.kind == ProbeKind.MONITOR && latencyStale)
 
     val metaParts = buildList {
         probeOsShort(node.os)?.let(::add)
@@ -1005,7 +1016,7 @@ private fun ProbeNodeCard(
             ProbeLatencyInlineRows(
                 latencies = displayLatencies,
                 history = latencyHistory,
-                dimmed = dimmed,
+                dimmed = latencyDimmed,
             )
         }
 

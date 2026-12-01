@@ -264,10 +264,69 @@ internal fun matchLatencyHistory(
     return named.singleOrNull()
 }
 
+internal enum class ProbeEinkMarker {
+    NONE,
+    HOLLOW_CIRCLE,
+    FILLED_DIAMOND,
+}
+
+internal data class ProbeEinkSeriesStyle(
+    val dashDp: List<Float>?,
+    val marker: ProbeEinkMarker,
+)
+
+/**
+ * Shared monochrome line/marker palette for e-ink mode covering up to 12 distinct series
+ * (4 dash patterns × 3 marker styles), ensuring all 8 CFSM latency routes remain distinguishable
+ * both in the chart and in legend swatches.
+ */
+internal fun probeEinkSeriesStyle(index: Int): ProbeEinkSeriesStyle {
+    val dash = when (index % 4) {
+        0 -> null
+        1 -> listOf(7f, 3f)
+        2 -> listOf(2.5f, 2.5f)
+        else -> listOf(7f, 2.5f, 1.8f, 2.5f)
+    }
+    val marker = when ((index / 4) % 3) {
+        0 -> ProbeEinkMarker.NONE
+        1 -> ProbeEinkMarker.HOLLOW_CIRCLE
+        else -> ProbeEinkMarker.FILLED_DIAMOND
+    }
+    return ProbeEinkSeriesStyle(dash, marker)
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawProbeEinkMarker(
+    marker: ProbeEinkMarker,
+    center: Offset,
+    color: Color,
+    background: Color,
+    radiusPx: Float,
+) {
+    when (marker) {
+        ProbeEinkMarker.NONE -> Unit
+
+        ProbeEinkMarker.HOLLOW_CIRCLE -> {
+            drawCircle(background, radiusPx, center)
+            drawCircle(color, radiusPx, center, style = Stroke(width = 1.4.dp.toPx()))
+        }
+
+        ProbeEinkMarker.FILLED_DIAMOND -> {
+            val diamond = Path().apply {
+                moveTo(center.x, center.y - radiusPx)
+                lineTo(center.x + radiusPx, center.y)
+                lineTo(center.x, center.y + radiusPx)
+                lineTo(center.x - radiusPx, center.y)
+                close()
+            }
+            drawPath(diamond, color)
+        }
+    }
+}
+
 internal fun deriveLatenciesFromHistory(history: List<ProbeLatencyHistory>): List<ProbeLatency> =
     history.map { series ->
         val latest = series.records.lastOrNull()
-        val loss = if (series.records.isEmpty()) {
+        val loss = series.lossPercent ?: if (series.records.isEmpty()) {
             null
         } else {
             series.records.count { it.milliseconds == null }.toDouble() / series.records.size * 100.0
@@ -282,7 +341,7 @@ internal fun deriveLatenciesFromHistory(history: List<ProbeLatencyHistory>): Lis
 
 /**
  * Legend swatch matching [ProbeMultiLatencyChart]'s line styling: solid color dot in normal themes,
- * and distinct solid / long-dash / short-dash stroke in e-ink mode so monochrome displays stay readable.
+ * and distinct dash pattern + optional point marker in e-ink mode so monochrome displays stay readable.
  */
 @Composable
 internal fun ProbeSeriesLegendIndicator(
@@ -293,11 +352,11 @@ internal fun ProbeSeriesLegendIndicator(
     if (!LocalEinkMode.current) {
         Box(modifier = modifier.size(6.dp).clip(CircleShape).background(color))
     } else {
-        Canvas(modifier = modifier.width(14.dp).height(6.dp)) {
-            val effect = when (index % 3) {
-                0 -> null
-                1 -> PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 2.5.dp.toPx()))
-                else -> PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
+        val style = probeEinkSeriesStyle(index)
+        val background = LocalPlazaLayers.current.card
+        Canvas(modifier = modifier.width(18.dp).height(8.dp)) {
+            val effect = style.dashDp?.let { pattern ->
+                PathEffect.dashPathEffect(FloatArray(pattern.size) { i -> pattern[i].dp.toPx() })
             }
             val y = size.height / 2f
             drawLine(
@@ -307,6 +366,13 @@ internal fun ProbeSeriesLegendIndicator(
                 strokeWidth = 2.dp.toPx(),
                 cap = StrokeCap.Round,
                 pathEffect = effect,
+            )
+            drawProbeEinkMarker(
+                marker = style.marker,
+                center = Offset(size.width / 2f, y),
+                color = color,
+                background = background,
+                radiusPx = 2.6.dp.toPx(),
             )
         }
     }

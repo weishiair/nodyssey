@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -161,10 +162,12 @@ internal fun ProbeNodeScreen(
     val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
     val appBarState = rememberOneHandAppBarState()
     var chartMetricName by rememberSaveable { mutableStateOf(initialChartMetric.name) }
+    var chartRangeName by rememberSaveable { mutableStateOf(ProbeHistoryRange.ONE_HOUR.name) }
     var selectedLatencyTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedLatencyTargetName by rememberSaveable { mutableStateOf<String?>(null) }
     var latencyCompareAll by rememberSaveable { mutableStateOf(true) }
     val chartMetric = ProbeChartMetric.entries.firstOrNull { it.name == chartMetricName } ?: ProbeChartMetric.CPU
+    val chartRange = ProbeHistoryRange.entries.firstOrNull { it.name == chartRangeName } ?: ProbeHistoryRange.ONE_HOUR
 
     Scaffold(
         modifier = Modifier.nestedScroll(appBarState.nestedScrollConnection),
@@ -215,9 +218,7 @@ internal fun ProbeNodeScreen(
 
             panel != null && node != null -> {
                 val dimmed = node.online != true || panel.refreshError != null
-                val latencies = if (panel.kind == ProbeKind.MONITOR) state.monitorLatencies else node.latencies
                 val nowMillis = panel.snapshot.fetchedAt
-                val supportsLatencyHistory = panel.kind != ProbeKind.CFSM || latencies.isNotEmpty()
                 val preloadLatencyKey = ProbeHistoryKey(
                     address = panel.address,
                     provider = panel.kind,
@@ -225,9 +226,32 @@ internal fun ProbeNodeScreen(
                     range = ProbeHistoryRange.ONE_HOUR,
                     kind = ProbeHistoryKind.LATENCY,
                 )
-                // Preload 1-hour latency history once per detail visit so inline sparklines render on entry
-                // and share the exact cache entry when the user switches the chart tab to Latency.
-                if (supportsLatencyHistory && (panel.kind == ProbeKind.MONITOR || latencies.isNotEmpty())) {
+                val loadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
+                    ?: state.history.entries.firstOrNull { (k, v) ->
+                        k.address == panel.address &&
+                            k.provider == panel.kind &&
+                            k.nodeId == node.id &&
+                            k.kind == ProbeHistoryKind.LATENCY &&
+                            v.data != null
+                    }?.value?.data?.latency
+                    ?: state.cardLatencyHistory[
+                        ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id),
+                    ].orEmpty()
+                val latencies = when (panel.kind) {
+                    ProbeKind.MONITOR -> state.monitorLatencies
+                    ProbeKind.CFSM -> node.latencies.ifEmpty { deriveLatenciesFromHistory(loadedLatencyHistory) }
+                    ProbeKind.KOMARI -> node.latencies
+                }
+                val supportsLatencyHistory = true
+                // Preload 1-hour latency history once per detail visit so inline sparklines render on entry.
+                // CFSM coalesces with its 1H resource `/api/history/all` fetch, and Monitor coalesces with
+                // `refreshMonitorLatencies`, so neither provider issues a duplicate network request.
+                val shouldPreloadLatency = when (panel.kind) {
+                    ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+                    ProbeKind.MONITOR -> true
+                    ProbeKind.CFSM -> true
+                }
+                if (shouldPreloadLatency) {
                     LaunchedEffect(preloadLatencyKey, historyRevision) {
                         onLoadHistory(panel, node, preloadLatencyKey, historyRevision)
                     }
@@ -259,6 +283,8 @@ internal fun ProbeNodeScreen(
                         revision = historyRevision,
                         selectedMetric = chartMetric,
                         onSelectMetric = { chartMetricName = it.name },
+                        selectedRange = chartRange,
+                        onSelectRange = { chartRangeName = it.name },
                         selectedLatencyTargetId = selectedLatencyTargetId,
                         selectedLatencyTargetName = selectedLatencyTargetName,
                         compareAllLatencies = latencyCompareAll,
@@ -271,17 +297,6 @@ internal fun ProbeNodeScreen(
                         onLoad = onLoadHistory,
                     )
                 }
-                val loadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
-                    ?: state.history.entries.firstOrNull { (k, v) ->
-                        k.address == panel.address &&
-                            k.provider == panel.kind &&
-                            k.nodeId == node.id &&
-                            k.kind == ProbeHistoryKind.LATENCY &&
-                            v.data != null
-                    }?.value?.data?.latency
-                    ?: state.cardLatencyHistory[
-                        ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id),
-                    ].orEmpty()
                 val latencyCard: @Composable () -> Unit = {
                     if (panel.kind != ProbeKind.CFSM || latencies.isNotEmpty() || loadedLatencyHistory.isNotEmpty()) {
                         ProbeLatencyCard(
@@ -970,7 +985,15 @@ private fun ProbeLatencyCard(
         }
         val fontScale = LocalDensity.current.fontScale
         val plazaFontScale = LocalPlazaFontScale.current
+        val duplicateNames = remember(latencies) {
+            latencies.groupingBy { it.target }.eachCount().filterValues { it > 1 }.keys
+        }
         latencies.forEach { measurement ->
+            val displayTarget = if (measurement.target in duplicateNames && measurement.targetId != null) {
+                "${measurement.target} #${measurement.targetId}"
+            } else {
+                measurement.target
+            }
             val matchedHistory = matchLatencyHistory(measurement, latencyHistory)
             val sparklineRecords = matchedHistory?.records ?: measurement.recentSamples
             val lineColor = if (dimmed) scheme.onSurfaceVariant else probeLatencyColor(measurement.milliseconds)
@@ -994,7 +1017,7 @@ private fun ProbeLatencyCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = measurement.target,
+                            text = displayTarget,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

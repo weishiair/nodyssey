@@ -236,11 +236,13 @@ class ProbeRepositoryTest {
         val tokyo = ping.latency.first()
         assertEquals("Tokyo", tokyo.name)
         assertEquals(60_000L, tokyo.intervalMillis)
+        assertEquals(35.5, tokyo.lossPercent)
         assertEquals(
             listOf(ProbeLatencyRecord(1_794_289_980_000L, 37), ProbeLatencyRecord(1_794_290_040_000L, null)),
             tokyo.records,
         )
         assertEquals(listOf(ProbeLatencyRecord(1_794_290_040_000L, 0)), ping.latency.last().records)
+        assertEquals(0.0, ping.latency.last().lossPercent)
     }
 
     @Test
@@ -581,28 +583,140 @@ class ProbeRepositoryTest {
         secondStarted.await()
         val activeWaiter = launch { repo2.refresh(panel2) }
         testScheduler.runCurrent()
+        assertEquals(2, secondAttempt)
         cancelledOwner.cancel()
         activeWaiter.join()
+        assertEquals(3, secondAttempt)
         assertEquals("TakeoverFresh", repo2.panels.first().single().snapshot.nodes.single().name)
     }
 
     @Test
-    fun `CFSM parses three-net latencies, inline samples, latency history, visibility toggle, and 1e309 overflow safely`() = runTest {
+    fun `cancelling save or refresh immediately after DataStore commit keeps epoch advanced and notifies waiters Done`() = runTest {
+        // Part 1: cancelling save right after DataStore write still advances configEpochs so a stale refresh skips.
+        val staleRefreshStarted = CompletableDeferred<Unit>()
+        val allowStaleRefresh = CompletableDeferred<Unit>()
+        var requests = 0
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requests++
+                return when (requests) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    2 -> {
+                        staleRefreshStarted.complete(Unit)
+                        allowStaleRefresh.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"StaleAfterCancel","online":false}]}""")
+                    }
+
+                    else -> httpResponse("""{"nodes":[{"id":2,"name":"CommittedSave","online":true}]}""")
+                }
+            }
+        }
+        var cancelSaveJob: kotlinx.coroutines.Job? = null
+        var commits = 0
+        val repo = Fixture(
+            scope = this,
+            transport = transport,
+            onAfterUpdate = {
+                commits++
+                if (commits == 2) cancelSaveJob?.cancel()
+            },
+        ).repository()
+        repo.save(null, "Original", "probe.example", ProbeKind.MONITOR)
+        val initial = repo.panels.first().single()
+
+        val staleRefresh = launch { repo.refresh(initial) }
+        staleRefreshStarted.await()
+
+        val saveJob = launch { repo.save(initial.id, "Renamed", "probe.example", ProbeKind.MONITOR) }
+        cancelSaveJob = saveJob
+        saveJob.join()
+
+        allowStaleRefresh.complete(Unit)
+        staleRefresh.join()
+
+        val stored = repo.panels.first().single()
+        assertEquals("Renamed", stored.name)
+        assertEquals("CommittedSave", stored.snapshot.nodes.single().name)
+
+        // Part 2: cancelling refresh owner right after DataStore commit still publishes Done (no duplicate HTTP).
+        val refreshHttpStarted = CompletableDeferred<Unit>()
+        val allowRefreshHttp = CompletableDeferred<Unit>()
+        var refreshRequests = 0
+        val refreshTransport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                refreshRequests++
+                return when (refreshRequests) {
+                    1 -> httpResponse(MONITOR_NODES)
+
+                    else -> {
+                        refreshHttpStarted.complete(Unit)
+                        allowRefreshHttp.await()
+                        httpResponse("""{"nodes":[{"id":2,"name":"CommittedOnce","online":true}]}""")
+                    }
+                }
+            }
+        }
+        var cancelOwner: kotlinx.coroutines.Job? = null
+        var refreshCommits = 0
+        val repo2 = Fixture(
+            scope = this,
+            transport = refreshTransport,
+            onAfterUpdate = {
+                refreshCommits++
+                if (refreshCommits == 2) cancelOwner?.cancel()
+            },
+        ).repository()
+        repo2.save(null, "Lab", "probe.example", ProbeKind.MONITOR)
+        val panel2 = repo2.panels.first().single()
+
+        val owner = launch { repo2.refresh(panel2) }
+        cancelOwner = owner
+        refreshHttpStarted.await()
+        val waiter = launch { repo2.refresh(panel2) }
+        testScheduler.runCurrent()
+        allowRefreshHttp.complete(Unit)
+        owner.join()
+        waiter.join()
+
+        assertEquals(2, refreshRequests)
+        assertEquals("CommittedOnce", repo2.panels.first().single().snapshot.nodes.single().name)
+    }
+
+    @Test
+    fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, all-null history, and overflow bounds safely`() = runTest {
         val visibleServersJson = """{
-            "sysConfig":{"show_three_net_details":true},
+            "sysConfig":{
+                "show_three_net_details":true,
+                "custom_ct_name":"电信CN2",
+                "custom_cu_name":"联通9929",
+                "custom_cm_name":"移动CMI",
+                "node_1_name":"日本软银"
+            },
             "servers":[
                 {
                     "id":"good-node","name":"Good","last_updated":1800000050,
                     "cpu":14.5,"ram_used":512,"ram_total":1024,
-                    "ping_ct":42,"loss_ct":0,"ping_cu":168,"loss_cu":2.5,"ping_cm":null,"loss_cm":100,"ping_bd":false,
+                    "ping_ct":42,"loss_ct":0,
+                    "ping_cu":168,"loss_cu":2.5,
+                    "ping_cm":null,"loss_cm":100,
+                    "ping_bd":false,
                     "ping":[
-                        {"ts":1800000000,"ct":40,"cu":165,"cm":null,"bd":false},
-                        {"ts":1800000050,"ct":42,"cu":168,"cm":null,"bd":false}
+                        {"ts":1800000000,"ct":40,"cu":165,"cm":30,"bd":false,"node_1":25},
+                        {"ts":1800000025},
+                        {"ts":1800000050,"ct":42,"cu":168,"cm":30,"bd":false,"node_1":28}
+                    ],
+                    "loss":[
+                        {"ts":1800000000,"node_1":0},
+                        {"ts":1800000050,"node_1":5}
                     ]
                 },
                 {
                     "id":"overflow-node","name":"Overflow","last_updated":1800000050,
-                    "cpu":1e309,"ram_used":1e309,"ram_total":2048
+                    "cpu":1e309,"ram_used":1e309,"ram_total":2048,
+                    "traffic_limit":1e300,
+                    "net_rx":9223372036854775808,
+                    "tcp_conn":2147483647,"udp_conn":1
                 }
             ]
         }"""
@@ -613,8 +727,8 @@ class ProbeRepositoryTest {
             ]
         }"""
         val historyJson = """[
-            {"timestamp":1800000000,"cpu":1e309,"ping_ct":40,"loss_ct":0,"ping_cu":165,"loss_cu":0,"ping_cm":null,"loss_cm":100,"ping_node_1":null},
-            {"timestamp":1800000060,"cpu":15.0,"ping_ct":44,"loss_ct":0,"ping_cu":170,"loss_cu":0,"ping_cm":null,"loss_cm":100,"ping_node_1":null}
+            {"timestamp":1800000000,"cpu":1e309,"ping_ct":40,"loss_ct":0,"ping_cu":165,"loss_cu":0,"ping_cm":null,"ping_node_1":25,"ping_node_2":null},
+            {"timestamp":1800000060,"cpu":15.0,"ping_ct":44,"loss_ct":0,"ping_cu":170,"loss_cu":0,"ping_cm":null,"ping_node_1":28,"ping_node_2":null}
         ]"""
         val transport = RecordingTransport(
             httpResponse(visibleServersJson),
@@ -628,20 +742,34 @@ class ProbeRepositoryTest {
         val panel = repo.panels.first().single()
         val nodes = panel.snapshot.nodes.associateBy { it.id }
         val good = nodes.getValue("good-node")
-        assertEquals(listOf("CT", "CU", "CM"), good.latencies.map { it.target })
+        assertEquals(listOf("电信CN2", "联通9929", "移动CMI", "日本软银"), good.latencies.map { it.target })
+        assertEquals(listOf(1L, 2L, 3L, 5L), good.latencies.map { it.targetId })
         assertEquals(42, good.latencies[0].milliseconds)
-        assertEquals(2, good.latencies[0].recentSamples.size)
+        // Empty `{ts}` middle bucket is preserved as a null gap in recentSamples.
+        assertEquals(listOf(40, null, 42), good.latencies[0].recentSamples.map { it.milliseconds })
+        // Explicit `ping_cm: null` must NOT fall back to older inline `30 ms` while loss is 100%.
         assertNull(good.latencies[2].milliseconds)
         assertEquals(100.0, good.latencies[2].lossPercent)
+        // Custom node_1 falls back to latest inline ping & loss when live ping_node_1/loss_node_1 are omitted.
+        assertEquals(28, good.latencies[3].milliseconds)
+        assertEquals(5.0, good.latencies[3].lossPercent)
+        assertEquals(listOf(25, null, 28), good.latencies[3].recentSamples.map { it.milliseconds })
 
         val overflow = nodes.getValue("overflow-node")
         assertNull(overflow.cpuPercent)
         assertNull(overflow.memoryUsed)
         assertEquals(2_147_483_648L, overflow.memoryTotal)
+        assertNull(overflow.plan?.trafficLimitBytes)
+        assertNull(overflow.netTotalIn)
+        assertNull(overflow.connectionCount)
 
-        val latencyHistory = repo.history(panel, good, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
-        assertEquals(listOf("CT", "CU", "CM"), latencyHistory.latency.map { it.name })
-        assertEquals(listOf(40, 44), latencyHistory.latency[0].records.map { it.milliseconds })
+        // Single `/api/history/all` returns both resources & latency, preserves custom names and known all-null CM,
+        // while excluding unconfigured all-null node_2.
+        val combinedHistory = repo.history(panel, good, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+        assertEquals(2, combinedHistory.resources.size)
+        assertEquals(listOf("电信CN2", "联通9929", "移动CMI", "日本软银"), combinedHistory.latency.map { it.name })
+        assertEquals(listOf(40, 44), combinedHistory.latency[0].records.map { it.milliseconds })
+        assertEquals(listOf(null, null), combinedHistory.latency[2].records.map { it.milliseconds })
 
         repo.refresh(panel)
         assertTrue(repo.panels.first().single().snapshot.nodes.single().latencies.isEmpty())
@@ -716,6 +844,7 @@ class ProbeRepositoryTest {
         private val transport: HttpTransport,
         initial: Preferences = emptyPreferences(),
         private val onBeforeUpdate: suspend () -> Unit = {},
+        private val onAfterUpdate: () -> Unit = {},
     ) {
         var now = 10_000L
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)
@@ -725,7 +854,10 @@ class ProbeRepositoryTest {
 
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = mutex.withLock {
                 onBeforeUpdate()
-                transform(data.value).also { data.value = it }
+                transform(data.value).also {
+                    data.value = it
+                    onAfterUpdate()
+                }
             }
         }
 

@@ -34,6 +34,7 @@ data class ProbeLatencyHistory(
     val name: String,
     val records: List<ProbeLatencyRecord>,
     val intervalMillis: Long?,
+    val lossPercent: Double? = null,
 )
 
 @Serializable

@@ -16,11 +16,13 @@ import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -31,17 +33,17 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-internal data class ProbeEditorState(
-    val panel: ProbePanel?,
+data class ProbeEditorState(
+    val panel: ProbePanel? = null,
     val busy: Boolean = false,
     val error: ProbeError? = null,
 )
 
-internal data class ProbeHistoryKey(
+data class ProbeHistoryKey(
     val address: String,
     val provider: ProbeKind,
     val nodeId: String,
@@ -49,21 +51,21 @@ internal data class ProbeHistoryKey(
     val kind: ProbeHistoryKind,
 )
 
-internal data class ProbeCardLatencyKey(
+data class ProbeCardLatencyKey(
     val panelId: String,
     val address: String,
     val kind: ProbeKind,
     val nodeId: String,
 )
 
-internal data class ProbeHistoryUiState(
+data class ProbeHistoryUiState(
     val revision: Int,
-    val loading: Boolean,
+    val loading: Boolean = false,
     val data: ProbeHistory? = null,
     val error: ProbeError? = null,
 )
 
-internal data class ProbeUiState(
+data class ProbeUiState(
     val panels: List<ProbePanel>? = null,
     val refreshing: Boolean = false,
     val userRefreshing: Boolean = false,
@@ -72,50 +74,86 @@ internal data class ProbeUiState(
     val monitorLatencies: List<ProbeLatency> = emptyList(),
     val monitorLatenciesLoading: Boolean = false,
     val monitorLatencyError: ProbeError? = null,
-    val historyRevision: Int = 0,
     val history: Map<ProbeHistoryKey, ProbeHistoryUiState> = emptyMap(),
+    val historyRevision: Int = 0,
     val cardLatencyHistory: Map<ProbeCardLatencyKey, List<ProbeLatencyHistory>> = emptyMap(),
+    val cardLatencyFailed: Set<ProbeCardLatencyKey> = emptySet(),
 )
 
-internal class ProbeViewModel(
+/**
+ * Shared by the panel list and the server detail screen. Both observe the same saved list; the
+ * detail screen also loads on-demand Monitor latency measurements and time-series history.
+ */
+class ProbeViewModel(
     private val repository: ProbeRepository,
-    private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : ViewModel() {
+    private data class HistoryFetchKey(
+        val address: String,
+        val provider: ProbeKind,
+        val nodeId: String,
+        val range: ProbeHistoryRange,
+        // CFSM serves both resources and latency from the same `/api/history/all` response.
+        val kind: ProbeHistoryKind?,
+        val revision: Int,
+    ) {
+        companion object {
+            fun from(key: ProbeHistoryKey, revision: Int) = HistoryFetchKey(
+                address = key.address,
+                provider = key.provider,
+                nodeId = key.nodeId,
+                range = key.range,
+                kind = if (key.provider == ProbeKind.CFSM) null else key.kind,
+                revision = revision,
+            )
+        }
+    }
+
     private val state = MutableStateFlow(ProbeUiState())
+    val uiState: StateFlow<ProbeUiState> = state.asStateFlow()
+
     private val refreshMutex = Mutex()
     private val coordMutex = Mutex()
     private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
     private val cardSparklineSemaphore = Semaphore(MAX_CONCURRENT_CARD_SPARKLINES)
-    private val cardSparklineLoadedAt = LinkedHashMap<ProbeCardLatencyKey, ComparableTimeMark>()
+    private val cardSparklineLoadedAt = LinkedHashMap<ProbeCardLatencyKey, TimeMark>()
     private val cardSparklineInFlight = mutableMapOf<ProbeCardLatencyKey, CompletableDeferred<Boolean>>()
+    private val historyInFlight = mutableMapOf<HistoryFetchKey, Job>()
+    private val historyTokens = mutableMapOf<HistoryFetchKey, Long>()
+    private var historyRequestSeq = 0L
     private var pendingUserRefresh = false
     private var completedNodeRefresh = false
-    val uiState = state.asStateFlow()
+    private var observer: Job = observePanels()
 
-    private var observer = observePanels()
-
-    private fun observePanels() = viewModelScope.launch {
-        repository.panels.catch {
-            if (it !is ProbeException) throw it
-            state.update { current -> current.copy(storageError = true) }
-        }.collect { panels ->
-            val validKeys = panels.flatMapTo(HashSet()) { panel ->
-                panel.snapshot.nodes.map { node ->
-                    ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id)
-                }
-            }
-            coordMutex.withLock {
-                cardSparklineLoadedAt.keys.retainAll(validKeys)
-            }
-            state.update { current ->
-                val pruned = if (current.cardLatencyHistory.keys.all { it in validKeys }) {
-                    current.cardLatencyHistory
+    private fun observePanels(): Job = viewModelScope.launch {
+        repository.panels
+            .catch {
+                if (it is ProbeException && it.error == ProbeError.STORAGE) {
+                    state.update { current -> current.copy(storageError = true) }
                 } else {
-                    current.cardLatencyHistory.filterKeys { it in validKeys }
+                    throw it
                 }
-                current.copy(panels = panels, cardLatencyHistory = pruned)
             }
-        }
+            .collect { panels ->
+                val validKeys = buildSet {
+                    panels.forEach { panel ->
+                        panel.snapshot.nodes.forEach { node ->
+                            add(ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id))
+                        }
+                    }
+                }
+                coordMutex.withLock {
+                    cardSparklineLoadedAt.keys.retainAll(validKeys)
+                }
+                state.update { current ->
+                    current.copy(
+                        panels = panels,
+                        storageError = false,
+                        cardLatencyHistory = current.cardLatencyHistory.filterKeys { it in validKeys },
+                        cardLatencyFailed = current.cardLatencyFailed.filterTo(mutableSetOf()) { it in validKeys },
+                    )
+                }
+            }
     }
 
     fun refreshNow(panelId: String? = null, nodeId: String? = null) {
@@ -127,11 +165,11 @@ internal class ProbeViewModel(
         if (!acquiredImmediately) {
             if (!userInitiated) return
             val queued = coordMutex.withLock {
-                if (state.value.userRefreshing || pendingUserRefresh) {
+                if (pendingUserRefresh) {
                     false
                 } else {
                     pendingUserRefresh = true
-                    state.update { it.copy(userRefreshing = true) }
+                    state.update { it.copy(refreshing = true, userRefreshing = true) }
                     true
                 }
             }
@@ -156,12 +194,15 @@ internal class ProbeViewModel(
             val panels = repository.panels.first().filter { panelId == null || it.id == panelId }
             val shouldBumpHistory = nodeId != null && (userInitiated || completedNodeRefresh)
             if (nodeId != null) completedNodeRefresh = true
+            var effectiveHistoryRevision = state.value.historyRevision
             if (panels.isNotEmpty() || userInitiated || shouldBumpHistory) {
                 state.update { current ->
+                    val nextRevision = if (shouldBumpHistory) current.historyRevision + 1 else current.historyRevision
+                    effectiveHistoryRevision = nextRevision
                     current.copy(
                         refreshing = panels.isNotEmpty() || userInitiated,
                         userRefreshing = userInitiated || current.userRefreshing,
-                        historyRevision = if (shouldBumpHistory) current.historyRevision + 1 else current.historyRevision,
+                        historyRevision = nextRevision,
                     )
                 }
             }
@@ -180,7 +221,7 @@ internal class ProbeViewModel(
                     }
                 }
                 val latencyJob = if (monitorPanel != null && cachedMonitorNode != null) {
-                    async { refreshMonitorLatencies(monitorPanel, cachedMonitorNode) }
+                    async { refreshMonitorLatencies(monitorPanel, cachedMonitorNode, effectiveHistoryRevision) }
                 } else {
                     null
                 }
@@ -191,7 +232,7 @@ internal class ProbeViewModel(
                 val refreshedPanel = repository.panels.first().firstOrNull { it.id == panelId && it.kind == ProbeKind.MONITOR }
                 val refreshedNode = refreshedPanel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
                 if (refreshedPanel != null && refreshedNode != null) {
-                    refreshMonitorLatencies(refreshedPanel, refreshedNode)
+                    refreshMonitorLatencies(refreshedPanel, refreshedNode, effectiveHistoryRevision)
                 }
             }
             if (!observer.isActive) observer = observePanels()
@@ -212,44 +253,168 @@ internal class ProbeViewModel(
         }
     }
 
-    private suspend fun refreshMonitorLatencies(panel: ProbePanel, node: ProbeNode) {
+    private suspend fun refreshMonitorLatencies(panel: ProbePanel, node: ProbeNode, revision: Int) {
+        val key = ProbeHistoryKey(
+            address = panel.address,
+            provider = panel.kind,
+            nodeId = node.id,
+            range = ProbeHistoryRange.ONE_HOUR,
+            kind = ProbeHistoryKind.LATENCY,
+        )
         state.update { it.copy(monitorLatenciesLoading = true) }
         try {
-            val latencies = repository.monitorLatencies(panel, node)
-            state.update { it.copy(monitorLatencies = latencies, monitorLatencyError = null) }
-        } catch (failure: ProbeException) {
-            state.update { it.copy(monitorLatencyError = failure.error) }
+            loadHistory(panel, node, key, revision)
         } finally {
-            state.update { it.copy(monitorLatenciesLoading = false) }
+            state.update { current ->
+                val stillLoading = current.history[key]?.let { it.revision == revision && it.loading } == true
+                if (stillLoading) current else current.copy(monitorLatenciesLoading = false)
+            }
         }
     }
 
+    /**
+     * Runs each `(key, revision)` history fetch on [viewModelScope] so switching tabs or ranges
+     * never leaves a cancelled `LaunchedEffect` stuck at `loading = true`, and coalesces parallel
+     * requests (including CFSM resource + latency queries sharing `/api/history/all`, and Monitor
+     * detail 1H summary + chart queries).
+     */
     suspend fun loadHistory(panel: ProbePanel, node: ProbeNode, key: ProbeHistoryKey, revision: Int) {
-        val cached = state.value.history[key]
-        if (cached != null && cached.revision == revision) {
-            if (cached.loading) return
-            if (cached.data != null && cached.error == null) return
+        val fetchKey = HistoryFetchKey.from(key, revision)
+        val targetKeys = if (panel.kind == ProbeKind.CFSM) {
+            listOf(
+                key.copy(kind = ProbeHistoryKind.RESOURCES),
+                key.copy(kind = ProbeHistoryKind.LATENCY),
+            )
+        } else {
+            listOf(key)
         }
+        val isMonitorOneHourLatency = panel.kind == ProbeKind.MONITOR &&
+            key.range == ProbeHistoryRange.ONE_HOUR &&
+            key.kind == ProbeHistoryKind.LATENCY
 
-        val loading = ProbeHistoryUiState(revision, loading = true, data = cached?.data)
-        state.update { current ->
-            val sameNode = current.history.filterKeys {
-                it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+        val job: Job = coordMutex.withLock {
+            val running = historyInFlight[fetchKey]
+            if (running != null && running.isActive) {
+                running
+            } else {
+                val cached = state.value.history[key]
+                if (cached != null && cached.revision == revision && !cached.loading && cached.data != null && cached.error == null) {
+                    if (isMonitorOneHourLatency && state.value.monitorLatencies.isEmpty() && cached.data.latency.isNotEmpty()) {
+                        state.update { current ->
+                            current.copy(
+                                monitorLatencies = deriveLatenciesFromHistory(cached.data.latency),
+                                monitorLatencyError = null,
+                                monitorLatenciesLoading = false,
+                            )
+                        }
+                    }
+                    return
+                }
+                val token = ++historyRequestSeq
+                historyTokens[fetchKey] = token
+                state.update { current ->
+                    val sameNode = current.history.filterKeys {
+                        it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                    }
+                    val updates = buildMap {
+                        targetKeys.forEach { targetKey ->
+                            val existing = sameNode[targetKey]
+                            if ((existing?.revision ?: Int.MIN_VALUE) <= revision) {
+                                put(targetKey, ProbeHistoryUiState(revision, loading = true, data = existing?.data))
+                            }
+                        }
+                    }
+                    current.copy(history = sameNode + updates)
+                }
+                viewModelScope.launch {
+                    try {
+                        val loaded = repository.history(panel, node, key.range, key.kind)
+                        coordMutex.withLock {
+                            if (historyTokens[fetchKey] != token) return@withLock
+                            state.update { current ->
+                                val sameNode = current.history.filterKeys {
+                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                                }
+                                val updates = buildMap {
+                                    targetKeys.forEach { targetKey ->
+                                        val existing = sameNode[targetKey]
+                                        if ((existing?.revision ?: Int.MIN_VALUE) <= revision) {
+                                            put(targetKey, ProbeHistoryUiState(revision, loading = false, data = loaded))
+                                        }
+                                    }
+                                }
+                                val applyMonitor = isMonitorOneHourLatency && revision >= current.historyRevision
+                                current.copy(
+                                    history = sameNode + updates,
+                                    monitorLatencies = if (applyMonitor) deriveLatenciesFromHistory(loaded.latency) else current.monitorLatencies,
+                                    monitorLatencyError = if (applyMonitor) null else current.monitorLatencyError,
+                                    monitorLatenciesLoading = if (applyMonitor) false else current.monitorLatenciesLoading,
+                                )
+                            }
+                        }
+                    } catch (failure: ProbeException) {
+                        coordMutex.withLock {
+                            if (historyTokens[fetchKey] != token) return@withLock
+                            state.update { current ->
+                                val sameNode = current.history.filterKeys {
+                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                                }
+                                val updates = buildMap {
+                                    targetKeys.forEach { targetKey ->
+                                        val existing = sameNode[targetKey]
+                                        if ((existing?.revision ?: Int.MIN_VALUE) <= revision) {
+                                            put(
+                                                targetKey,
+                                                ProbeHistoryUiState(
+                                                    revision = revision,
+                                                    loading = false,
+                                                    data = existing?.data,
+                                                    error = failure.error,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                val applyMonitor = isMonitorOneHourLatency && revision >= current.historyRevision
+                                current.copy(
+                                    history = sameNode + updates,
+                                    monitorLatencyError = if (applyMonitor) failure.error else current.monitorLatencyError,
+                                    monitorLatenciesLoading = if (applyMonitor) false else current.monitorLatenciesLoading,
+                                )
+                            }
+                        }
+                    } finally {
+                        withContext(NonCancellable) {
+                            coordMutex.withLock {
+                                if (historyTokens[fetchKey] == token) {
+                                    historyInFlight.remove(fetchKey)
+                                    // Clear stuck loading flag if the job itself was cancelled before completing.
+                                    state.update { current ->
+                                        val patched = current.history.toMutableMap()
+                                        var changed = false
+                                        targetKeys.forEach { targetKey ->
+                                            val entry = patched[targetKey]
+                                            if (entry != null && entry.revision == revision && entry.loading) {
+                                                patched[targetKey] = entry.copy(loading = false)
+                                                changed = true
+                                            }
+                                        }
+                                        if (changed) current.copy(history = patched) else current
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }.also { historyInFlight[fetchKey] = it }
             }
-            current.copy(history = sameNode + (key to loading))
         }
-        val finished = try {
-            loading.copy(loading = false, data = repository.history(panel, node, key.range, key.kind))
-        } catch (failure: ProbeException) {
-            loading.copy(loading = false, error = failure.error)
-        }
-        state.update { current -> current.copy(history = current.history + (key to finished)) }
+        job.join()
     }
 
     /**
      * Lazily loads 1-hour latency sparklines for currently visible overview cards (Komari nodes
      * reporting inline latencies, and online Monitor nodes). Keyed by panel address & kind,
-     * throttled to [MAX_CONCURRENT_CARD_SPARKLINES], bounded in memory, and TTL-gated on a
+     * throttled to [MAX_CONCURRENT_CARD_SPARKLINES], LRU-bounded in memory, and TTL-gated on a
      * monotonic clock from completion time.
      */
     suspend fun loadCardLatencySparklines(panel: ProbePanel, node: ProbeNode) {
@@ -272,7 +437,11 @@ internal class ProbeViewModel(
                 } else {
                     val lastLoaded = cardSparklineLoadedAt[cacheKey]
                     val hasCached = state.value.cardLatencyHistory.containsKey(cacheKey)
-                    if (hasCached && lastLoaded != null && lastLoaded.elapsedNow() < CARD_SPARKLINE_TTL) {
+                    val failedPreviously = cacheKey in state.value.cardLatencyFailed
+                    if (hasCached && !failedPreviously && lastLoaded != null && lastLoaded.elapsedNow() < CARD_SPARKLINE_TTL) {
+                        // Touch recency for true LRU eviction while keeping the original TTL timestamp intact.
+                        cardSparklineLoadedAt.remove(cacheKey)
+                        cardSparklineLoadedAt[cacheKey] = lastLoaded
                         return
                     }
                     existing = null
@@ -310,15 +479,27 @@ internal class ProbeViewModel(
                     }
                     state.update { current ->
                         val next = current.cardLatencyHistory.toMutableMap()
-                        evictedKeys.forEach(next::remove)
+                        val nextFailed = current.cardLatencyFailed.toMutableSet()
+                        evictedKeys.forEach { evicted ->
+                            next.remove(evicted)
+                            nextFailed.remove(evicted)
+                        }
                         next[cacheKey] = loaded.latency
-                        current.copy(cardLatencyHistory = next)
+                        nextFailed.remove(cacheKey)
+                        current.copy(cardLatencyHistory = next, cardLatencyFailed = nextFailed)
                     }
                 }
                 finished = true
                 return
             } catch (_: ProbeException) {
-                // Card rows already render live latency & packet loss; retry quietly on a later refresh.
+                // Mark failed so Monitor overview cards dim stale latency rows instead of showing them as fresh.
+                state.update { current ->
+                    if (current.cardLatencyHistory.containsKey(cacheKey)) {
+                        current.copy(cardLatencyFailed = current.cardLatencyFailed + cacheKey)
+                    } else {
+                        current
+                    }
+                }
                 finished = true
                 return
             } finally {
