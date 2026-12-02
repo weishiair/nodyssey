@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -49,8 +50,8 @@ import io.github.nodyssey.data.OfflineState
 import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.describedAsLoading
-import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.bookmarks_download
 import io.github.nodyssey.ui.resources.bookmarks_filter_all
@@ -61,7 +62,6 @@ import io.github.nodyssey.ui.resources.bookmarks_select_action
 import io.github.nodyssey.ui.resources.bookmarks_selection_all_new
 import io.github.nodyssey.ui.resources.bookmarks_selection_partial
 import io.github.nodyssey.ui.resources.bookmarks_selection_size
-import io.github.nodyssey.ui.resources.bookmarks_stale
 import io.github.nodyssey.ui.resources.offline_behind_replies
 import io.github.nodyssey.ui.resources.offline_failed_challenge
 import io.github.nodyssey.ui.resources.offline_failed_network
@@ -332,10 +332,6 @@ private fun DownloadProgressRing(progress: Float) {
 private val RING_SIZE = 26.dp
 private val RING_STROKE = 4.dp
 
-/**
- * 全部 12 / 已下载 5 / 有新回复 3 — Material's own filter chips, as 8e draws them: the selected one
- * tonal with a tick, the rest outlined on the page.
- */
 @Composable
 internal fun BookmarkFilterRow(
     state: BookmarksUiState,
@@ -352,12 +348,10 @@ internal fun BookmarkFilterRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         BookmarkChip(
-            label = stringResource(Res.string.bookmarks_filter_all, state.entries.size),
+            label = stringResource(Res.string.bookmarks_filter_all),
             selected = state.filter == BookmarkFilter.ALL,
             onClick = { onFilter(BookmarkFilter.ALL) },
         )
-        // The other two count downloads, so without a library there is nothing for them to be
-        // about — and 「已下载 0」 next to 「全部 12」 reads as a broken feature rather than an absent one.
         if (state.offlineAvailable) {
             BookmarkChip(
                 label = stringResource(Res.string.bookmarks_filter_downloaded, state.downloadedCount),
@@ -395,36 +389,30 @@ private fun BookmarkChip(
     )
 }
 
-/**
- * The line that admits the list on screen came off disk.
- *
- * A standing condition rather than an event, which is why it is a strip in the layout and not the
- * Snackbar the feed uses for the same failure. On the feed a refusal to refresh means "no newer
- * posts" and the content below it is untouched; here it means the reader is looking at a snapshot —
- * a thread un-collected on the web is still on it, a thread collected on the web is not, and the
- * rows without a stored copy will not open. That is worth saying for as long as it is true.
- *
- * The reason comes from the error rather than being assumed to be the network: 需要登录后查看 and
- * 需要确认一下你不是机器人 are the two failures a retry alone cannot fix, and a strip that called
- * either of them 「离线」 would send the reader to look for their signal.
- *
- * Which is also why the button is [siteErrorRecovery]'s. Naming those two failures correctly and
- * then offering 重试 anyway only moved the dead end: the strip said the wall was the reason and the
- * one control on it was the press that cannot clear a wall.
- */
 @Composable
-internal fun BookmarkStaleBanner(
+internal fun BookmarkLoadError(
     error: SiteError,
+    message: String,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    webPageUrl: String,
     modifier: Modifier = Modifier,
 ) {
-    val recovery = siteErrorRecovery(error, onVerify = onVerify, onSignIn = onSignIn, onRetry = onRetry)
+    val uriHandler = LocalUriHandler.current
+    val recovery = siteErrorRecovery(
+        error = error,
+        onVerify = onVerify,
+        onSignIn = onSignIn,
+        onRetry = onRetry,
+        onOpenBrowser = { onOpenBrowser(error.webViewUrl(webPageUrl)) },
+        onOpenExternalBrowser = { uriHandler.openUri(error.webViewUrl(webPageUrl)) },
+    )
     val layers = LocalPlazaLayers.current
     InlineBanner(
-        text = stringResource(Res.string.bookmarks_stale, error.shortMessage()),
-        modifier = modifier.padding(horizontal = LayerPageGutter).padding(bottom = Spacing.sm),
+        text = message,
+        modifier = modifier,
         // A card on the page like the list under it, rather than a grey strip: on a grey page a grey
         // strip is only an outline away from invisible.
         containerColor = layers.card,
