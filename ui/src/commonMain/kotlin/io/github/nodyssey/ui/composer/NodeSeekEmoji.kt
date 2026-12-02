@@ -7,7 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import io.github.nodyssey.core.NodeSeekStickers
@@ -29,6 +28,7 @@ import io.github.plaza.designsys.editor.EmojiGroup
 import io.github.plaza.designsys.editor.EmojiPanel
 import io.github.plaza.designsys.editor.InlinePicture
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.allowMeteredImage
 import kotlinx.coroutines.flow.flowOf
 import org.jetbrains.compose.resources.stringResource
@@ -111,7 +111,7 @@ fun NodeSeekStickerImage(
     if (failed) {
         ImageFallback(modifier = modifier)
     } else {
-        AsyncImage(
+        AnimatedAsyncImage(
             model = request,
             contentDescription = contentDescription,
             onError = { failed = true },

@@ -342,6 +342,15 @@ object NodeSeekSite {
         return stickerUrl(group = "emoji", code = code, extension = "png")
     }
 
+    private val fluentStickerPng = Regex("""${STICKER_PATH}emoji/[0-9]+\.png""")
+
+    fun fluentStickerAnimatedMovUrl(url: String): String? {
+        val parsed = parseOwnSiteUrl(url) ?: return null
+        val path = parsed.path?.takeIf(fluentStickerPng::matches) ?: return null
+        val port = if (parsed.port >= 0) ":${parsed.port}" else ""
+        return "${parsed.scheme}://${parsed.host}$port${path.removeSuffix(".png")}.mov"
+    }
+
     /**
      * Whether a URL points at one of the site's own stickers.
      *
