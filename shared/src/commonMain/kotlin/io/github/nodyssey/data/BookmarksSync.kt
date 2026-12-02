@@ -10,12 +10,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** One collection sync per account, independent of the navigation entry displaying it. */
+/** Shares the current page and its in-flight request across screens in one account. */
 class BookmarksSync(
     private val space: UserSpaceRepository,
     private val store: CollectedPostMetaStore,
@@ -25,22 +24,22 @@ class BookmarksSync(
     private val requests: AccountRequestGate,
 ) {
     data class Status(
-        val syncing: Boolean = false,
+        val refreshing: Boolean = false,
+        val appending: Boolean = false,
         val hasMore: Boolean = false,
+        val visibleCount: Int = CACHED_PREVIEW_SIZE,
         val error: SiteError? = null,
-    )
-
-    private data class Batch(
-        val posts: List<SpacePost>,
-        val nextPage: Int,
-        val lastPageIds: List<Long>,
+        val appendError: SiteError? = null,
     )
 
     private data class Snapshot(
         val epoch: Long,
         val status: Status = Status(),
-        val lastSyncedAt: Long? = null,
-        val continuation: Batch? = null,
+        val page: Int = 0,
+        val seenIds: Set<Long> = emptySet(),
+        val lastPageIds: List<Long> = emptyList(),
+        val firstPageSize: Int = CACHED_PREVIEW_SIZE,
+        val fetchedAt: Long = 0,
     )
 
     private val snapshot = MutableStateFlow(Snapshot(requests.epoch))
@@ -51,102 +50,124 @@ class BookmarksSync(
     private val mutex = Mutex()
     private var job: Job? = null
 
-    suspend fun refreshIfNeeded() = start(force = false, continueLastBatch = false)
+    private enum class Request { OPEN, RESUME, APPEND }
 
-    suspend fun refresh() = start(force = true, continueLastBatch = false)
+    suspend fun refresh() = start(Request.OPEN)
 
-    suspend fun loadMore() = start(force = true, continueLastBatch = true)
+    suspend fun refreshIfNeeded() = start(Request.RESUME)
 
-    /** Retire an in-flight snapshot before applying a local collection edit. */
+    suspend fun loadMore() = start(Request.APPEND)
+
+    /** Local collection edits invalidate the server offset before changing the cached order. */
     suspend fun invalidate() {
         mutex.withLock {
             job?.cancelAndJoin()
-            val current = snapshot.value
+            val current = currentSnapshot()
             snapshot.value = Snapshot(
-                epoch = requests.epoch,
-                status = Status(hasMore = current.epoch == requests.epoch && current.status.hasMore),
+                epoch = current.epoch,
+                status = current.status.copy(error = null, appendError = null),
+                firstPageSize = current.firstPageSize,
             )
         }
     }
 
-    private suspend fun start(force: Boolean, continueLastBatch: Boolean) {
+    private fun currentSnapshot(): Snapshot =
+        snapshot.value.takeIf { it.epoch == requests.epoch } ?: Snapshot(requests.epoch)
+
+    private suspend fun start(request: Request) {
         mutex.withLock {
-            if (job?.isActive == true) return@withLock
-            val epoch = requests.epoch
-            val current = snapshot.value.takeIf { it.epoch == epoch } ?: Snapshot(epoch)
-            if (!force && current.lastSyncedAt?.let { clock.nowMillis() - it in 0L until FRESH_FOR_MILLIS } == true) return@withLock
-            snapshot.value = current.copy(status = current.status.copy(syncing = true, error = null))
+            val current = currentSnapshot()
+            if (job?.isActive == true) {
+                val sameAccount = snapshot.value.epoch == current.epoch
+                if (sameAccount && (current.status.refreshing || (current.status.appending && request != Request.OPEN))) return
+                job?.cancelAndJoin()
+            }
+            val append = request != Request.OPEN && current.page > 0
+            if (request == Request.RESUME && append) {
+                val error = current.status.appendError
+                if (error !is SiteError.Cloudflare && error != SiteError.LoginRequired && error !is SiteError.SecurityCheck) return
+            }
+            if (request == Request.APPEND && current.status.error != null) {
+                snapshot.value = current.copy(status = current.status.copy(visibleCount = current.status.visibleCount + current.firstPageSize))
+                return
+            }
+            if (request == Request.APPEND && !current.status.hasMore) return
+
+            val pending = if (append) {
+                current.copy(status = current.status.copy(appending = true, appendError = null))
+            } else {
+                Snapshot(current.epoch, Status(refreshing = true, visibleCount = current.firstPageSize), firstPageSize = current.firstPageSize)
+            }
+            snapshot.value = pending
             job = scope.launch {
                 try {
-                    // Guard the whole walk, including Room commits, not just the individual HTTP
-                    // calls: account switching must wait for the last old-account write to stop.
                     requests.run {
-                        if (requests.epoch == epoch) {
-                            val resume = current.continuation.takeIf { continueLastBatch }
-                            runCatchingExceptCancellation { syncBatch(resume) }
-                                .onSuccess { next ->
-                                    snapshot.value = Snapshot(epoch, Status(hasMore = next != null), clock.nowMillis(), next)
-                                }.onFailure { failure ->
-                                    val error = (failure as? SiteException)?.error ?: SiteError.Unknown
-                                    val latest = snapshot.value
-                                    snapshot.value = latest.copy(status = latest.status.copy(syncing = false, error = error), lastSyncedAt = null)
+                        if (requests.epoch != pending.epoch) return@run
+                        runCatchingExceptCancellation { loadPage(pending) }
+                            .onSuccess { snapshot.value = it }
+                            .onFailure { failure ->
+                                val error = (failure as? SiteException)?.error ?: SiteError.Unknown
+                                val status = if (append) {
+                                    pending.status.copy(appending = false, appendError = error)
+                                } else {
+                                    pending.status.copy(refreshing = false, error = error)
                                 }
-                        }
+                                snapshot.value = pending.copy(status = status)
+                            }
                     }
                 } finally {
-                    val latest = snapshot.value
-                    if (latest.epoch == epoch && latest.status.syncing) {
-                        snapshot.value = latest.copy(status = latest.status.copy(syncing = false))
-                    }
+                    snapshot.compareAndSet(pending, pending.copy(status = pending.status.copy(refreshing = false, appending = false)))
                 }
             }
         }
     }
 
-    private suspend fun syncBatch(resume: Batch?): Batch? {
-        // The endpoint uses page numbers, not a stable cursor. Recheck the boundary before reusing
-        // an offset after a pause, so an insertion or removal near the front cannot skip rows.
-        val continuation = resume?.takeIf {
-            val boundary = space.collections(it.nextPage - 1)
-            boundary.hasNextPage && boundary.items.map(SpacePost::postId) == it.lastPageIds
-        }
-        val posts = continuation?.posts.orEmpty().toMutableList()
-        val seen = posts.mapTo(mutableSetOf(), SpacePost::postId)
-        val cold = posts.isEmpty() && store.observeCollection().first().isEmpty()
-        val firstPage = continuation?.nextPage ?: 1
-        for (index in 0 until PAGES_PER_BATCH) {
-            val page = firstPage + index
-            val result = space.collections(page)
-            // A repeated page (or a list reordered during the walk) is not a trustworthy snapshot.
-            if (result.items.any { !seen.add(it.postId) }) throw SiteException(SiteError.Unparsable)
-            posts += result.items
-            if (result.items.isEmpty() || !result.hasNextPage) {
-                store.rememberCollection(posts.map(SpacePost::toKnownMeta))
-                noteReplyCounts(posts)
-                return null
-            }
-            val lastInBatch = index == PAGES_PER_BATCH - 1
-            if (lastInBatch || (cold && (index == 0 || (index + 1) % COLD_COMMIT_PAGES == 0))) {
-                val latest = snapshot.value
-                snapshot.value = latest.copy(status = latest.status.copy(hasMore = true))
-                store.rememberCollectionPrefix(posts.map(SpacePost::toKnownMeta))
-            }
-            if (lastInBatch) {
-                noteReplyCounts(posts)
-                return Batch(posts, page + 1, result.items.map(SpacePost::postId))
-            }
-        }
-        error("A collection batch must have at least one page")
+    private suspend fun loadPage(current: Snapshot): Snapshot {
+        val page = nextPage(current)
+        val ids = page.items.map(SpacePost::postId)
+        val pageIds = ids.toSet()
+        if (pageIds.size != ids.size) throw SiteException(SiteError.Unparsable)
+        val previous = if (page.page == 1) emptySet() else current.seenIds
+        val end = page.items.isEmpty() || !page.hasNextPage
+        store.rememberCollectionPage(page.items.map(SpacePost::toKnownMeta), previous.size, end)
+        offline.noteReplyCounts(page.items.mapNotNull { post -> post.commentCount?.let { post.postId to it } }.toMap())
+        return Snapshot(
+            epoch = current.epoch,
+            status = Status(hasMore = !end, visibleCount = previous.size + ids.size),
+            page = page.page,
+            seenIds = previous + pageIds,
+            lastPageIds = ids,
+            firstPageSize = if (page.page == 1 && ids.isNotEmpty()) ids.size else current.firstPageSize,
+            fetchedAt = clock.nowMillis(),
+        )
     }
 
-    private suspend fun noteReplyCounts(posts: List<SpacePost>) {
-        offline.noteReplyCounts(posts.mapNotNull { post -> post.commentCount?.let { post.postId to it } }.toMap())
+    private suspend fun nextPage(current: Snapshot): SpacePage<SpacePost> {
+        // The site uses page numbers. After a pause, a removal can move an unseen item behind our offset.
+        if (current.page > 0 && clock.nowMillis() - current.fetchedAt !in 0L until RECHECK_AFTER_MILLIS) {
+            val boundary = space.collections(current.page)
+            if (!boundary.hasNextPage || boundary.items.map(SpacePost::postId) != current.lastPageIds) {
+                return if (boundary.page == 1) boundary else space.collections(1)
+            }
+        }
+        val next = space.collections(current.page + 1)
+        if (next.items.none { it.postId in current.seenIds }) return next
+
+        // A new bookmark can push a known item onto the next page. An unchanged head with a
+        // repeated page needs an explicit retry, or the footer would keep loading forever.
+        val head = space.collections(1)
+        if (head.items.map(SpacePost::postId) == current.seenIds.take(current.firstPageSize)) {
+            val boundary = if (current.page == 1) head else space.collections(current.page)
+            if (boundary.hasNextPage && boundary.items.map(SpacePost::postId) == current.lastPageIds) {
+                throw SiteException(SiteError.Unparsable)
+            }
+        }
+        return head
     }
 
-    companion object {
-        const val PAGES_PER_BATCH = 20
-        private const val COLD_COMMIT_PAGES = 5
-        private const val FRESH_FOR_MILLIS = 2 * 60 * 1000L
+    private companion object {
+        const val CACHED_PREVIEW_SIZE = 20
+        const val RECHECK_AFTER_MILLIS = 2 * 60 * 1000L
     }
 }
 

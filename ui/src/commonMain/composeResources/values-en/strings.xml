@@ -1488,25 +1488,23 @@
 
     <string name="bookmarks_title">Bookmarks</string>
 
-    <string name="bookmarks_count">%1$d posts</string>
     <string name="bookmarks_search">Search bookmarks</string>
-    <string name="bookmarks_search_hint">Search titles and authors</string>
+    <string name="bookmarks_search_hint">Search cached titles or authors</string>
     <string name="bookmarks_search_clear">Clear the search</string>
-    <string name="bookmarks_filter_all">All %1$d</string>
+    <string name="bookmarks_filter_all">All</string>
     <string name="bookmarks_filter_downloaded">Downloaded %1$d</string>
     <string name="bookmarks_filter_new_replies">New replies %1$d</string>
     <string name="bookmarks_sort_site">Bookmark order</string>
     <string name="bookmarks_sort_replies">Most replies</string>
     <string name="bookmarks_sort_pending">Not downloaded first</string>
     <string name="bookmarks_stale">%1$s — this is the list from the last sync</string>
-    <string name="bookmarks_truncated">Bookmarks are not fully synced. Counts reflect the current list.</string>
     <string name="bookmarks_load_more">Load more</string>
     <string name="bookmarks_empty_title">Nothing bookmarked</string>
     <string name="bookmarks_empty_body">The star at the top of a post puts it here. Bookmarks are per post — the site offers no folders and no notes.</string>
     <string name="bookmarks_empty_filter_title">Nothing under this filter</string>
     <string name="bookmarks_empty_filter_body">Try another filter, or download a few first.</string>
     <string name="bookmarks_empty_search_title">No bookmark matched</string>
-    <string name="bookmarks_empty_search_body">Try other words — the search looks at titles and authors only.</string>
+    <string name="bookmarks_empty_search_body">Try a different title keyword or author name.</string>
     <string name="bookmarks_selected">%1$d selected</string>
     <string name="bookmarks_select_all">Select all</string>
     <string name="bookmarks_select_none">Select none</string>
@@ -1515,7 +1513,7 @@
     <string name="bookmarks_remove">Remove from bookmarks</string>
     <string name="bookmarks_removed">%1$d bookmarks removed</string>
     <string name="bookmarks_remove_failed">Could not remove the bookmark: %1$s</string>
-    <string name="bookmarks_download_all">Download all · %1$d posts</string>
+    <string name="bookmarks_download_all">Download %1$d posts</string>
     <string name="bookmarks_selection_size">%1$d selected · about %2$s</string>
     <string name="bookmarks_selection_partial">%1$d of them are already offline and only need the new replies</string>
     <string name="bookmarks_selection_all_new">None of them is offline yet</string>

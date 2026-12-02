@@ -1481,25 +1481,23 @@
 
     <string name="bookmarks_title">收藏</string>
 
-    <string name="bookmarks_count">%1$d 篇</string>
     <string name="bookmarks_search">搜尋收藏</string>
-    <string name="bookmarks_search_hint">搜標題或作者</string>
+    <string name="bookmarks_search_hint">搜尋本機收藏的標題或作者</string>
     <string name="bookmarks_search_clear">清空搜尋</string>
-    <string name="bookmarks_filter_all">全部 %1$d</string>
+    <string name="bookmarks_filter_all">全部</string>
     <string name="bookmarks_filter_downloaded">已下載 %1$d</string>
     <string name="bookmarks_filter_new_replies">有新回覆 %1$d</string>
     <string name="bookmarks_sort_site">收藏順序</string>
     <string name="bookmarks_sort_replies">回覆最多</string>
     <string name="bookmarks_sort_pending">未下載優先</string>
     <string name="bookmarks_stale">%1$s，這是上次同步的清單</string>
-    <string name="bookmarks_truncated">收藏尚未同步完，計數按目前清單計算</string>
-    <string name="bookmarks_load_more">繼續載入</string>
+    <string name="bookmarks_load_more">載入更多</string>
     <string name="bookmarks_empty_title">還沒有收藏</string>
     <string name="bookmarks_empty_body">文章右上角的星標會把它收進這裡，收藏是文章層級的，站台不提供分組和備註。</string>
     <string name="bookmarks_empty_filter_title">這個篩選下沒有文章</string>
     <string name="bookmarks_empty_filter_body">換一個篩選，或者先下載幾篇。</string>
     <string name="bookmarks_empty_search_title">沒有符合的收藏</string>
-    <string name="bookmarks_empty_search_body">換個詞試試，搜尋只看標題和作者。</string>
+    <string name="bookmarks_empty_search_body">試試其他標題關鍵字或作者名稱。</string>
     <string name="bookmarks_selected">已選 %1$d 項</string>
     <string name="bookmarks_select_all">全選</string>
     <string name="bookmarks_select_none">取消全選</string>
@@ -1508,7 +1506,7 @@
     <string name="bookmarks_remove">移出收藏</string>
     <string name="bookmarks_removed">已移出 %1$d 篇收藏</string>
     <string name="bookmarks_remove_failed">移出收藏失敗：%1$s</string>
-    <string name="bookmarks_download_all">全部下載 · %1$d 篇</string>
+    <string name="bookmarks_download_all">下載 %1$d 篇</string>
     <string name="bookmarks_selection_size">%1$d 項 · 約 %2$s</string>
     <string name="bookmarks_selection_partial">其中 %1$d 項已離線，將只補新回覆</string>
     <string name="bookmarks_selection_all_new">都還沒有離線內容</string>
