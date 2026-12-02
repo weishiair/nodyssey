@@ -3,6 +3,7 @@ package io.github.plaza.designsys.image
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -27,3 +28,6 @@ actual fun AnimatedAsyncImage(
         onError = onError,
     )
 }
+
+@Composable
+internal actual fun rememberAnimatedPainter(painter: AsyncImagePainter): Painter = painter

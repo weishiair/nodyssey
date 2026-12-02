@@ -74,20 +74,23 @@ actual fun AnimatedAsyncImage(
         onSuccess = onSuccess,
         onError = onError,
     )
-    val state by painter.state.collectAsState()
-    val animated = (state as? AsyncImagePainter.State.Success)?.result?.image as? AnimatedFramesImage
-    val displayed = if (animated != null && animated.frames.size > 1 && !LocalEinkMode.current) {
-        rememberFramePainter(animated)
-    } else {
-        painter
-    }
     Image(
-        painter = displayed,
+        painter = rememberAnimatedPainter(painter),
         contentDescription = contentDescription,
         modifier = if (request.sizeResolver === constraints) modifier.then(constraints) else modifier,
         alignment = alignment,
         contentScale = contentScale,
     )
+}
+
+@Composable
+internal actual fun rememberAnimatedPainter(painter: AsyncImagePainter): Painter {
+    val state by painter.state.collectAsState()
+    val animated = (state as? AsyncImagePainter.State.Success)?.result?.image as? AnimatedFramesImage
+    if (animated != null && animated.frames.size > 1 && !LocalEinkMode.current) {
+        return rememberFramePainter(animated)
+    }
+    return painter
 }
 
 @Composable

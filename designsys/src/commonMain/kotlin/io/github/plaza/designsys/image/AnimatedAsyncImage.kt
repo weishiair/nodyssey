@@ -3,6 +3,7 @@ package io.github.plaza.designsys.image
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntSize
 import coil3.Image
@@ -18,6 +19,9 @@ expect fun AnimatedAsyncImage(
     onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = null,
     onError: ((AsyncImagePainter.State.Error) -> Unit)? = null,
 )
+
+@Composable
+internal expect fun rememberAnimatedPainter(painter: AsyncImagePainter): Painter
 
 /** Original dimensions for layout when the decoder retains a smaller raster. */
 internal interface SourceImageSize {
