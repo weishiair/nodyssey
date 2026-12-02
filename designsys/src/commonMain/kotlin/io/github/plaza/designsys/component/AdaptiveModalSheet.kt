@@ -29,5 +29,7 @@ expect fun AdaptiveModalSheet(
      * Set to `false` while an in-flight submission owns the sheet so errors remain visible.
      */
     dismissible: Boolean = true,
+    /** Keeps keyboard and panel switches at the large native detent unless [fitContent] is set. */
+    largeOnly: Boolean = false,
     content: @Composable () -> Unit,
 )

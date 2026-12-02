@@ -2,8 +2,6 @@
 
 package io.github.nodyssey.ui.composer
 
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -11,8 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.uikit.LocalUIViewController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readValue
@@ -26,8 +24,8 @@ import platform.UIKit.UIView
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun Modifier.replySheetKeyboardPadding(): Modifier {
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return imePadding()
+internal actual fun rememberReplyKeyboardInsetDp(): Dp {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return composeKeyboardInsetDp()
     val sheet = LocalUIViewController.current.view
 
     // Compose 1.13.0-alpha01 measures from the top of a floating keyboard to the bottom of
@@ -35,10 +33,13 @@ internal actual fun Modifier.replySheetKeyboardPadding(): Modifier {
     // by default. Use it here until Compose's IME inset handles floating keyboards.
     var bottomPadding by remember(sheet) { mutableStateOf(0.dp) }
     DisposableEffect(sheet) {
-        val stopObserving = observeReplyKeyboardInset(sheet, sheet.keyboardLayoutGuide) { bottomPadding = it.dp }
+        val stopObserving = observeReplyKeyboardInset(sheet, sheet.keyboardLayoutGuide) { height ->
+            // An undocked guide rests at the safe-area edge, above the home indicator.
+            bottomPadding = if (height <= sheet.safeAreaInsets.useContents { bottom }) 0.dp else height.dp
+        }
         onDispose { stopObserving() }
     }
-    return padding(bottom = bottomPadding)
+    return bottomPadding
 }
 
 internal fun observeReplyKeyboardInset(

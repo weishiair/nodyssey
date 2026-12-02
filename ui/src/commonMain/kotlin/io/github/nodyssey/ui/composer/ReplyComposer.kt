@@ -13,14 +13,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +70,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -120,6 +127,7 @@ import io.github.plaza.designsys.editor.ComposerEditorBar
 import io.github.plaza.designsys.editor.EditorAction
 import io.github.plaza.designsys.editor.MarkdownEditorState
 import io.github.plaza.designsys.editor.ToolbarCustomizeSheet
+import io.github.plaza.designsys.editor.rememberEmojiPanelHandoff
 import io.github.plaza.designsys.editor.rememberMarkdownEditorState
 import io.github.plaza.designsys.theme.CommentBody
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
@@ -319,13 +327,6 @@ private fun ReplyEditorSheet(
     onInsertVote: () -> Unit,
     onInsertStardust: () -> Unit,
 ) {
-    val keyboard = LocalSoftwareKeyboardController.current
-    val stickerPictures = rememberStickerPictures()
-    // The link key's long press opens a popup menu, and a popup takes the window's focus with it.
-    // Asking for the field again on the way back is what keeps the keyboard and the caret where the
-    // writer left them — the post editor does the same.
-    val bodyFocus = remember { FocusRequester() }
-
     // On a tablet the editor is a card in the middle of the window, the way Mail's reply is, rather
     // than a phone's sheet rising from the bottom edge of one column under a scrim that greys out the
     // whole window. Height counts as well as width: a phone on its side is wide, but a centred card
@@ -339,20 +340,13 @@ private fun ReplyEditorSheet(
             with(density) {
                 windowSize.width.toDp() >= REPLY_CARD_MIN_WINDOW && windowSize.height.toDp() >= REPLY_CARD_MIN_WINDOW
             }
-    val dismiss = { if (!state.isPublishing) onDismiss() }
-    val fillNativeSheet = nativeChrome && !asCard
-    // The native sheet opens with nothing focused in it: ask for the body once the field is
-    // attached, so the keyboard rises with the sheet, the way Messages opens a reply.
-    LaunchedEffect(fillNativeSheet, state.visible) {
-        if (fillNativeSheet && state.visible) {
-            withFrameNanos { }
-            try {
-                bodyFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // The requester is not attached yet; the keyboard stays down this once.
-            }
+    val dismiss = {
+        if (!state.isPublishing) {
+            editorState.closePanels()
+            onDismiss()
         }
     }
+    val fillNativeSheet = nativeChrome && !asCard
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
     val glassIconCircle: @Composable (@Composable () -> Unit) -> Unit = { icon ->
@@ -372,7 +366,22 @@ private fun ReplyEditorSheet(
             icon()
         }
     }
-    val editor: @Composable (Modifier) -> Unit = { editorModifier ->
+    val editor: @Composable (Modifier, Dp) -> Unit = { editorModifier, keyboardInset ->
+        val keyboard = LocalSoftwareKeyboardController.current
+        val stickerPictures = rememberStickerPictures()
+        val handoff = rememberEmojiPanelHandoff(editorState, keyboardInset)
+        val preview = {
+            handoff.closePanels()
+            keyboard?.hide()
+            onPreview()
+        }
+        val bodyFocus = remember { FocusRequester() }
+        if (fillNativeSheet) {
+            LaunchedEffect(bodyFocus) {
+                withFrameNanos { }
+                bodyFocus.requestFocus()
+            }
+        }
         Column(modifier = editorModifier.fillMaxWidth()) {
             val headerTitle =
                 state.replyTargets.singleOrNull()?.let {
@@ -388,7 +397,7 @@ private fun ReplyEditorSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    IconButton(onClick = onDismiss, enabled = !state.isPublishing) {
+                    IconButton(onClick = dismiss, enabled = !state.isPublishing) {
                         glassIconCircle {
                             PlazaIcon(
                                 imageVector = Icons.Default.Close,
@@ -407,12 +416,7 @@ private fun ReplyEditorSheet(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(
-                        onClick = {
-                            // The preview covers the sheet, so the IME has to be gone before it rises —
-                            // otherwise it comes back to a keyboard over a screen that has no field.
-                            keyboard?.hide()
-                            onPreview()
-                        },
+                        onClick = preview,
                         enabled = !state.isPublishing,
                     ) {
                         glassIconCircle {
@@ -442,7 +446,7 @@ private fun ReplyEditorSheet(
                     back =
                     GlassAction(
                         label = stringResource(Res.string.action_close),
-                        onClick = onDismiss,
+                        onClick = dismiss,
                         symbol = "xmark",
                         enabled = !state.isPublishing,
                     ),
@@ -450,12 +454,7 @@ private fun ReplyEditorSheet(
                     listOf(
                         GlassAction(
                             label = stringResource(Res.string.action_preview),
-                            onClick = {
-                                // The preview covers the sheet, so the IME has to be gone before
-                                // it rises — same reason as the row's button.
-                                keyboard?.hide()
-                                onPreview()
-                            },
+                            onClick = preview,
                             symbol = "eye",
                             enabled = !state.isPublishing,
                         ),
@@ -485,7 +484,7 @@ private fun ReplyEditorSheet(
                     onRemove = onRemoveReplyTarget,
                     onAdd = {
                         keyboard?.hide()
-                        onDismiss()
+                        dismiss()
                     },
                 )
             }
@@ -504,11 +503,11 @@ private fun ReplyEditorSheet(
                         if (fillNativeSheet) {
                             Modifier.weight(1f)
                         } else {
-                            Modifier.heightIn(min = MIN_EDITOR_HEIGHT, max = MAX_EDITOR_HEIGHT)
+                            Modifier.weight(1f, fill = false).heightIn(min = MIN_EDITOR_HEIGHT, max = MAX_EDITOR_HEIGHT)
                         },
                     )
                     .focusRequester(bodyFocus)
-                    .onFocusChanged { if (it.isFocused) editorState.closePanels() }
+                    .onFocusChanged { if (it.isFocused) handoff.onFieldFocused() }
                     .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.sm),
             )
             AttachmentTray(
@@ -543,6 +542,8 @@ private fun ReplyEditorSheet(
                 actions = state.toolbar.enabled,
                 bodyState = bodyState,
                 editorState = editorState,
+                handoff = handoff,
+                baseBottomInset = if (asCard) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                 // The strip already has an 8dp gutter; align it with the reply's 16dp text inset.
                 barModifier = if (nativeChrome) Modifier.padding(start = Spacing.sm, end = Spacing.sm, top = Spacing.sm) else Modifier,
                 onPickImages = onPickImages,
@@ -566,9 +567,10 @@ private fun ReplyEditorSheet(
     }
     if (asCard) {
         Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val keyboardInset = rememberReplyKeyboardInsetDp()
             // The keyboard pushes the card up rather than covering its bottom, where 发布's strip is.
             Box(
-                modifier = Modifier.imePadding().padding(Spacing.lg),
+                modifier = Modifier.windowInsetsPadding(WindowInsets(bottom = if (editorState.emojiOpen) 0.dp else keyboardInset)).padding(Spacing.lg),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
@@ -587,6 +589,7 @@ private fun ReplyEditorSheet(
                                 },
                             )
                             .padding(top = Spacing.xs),
+                        keyboardInset,
                     )
                 }
             }
@@ -620,12 +623,14 @@ private fun ReplyEditorSheet(
             // thread, and only its bar and the emoji panel under it recede.
             containerColor = sheetContainerColor,
             shape = sheetShape,
+            preferLargeNativeSheet = true,
+            contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top) },
         ) {
             // Material clips the whole sheet, including its handle, to one outer shape. Painting
             // another full-width background below the handle creates a second, square-edged panel.
             // UIKit's detent fixes the sheet height. Let the body take the remaining space so
             // the formatting strip stays against the keyboard instead of above unused sheet space.
-            editor(if (fillNativeSheet) Modifier.fillMaxSize().replySheetKeyboardPadding() else Modifier.imePadding())
+            editor(if (fillNativeSheet) Modifier.fillMaxSize() else Modifier, rememberReplyKeyboardInsetDp())
         }
     }
 }

@@ -56,6 +56,7 @@ import platform.UIKit.UIAdaptivePresentationControllerDelegateProtocol
 import platform.UIKit.UIModalPresentationPageSheet
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UISheetPresentationControllerDetent
+import platform.UIKit.UISheetPresentationControllerDetentIdentifierLarge
 import platform.UIKit.UIViewController
 import platform.UIKit.modalInPresentation
 import platform.UIKit.presentationController
@@ -79,6 +80,7 @@ actual fun AdaptiveModalSheet(
     containerColor: Color?,
     fitContent: Boolean,
     dismissible: Boolean,
+    largeOnly: Boolean,
     content: @Composable () -> Unit,
 ) {
     if (!nativeControls) {
@@ -210,11 +212,15 @@ actual fun AdaptiveModalSheet(
         sheet.modalPresentationStyle = UIModalPresentationPageSheet
         sheet.modalInPresentation = !latestDismissible
         sheet.sheetPresentationController?.let { ctl ->
-            ctl.detents =
-                listOf(
+            if (largeOnly && !fitContent) {
+                ctl.detents = listOf(UISheetPresentationControllerDetent.largeDetent())
+                ctl.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge
+            } else {
+                ctl.detents = listOf(
                     UISheetPresentationControllerDetent.mediumDetent(),
                     UISheetPresentationControllerDetent.largeDetent(),
                 )
+            }
             ctl.prefersGrabberVisible = true
             ctl.prefersScrollingExpandsWhenScrolledToEdge = true
         }

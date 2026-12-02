@@ -120,6 +120,7 @@ import io.github.nodyssey.ui.composer.AttachmentTray
 import io.github.nodyssey.ui.composer.HostedImagePickerSheet
 import io.github.nodyssey.ui.composer.NodeSeekEmojiPanel
 import io.github.nodyssey.ui.composer.rememberImagePicker
+import io.github.nodyssey.ui.composer.rememberReplyKeyboardInsetDp
 import io.github.nodyssey.ui.composer.rememberStickerPictures
 import io.github.nodyssey.ui.notifications.previewText
 import io.github.nodyssey.ui.resources.Res
@@ -193,13 +194,16 @@ import io.github.plaza.designsys.component.QuotePreview
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.editor.EditorAction
+import io.github.plaza.designsys.editor.EmojiPanelHandoff
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.editor.KeyboardPanelSlot
 import io.github.plaza.designsys.editor.MarkdownEditorState
 import io.github.plaza.designsys.editor.ToolbarCustomizeSheet
 import io.github.plaza.designsys.editor.dispatch
 import io.github.plaza.designsys.editor.emojiPanelScope
 import io.github.plaza.designsys.editor.icon
 import io.github.plaza.designsys.editor.label
+import io.github.plaza.designsys.editor.rememberEmojiPanelHandoff
 import io.github.plaza.designsys.editor.rememberMarkdownEditorState
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -209,7 +213,6 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorder
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardShadow
-import io.github.plaza.designsys.theme.paddingWithKeyboard
 import io.github.plaza.designsys.theme.readableWidth
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -302,13 +305,17 @@ fun MessageThreadScreen(
     var customizing by rememberSaveable { mutableStateOf(false) }
     var pickingHosted by rememberSaveable { mutableStateOf(false) }
     val editorState = rememberMarkdownEditorState()
+    val handoff = rememberEmojiPanelHandoff(editorState, rememberReplyKeyboardInsetDp())
     Scaffold(
         modifier = modifier,
         topBar = {
             ThreadTopBar(
                 state = state,
                 showBackButton = showBackButton,
-                onBack = onBack,
+                onBack = {
+                    handoff.closePanels()
+                    onBack()
+                },
                 onOpenSpace = onOpenSpace,
                 onOpenBrowser = { onOpenBrowser(webUrl) },
             )
@@ -423,6 +430,7 @@ fun MessageThreadScreen(
                 draftState = draftState,
                 state = state,
                 editorState = editorState,
+                handoff = handoff,
                 bottomInset = bottomInset,
                 onSend = onSend,
                 onRemoveQuote = onRemoveQuote,
@@ -1159,6 +1167,7 @@ private fun MessageComposer(
     draftState: TextFieldState,
     state: MessageThreadUiState,
     editorState: MarkdownEditorState,
+    handoff: EmojiPanelHandoff,
     bottomInset: Dp,
     onSend: () -> Unit,
     onRemoveQuote: (String) -> Unit,
@@ -1183,7 +1192,7 @@ private fun MessageComposer(
     val panelOpen = editorState.formatOpen || editorState.emojiOpen
     // The panel stands in for the keyboard, and a keyboard is the one thing back is always expected
     // to dismiss before it leaves the screen.
-    PlazaBackHandler(enabled = panelOpen) { editorState.closePanels() }
+    PlazaBackHandler(enabled = panelOpen, onBack = handoff::closePanels)
 
     val layers = LocalPlazaLayers.current
     Surface(
@@ -1232,10 +1241,10 @@ private fun MessageComposer(
                     stickerPictures = stickerPictures,
                     canSend = state.canSend,
                     panelOpen = panelOpen,
-                    emojiOpen = editorState.emojiOpen,
+                    emojiOpen = handoff.emojiSelected,
                     onTogglePanel = {
                         if (panelOpen) {
-                            editorState.closePanels()
+                            handoff.closePanels()
                         } else {
                             // Focus goes with the keyboard: a field that kept it would bring the keyboard
                             // straight back up over the grid on the next recomposition, and tapping the field
@@ -1246,25 +1255,20 @@ private fun MessageComposer(
                         }
                     },
                     onToggleEmoji = {
-                        focusManager.clearFocus()
-                        editorState.dispatch(
-                            action = EditorAction.EMOJI,
-                            bodyState = draftState,
-                            onPickImages = pickImages,
-                            onPickHostedImages = onPickHostedImages,
-                            onFormatted = {},
-                            hideKeyboard = { keyboard?.hide() },
-                        )
+                        handoff.onEmojiTap {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
                     },
                     fieldFocus = fieldFocus,
-                    onFieldFocused = { editorState.closePanels() },
+                    onFieldFocused = handoff::onFieldFocused,
                     onSend = onSend,
                 )
                 if (editorState.formatOpen) {
                     ToolGrid(
                         state = state,
                         onAction = { action ->
-                            editorState.dispatch(
+                            handoff.dispatch(
                                 action = action,
                                 bodyState = draftState,
                                 onPickImages = pickImages,
@@ -1272,7 +1276,6 @@ private fun MessageComposer(
                                 // Straight back to the field: the placeholder the key inserted is selected,
                                 // and the next keystroke is meant to replace it.
                                 onFormatted = {
-                                    editorState.closePanels()
                                     fieldFocus.requestFocus()
                                 },
                                 hideKeyboard = { keyboard?.hide() },
@@ -1282,7 +1285,7 @@ private fun MessageComposer(
                     )
                 }
             }
-            if (editorState.emojiOpen) {
+            KeyboardPanelSlot(handoff, bottomInset) {
                 val panel = editorState.emojiPanelScope(draftState, stickerPictures)
                 NodeSeekEmojiPanel(
                     onInsert = panel.onInsert,
@@ -1291,19 +1294,6 @@ private fun MessageComposer(
                     onRecentChange = panel.onRecentChange,
                 )
             }
-            val bottomPadding = PaddingValues(bottom = bottomInset)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (editorState.emojiOpen) {
-                            Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .paddingWithKeyboard(bottomPadding),
-            )
         }
     }
 }
