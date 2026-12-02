@@ -18,9 +18,11 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.ReadingPosition
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.postdetail.CommentPinConfirmation
 import io.github.nodyssey.ui.postdetail.PostDetailScreen
 import io.github.nodyssey.ui.postdetail.PostDetailUiState
@@ -61,18 +63,21 @@ class PostDetailScreenRenderTest {
         pureWhite: Boolean = false,
         softPalette: PlazaSoftPalette? = null,
         frostedGlass: Boolean = false,
+        density: DisplayDensity = DisplayDensity.STANDARD,
     ) {
         PlazaTheme(darkTheme = darkTheme, fontScale = fontScale, pureWhite = pureWhite, softPalette = softPalette, frostedGlass = frostedGlass) {
-            PostDetailScreen(
-                state = state,
-                postUrl = "https://www.nodeseek.com/post-100-1",
-                onBack = {},
-                onOpenBrowser = {},
-                onImageClick = {},
-                onRetry = {},
-                onLoadMore = {},
-                onVerify = {},
-            )
+            CompositionLocalProvider(LocalDisplayDensity provides density) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-100-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                )
+            }
         }
     }
 
@@ -81,6 +86,28 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = false) }
 
         composeRule.onRoot().captureRender("post-detail-light")
+    }
+
+    @Test
+    fun `compact thread in light`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT) }
+
+        composeRule.onRoot().captureRender("post-detail-compact-light")
+    }
+
+    @Test
+    fun `compact thread in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, density = DisplayDensity.COMPACT) }
+
+        composeRule.onRoot().captureRender("post-detail-compact-dark")
+    }
+
+    @Test
+    fun `compact replies in light`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+
+        composeRule.onRoot().captureRender("post-detail-compact-replies-light")
     }
 
     @Test

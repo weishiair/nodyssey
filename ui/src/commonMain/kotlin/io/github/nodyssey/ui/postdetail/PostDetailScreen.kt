@@ -123,6 +123,7 @@ import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.composer.PostEditTarget
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
@@ -131,6 +132,7 @@ import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.BottomPullToRefreshBox
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
@@ -248,6 +250,7 @@ import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
+import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
@@ -261,6 +264,7 @@ import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberPlatformHaptics
@@ -1218,6 +1222,8 @@ private fun Modifier.drawLeadingFloorAccent(color: Color): Modifier =
 private fun ReplySurface(
     cards: Boolean,
     highlighted: Boolean,
+    groupFirst: Boolean = true,
+    groupLast: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
@@ -1240,7 +1246,42 @@ private fun ReplySurface(
         animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
         label = "floorHighlightAccent",
     )
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val accentColor = scheme.primary
+    if (cards && compact) {
+        val overlayColor = if (containerColor == layers.card) Color.Transparent else containerColor
+        Box(
+            modifier =
+            Modifier
+                .padding(horizontal = LayerPageGutter)
+                .fillMaxWidth()
+                .groupSlice(
+                    layers = layers,
+                    first = groupFirst,
+                    last = groupLast,
+                    dividerInset = CompactThreadContentInset,
+                ),
+        ) {
+            Surface(
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (accentAlpha > 0.01f) {
+                            Modifier.drawLeadingFloorAccent(accentColor.copy(alpha = accentAlpha))
+                        } else {
+                            Modifier
+                        },
+                    ),
+                shape = RectangleShape,
+                color = overlayColor,
+                contentColor = scheme.onSurface,
+            ) {
+                content()
+            }
+        }
+        return
+    }
     Surface(
         modifier =
         Modifier
@@ -1580,6 +1621,7 @@ private fun ThreadList(
     bottomPadding: Dp,
 ) {
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     LazyColumn(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
@@ -1590,7 +1632,7 @@ private fun ThreadList(
             // The official page's own 8dp gutter; each floor adds its 10dp inset inside it.
             PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = topInset + Spacing.xs, bottom = bottomPadding)
         } else {
-            PaddingValues(top = topInset + Spacing.sm, bottom = bottomPadding)
+            PaddingValues(top = topInset + if (compact) Spacing.xs else Spacing.sm, bottom = bottomPadding)
         },
         modifier = modifier.fillMaxHeight(),
     ) {
@@ -1770,9 +1812,15 @@ private fun ThreadList(
                     )
                 }
             } else {
+                val groupFirst = index == 0 || state.startsNewReplies(index)
+                val groupLast =
+                    index == state.comments.lastIndex ||
+                        (index + 1 < state.comments.size && state.startsNewReplies(index + 1))
                 ReplySurface(
                     cards = state.postReplyStyle == PostReplyStyle.CARDS,
                     highlighted = highlighted,
+                    groupFirst = groupFirst,
+                    groupLast = groupLast,
                 ) {
                     BlockAware(content = comment, revealed = state.showBlockedContent) {
                         CommentRow(
@@ -2097,11 +2145,30 @@ private fun ThreadOpeningPost(
     // Read in the title's placement callback, never in composition; the opening item is placed first.
     val opening = remember { OpeningCoordinates() }
 
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val layers = LocalPlazaLayers.current
+    val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
+    val backgroundColor = floorBackground(highlighted, layers.card)
+    val containerModifier =
+        when {
+            replyStyle == PostReplyStyle.FLAT ->
+                Modifier.background(backgroundColor)
+
+            compact ->
+                Modifier
+                    .padding(horizontal = LayerPageGutter)
+                    .groupSlice(layers = layers, first = true, last = true)
+                    .background(if (backgroundColor == layers.card) Color.Transparent else backgroundColor)
+
+            else ->
+                Modifier
+                    .padding(horizontal = 12.dp)
+                    .clip(LayerCardShape)
+                    .background(backgroundColor)
+        }
+
     Column(
-        modifier = Modifier
-            .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else 12.dp)
-            .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
-            .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
+        modifier = containerModifier
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
@@ -2120,13 +2187,13 @@ private fun ThreadOpeningPost(
                 }
             },
             modifier = Modifier
-                .padding(horizontal = ThreadContentInset, vertical = Spacing.lg)
+                .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else Spacing.lg)
                 .floorLongPress(longPress),
         )
         if (!showOpeningPost) return@Column
         Column(
-            modifier = Modifier.padding(start = ThreadContentInset, end = ThreadContentInset),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg),
+            modifier = Modifier.padding(start = contentInset, end = contentInset),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else Spacing.lg),
         ) opening@{
             if (body != null && blocked) {
                 BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
@@ -2207,7 +2274,10 @@ private fun ThreadOpeningPost(
                 onCollect = onCollect,
                 onReply = onReply,
                 onMore = onMore,
-                modifier = Modifier.floorLongPress(longPress),
+                compact = compact,
+                modifier = Modifier
+                    .padding(bottom = if (compact) Spacing.xs else 0.dp)
+                    .floorLongPress(longPress),
             )
         }
     }
@@ -2257,15 +2327,17 @@ private fun OriginalOpeningPost(
     val blocked = body != null && body.isBlocked && !showBlockedContent && !revealedHere
     val longPress = onMore.takeIf { showOpeningPost && !blocked }
     val opening = remember { OpeningCoordinates() }
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
 
     LayerCard(
         modifier = Modifier
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
+        shape = LayerCardShape,
         containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
-        contentPadding = OriginalOpeningPadding,
-        verticalArrangement = Arrangement.spacedBy(OriginalOpeningGap),
+        contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),
     ) {
         ThreadHeader(
             title = title,
@@ -2385,7 +2457,11 @@ internal fun replyBodyStyle(): TextStyle = MaterialTheme.typography.bodyMedium
 
 private val ThreadContentInset = Spacing.lg
 
+private val CompactThreadContentInset = 14.dp
+
 private val ThreadAvatarSize = 32.dp
+
+private val CompactThreadAvatarSize = 28.dp
 
 /**
  * The official build's reply size: `bodyMedium` stepped down to 14/22, one step under the opening
@@ -2405,6 +2481,8 @@ private val OriginalFloorInset = 10.dp
 
 private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
 
+private val CompactOriginalOpeningPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = 10.dp, bottom = 6.dp)
+
 private val OriginalOpeningGap = 8.dp
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2417,6 +2495,7 @@ private fun CommentsHeader(
     /** 原版 uses the upstream's 评论 · N header and its tighter floor inset. */
     original: Boolean = false,
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     FlowRow(
         modifier =
         Modifier
@@ -2424,7 +2503,7 @@ private fun CommentsHeader(
             .padding(
                 start = if (original) OriginalFloorInset else 16.dp,
                 end = if (original) OriginalFloorInset else 12.dp,
-                top = if (original) Spacing.xs else 6.dp,
+                top = if (compact || original) Spacing.xs else 6.dp,
                 bottom = if (original) 0.dp else 2.dp,
             ),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2545,16 +2624,21 @@ private fun CommentRow(
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     spreadActions: Boolean = false,
 ) {
-    FloorRow(modifier = Modifier.floorLongPressSemantics(onMore), bottomPadding = 0.dp, showDivider = showDivider) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    FloorRow(
+        modifier = Modifier.floorLongPressSemantics(onMore),
+        bottomPadding = if (compact) Spacing.xs else 0.dp,
+        showDivider = showDivider,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else Spacing.md),
         ) {
             UserAvatar(
                 url = comment.avatarUrl,
                 name = comment.authorName,
-                size = ThreadAvatarSize,
+                size = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
                 shape = CircleShape,
                 modifier = Modifier
                     .authorClickable(comment.authorUid, onAuthorClick)
@@ -2610,6 +2694,7 @@ private fun CommentRow(
             onEdit = onEdit,
             onMore = onMore,
             spreadActions = spreadActions,
+            compact = compact,
             modifier = Modifier.floorLongPress(onMore),
         )
     }
@@ -2648,6 +2733,7 @@ private fun OriginalCommentRow(
     val scheme = MaterialTheme.colorScheme
     val darkTheme = LocalPlazaDarkTheme.current
     val einkMode = LocalEinkMode.current
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val motionScheme = MaterialTheme.motionScheme
     val tintAlpha by animateFloatAsState(
         targetValue = if (highlighted && !einkMode) floorHighlightTintFraction(darkTheme) else 0f,
@@ -2674,7 +2760,7 @@ private fun OriginalCommentRow(
                 .padding(
                     start = OriginalFloorInset,
                     end = OriginalFloorInset,
-                    top = 8.dp,
+                    top = if (compact) 6.dp else 8.dp,
                     bottom = 0.dp,
                 ).floorLongPressSemantics(onMore),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -2817,15 +2903,19 @@ private fun FloorRow(
     showDivider: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val inset = if (compact) CompactThreadContentInset else ThreadContentInset
+    val topPad = if (compact && verticalPadding > 0.dp) 10.dp else verticalPadding
+    val bottomPad = if (compact && bottomPadding >= 14.dp) 10.dp else bottomPadding
     Column(modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = ThreadContentInset, end = ThreadContentInset, top = verticalPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                .padding(start = inset, end = inset, top = topPad, bottom = bottomPad),
+            verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm else Spacing.md),
             content = content,
         )
-        if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = ThreadContentInset))
+        if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = inset))
     }
 }
 
@@ -2947,28 +3037,37 @@ private fun OpeningPostActions(
     onReply: (() -> Unit)?,
     onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
-            ReactionButton(action, reactions, pending, onReact, showZeroCount = true)
+    val row: @Composable () -> Unit = {
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
+                ReactionButton(action, reactions, pending, onReact, showZeroCount = true, compact = compact)
+            }
+            if (collected != null) {
+                FloorActionButton(
+                    icon = if (collected) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
+                    label = if (collected) Res.string.post_collected_action else Res.string.post_collect_action,
+                    count = collectionCount?.toString().orEmpty(),
+                    selected = collected,
+                    pending = collectPending,
+                    onClick = onCollect.takeUnless { collectPending },
+                    compact = compact,
+                )
+            }
+            if (onReply != null) FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply, compact = compact)
+            if (onMore != null) FloorMoreButton(onMore, compact = compact)
         }
-        if (collected != null) {
-            FloorActionButton(
-                icon = if (collected) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
-                label = if (collected) Res.string.post_collected_action else Res.string.post_collect_action,
-                count = collectionCount?.toString().orEmpty(),
-                selected = collected,
-                pending = collectPending,
-                onClick = onCollect.takeUnless { collectPending },
-            )
-        }
-        if (onReply != null) FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply)
-        if (onMore != null) FloorMoreButton(onMore)
+    }
+    if (compact) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = row)
+    } else {
+        row()
     }
 }
 
@@ -3083,6 +3182,7 @@ private fun ReactionButton(
     pending: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     showZeroCount: Boolean = false,
+    compact: Boolean = false,
 ) {
     FloorActionButton(
         icon = action.icon(filled = reactions?.hasSpent(action) == true),
@@ -3091,6 +3191,7 @@ private fun ReactionButton(
         spent = reactions?.hasSpent(action) == true,
         pending = pending == action,
         onClick = if (reactions != null && pending == null) ({ onReact(action) }) else null,
+        compact = compact,
     )
 }
 
@@ -3111,27 +3212,35 @@ private fun CommentFoot(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
     spreadActions: Boolean = false,
+    compact: Boolean = false,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
-        horizontalArrangement =
-        if (spreadActions) {
-            Arrangement.spacedBy(Spacing.xs)
-        } else {
-            Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
-        },
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        ReactionButton(ReactionAction.Upvote, reactions, pending, onReact)
-        ReactionButton(ReactionAction.ChickenLeg, reactions, pending, onReact)
-        if (spreadActions) Spacer(Modifier.weight(1f))
-        when {
-            onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit)
-            onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply)
+    val row: @Composable () -> Unit = {
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
+            horizontalArrangement =
+            if (spreadActions) {
+                Arrangement.spacedBy(Spacing.xs)
+            } else {
+                Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
+            },
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReactionButton(ReactionAction.Upvote, reactions, pending, onReact, compact = compact)
+            ReactionButton(ReactionAction.ChickenLeg, reactions, pending, onReact, compact = compact)
+            if (spreadActions) Spacer(Modifier.weight(1f))
+            when {
+                onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit, compact = compact)
+                onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply, compact = compact)
+            }
+            FloorMoreButton(onMore, compact = compact)
         }
-        FloorMoreButton(onMore)
+    }
+    if (compact) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = row)
+    } else {
+        row()
     }
 }
 

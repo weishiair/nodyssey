@@ -32,7 +32,9 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.data.settings.BottomBarPosition
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.bottomBarClearance
 import io.github.nodyssey.ui.navigation.FloatingBottomNavigationBar
@@ -72,9 +74,16 @@ class PostListScreenRenderTest {
     fun onlyWhenRendering() = assumeRendering()
 
     @Composable
-    private fun Screen(darkTheme: Boolean, pureWhite: Boolean = false) {
+    private fun Screen(
+        darkTheme: Boolean,
+        pureWhite: Boolean = false,
+        density: DisplayDensity = DisplayDensity.STANDARD,
+        posts: List<FeedPost> = FEED,
+    ) {
         PlazaTheme(darkTheme = darkTheme, pureWhite = pureWhite) {
-            Feed()
+            CompositionLocalProvider(LocalDisplayDensity provides density) {
+                Feed(posts = posts)
+            }
         }
     }
 
@@ -83,7 +92,11 @@ class PostListScreenRenderTest {
      * list, and one row open beside the thread.
      */
     @Composable
-    private fun GlassShell(darkTheme: Boolean) {
+    private fun GlassShell(
+        darkTheme: Boolean,
+        density: DisplayDensity = DisplayDensity.STANDARD,
+        posts: List<FeedPost> = FEED,
+    ) {
         PlazaTheme(darkTheme = darkTheme, pureWhite = true, frostedGlass = true) {
             val navBackdrop = rememberLiquidGlassBackdrop()
             var navHidden by remember { mutableStateOf(false) }
@@ -91,10 +104,12 @@ class PostListScreenRenderTest {
                 CompositionLocalProvider(
                     LocalFloatingBottomBarHeight provides BottomBarPosition.MEDIUM.bottomBarClearance,
                     LocalSelectedPostId provides 4L,
+                    LocalDisplayDensity provides density,
                 ) {
                     Box(Modifier.fillMaxSize().liquidGlassBackdropSource(navBackdrop)) {
                         Feed(
                             state = PostListUiState(boards = BOARDS, pageBarEnabled = true, totalPages = 100),
+                            posts = posts,
                             onNavigationBarHiddenChanged = { navHidden = it },
                         )
                     }
@@ -118,13 +133,14 @@ class PostListScreenRenderTest {
     @Composable
     private fun Feed(
         state: PostListUiState = PostListUiState(boards = BOARDS),
+        posts: List<FeedPost> = FEED,
         onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
     ) {
         val feed =
-            remember {
+            remember(posts) {
                 flowOf(
                     PagingData.from(
-                        data = FEED,
+                        data = posts,
                         sourceLoadStates =
                         LoadStates(
                             refresh = LoadState.NotLoading(false),
@@ -242,6 +258,38 @@ class PostListScreenRenderTest {
         composeRule.onRoot().captureRender("post-list-scroll-refresh-light")
     }
 
+    @Test
+    fun `compact feed in light`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT, posts = COMPACT_FEED) }
+
+        composeRule.onRoot().captureRender("post-list-compact-light")
+    }
+
+    @Test
+    fun `compact feed in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, density = DisplayDensity.COMPACT, posts = COMPACT_FEED) }
+
+        composeRule.onRoot().captureRender("post-list-compact-dark")
+    }
+
+    @Test
+    fun `compact feed under glass chrome in pure white`() {
+        composeRule.setContent { GlassShell(darkTheme = false, density = DisplayDensity.COMPACT, posts = COMPACT_FEED) }
+
+        composeRule.onRoot().captureRender("post-list-compact-pure-white-glass")
+    }
+
+    @Test
+    fun `scrolled compact feed in light`() {
+        composeRule.setContent { GlassShell(darkTheme = false, density = DisplayDensity.COMPACT, posts = COMPACT_FEED) }
+        composeRule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("自建 NAS", substring = true)))
+            .onLast()
+            .performTouchInput { swipeUp(startY = bottom * 0.85f, endY = top + 80f) }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().captureRender("post-list-compact-scroll-light")
+    }
+
     private companion object {
         val BOARDS =
             listOf(
@@ -305,5 +353,17 @@ class PostListScreenRenderTest {
                 post(6, "深夜放毒：分享一个我常做的十分钟快手菜", "厨房杀手", "日常", 54, 1900, "26分钟前", "homelab_er", read = true),
                 post(7, "关于最近 VPS 涨价，说说我的续费策略", "省钱达人", "情报", 19, 900, "34分钟前", "过路人", read = true),
             )
+
+        val COMPACT_FEED =
+            FEED +
+                listOf(
+                    post(9, "【出】剩余价值包 push 出 JP.TKY.TRI.Basic 年付", "demain", "交易", 6, 124, "38分钟前"),
+                    post(10, "收北京腾讯云无忧 235 轻量，带价私信", "jswcph", "交易", 0, 28, "42分钟前"),
+                    post(11, "移动宽带回馈老用户，十一年合约一次性交三年费还送手机值不值", "宝宝困困", "日常", 53, 1551, "45分钟前", read = true),
+                    post(12, "实测 Cloudflare Workers 搭配 D1 跑小型探针的免费额度上限", "netrunner", "Dev", 31, 2410, "51分钟前", awarded = true),
+                    post(13, "关于 9929 和 10099 晚高峰丢包率对比，附三天连续采样", "mx1990", "测评", 16, 863, "1小时前"),
+                    post(14, "为什么 Codex 额度还没重置，有同样遇到的吗？", "bigxiang", "日常", 9, 412, "1小时前", read = true),
+                    post(15, "【车找人】Office 365 土区家庭版两年老车差一人", "ycyppq", "拼车", 4, 219, "2小时前"),
+                )
     }
 }

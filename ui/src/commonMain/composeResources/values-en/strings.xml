@@ -1916,6 +1916,10 @@
     <string name="settings_search_history_limit">Search history limit</string>
     <string name="settings_search_history_limit_hint">Separate limits for posts and users; lowering the limit removes older entries</string>
     <string name="settings_search_history_limit_count">%1$d per type</string>
+    <string name="settings_display_density">Display density</string>
+    <string name="settings_display_density_hint">Compact grouped feed and thread reply lists that fit more on screen</string>
+    <string name="settings_display_density_standard">Standard</string>
+    <string name="settings_display_density_compact">Compact</string>
     <string name="settings_post_reply_style">Post reply layout</string>
     <string name="settings_post_reply_style_hint">Choose the layout for reading replies</string>
     <string name="settings_post_reply_style_flat">Full width</string>

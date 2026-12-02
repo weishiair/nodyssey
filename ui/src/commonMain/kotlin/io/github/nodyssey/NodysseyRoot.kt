@@ -26,6 +26,7 @@ import io.github.nodyssey.ui.common.ApplyDisplayRefreshRate
 import io.github.nodyssey.ui.common.LocalAppName
 import io.github.nodyssey.ui.common.LocalBottomBarPosition
 import io.github.nodyssey.ui.common.LocalBottomBarStyle
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalReadMarkPaint
 import io.github.nodyssey.ui.common.ProvideUserNotes
 import io.github.nodyssey.ui.common.ReadMarkPaint
@@ -269,6 +270,7 @@ internal fun NodysseyChrome(
                 LocalReportFormat provides settings.reportFormat,
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
+                LocalDisplayDensity provides settings.displayDensity,
                 // 已读标记 rides here for the same reason 表情大小 does: three list surfaces paint a
                 // card and none of them owns the setting, so the answer has to arrive from above or
                 // it would drift between the feed and the search results. Null colour = the theme's.

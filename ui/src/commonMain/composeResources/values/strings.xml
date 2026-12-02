@@ -2209,6 +2209,11 @@
     <string name="settings_search_history_limit">搜索历史保留数量</string>
     <string name="settings_search_history_limit_hint">帖子和用户搜索分别保存，减少数量会删除较早记录</string>
     <string name="settings_search_history_limit_count">每类 %1$d 条</string>
+    <!-- 设置 › 外观：统一收紧首页与帖子回复为圆角分组列表，不改变正文字号与行高。 -->
+    <string name="settings_display_density">界面密度</string>
+    <string name="settings_display_density_hint">首页与帖子回复收紧为紧凑分组列表，一屏展示更多内容</string>
+    <string name="settings_display_density_standard">标准</string>
+    <string name="settings_display_density_compact">紧凑</string>
     <string name="settings_post_reply_style">帖子回复样式</string>
     <string name="settings_post_reply_style_hint">选择连续阅读的排版方式</string>
     <string name="settings_post_reply_style_flat">通栏</string>

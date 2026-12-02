@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import io.github.nodyssey.data.attendance.AutoAttendanceConfig
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.ReadMarkStyle
 import io.github.nodyssey.data.settings.ReportFormat
@@ -153,6 +154,19 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `the display density segment sends the chosen density enum`() {
+        var selected: DisplayDensity? = null
+        showSettings(
+            state = { SettingsUiState(UserSettings(displayDensity = DisplayDensity.STANDARD)) },
+            onDisplayDensityChange = { selected = it },
+        )
+
+        composeRule.onNodeWithText("紧凑").performScrollTo().performClick()
+
+        composeRule.runOnIdle { assertEquals(DisplayDensity.COMPACT, selected) }
+    }
+
+    @Test
     fun `the report format segment sends the report format enum`() {
         var selected: ReportFormat? = null
         showSettings(
@@ -215,6 +229,7 @@ class SettingsScreenTest {
     private fun showSettings(
         state: () -> SettingsUiState,
         attendanceConfig: AutoAttendanceConfig = AutoAttendanceConfig(),
+        onDisplayDensityChange: (DisplayDensity) -> Unit = {},
         onReadMarkStyleChange: (ReadMarkStyle) -> Unit = {},
         onReportFormatChange: (ReportFormat) -> Unit = {},
         onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
@@ -230,6 +245,7 @@ class SettingsScreenTest {
                     onBack = {},
                     onOpenTheme = {},
                     onThemeModeChange = {},
+                    onDisplayDensityChange = onDisplayDensityChange,
                     onReadMarkStyleChange = onReadMarkStyleChange,
                     onReadMarkColorChange = {},
                     onOneHandModeChange = {},
