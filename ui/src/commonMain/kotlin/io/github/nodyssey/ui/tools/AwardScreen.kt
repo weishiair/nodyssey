@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -39,7 +40,9 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FeedPost
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
 import io.github.nodyssey.ui.common.SiteErrorState
@@ -233,7 +236,8 @@ fun AwardScreen(
                         )
                     }
 
-                else ->
+                else -> {
+                    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
                     // The feed's own cards, at the feed's gutter and gap: these are feed rows that
                     // happen to have been picked out, and they should read as the same objects.
                     LazyColumn(
@@ -242,10 +246,10 @@ fun AwardScreen(
                         PaddingValues(
                             start = LayerPageGutter,
                             end = LayerPageGutter,
-                            top = Spacing.sm,
+                            top = if (compact) Spacing.xs else Spacing.sm,
                             bottom = RailClearance,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(LayerCardGap),
+                        verticalArrangement = if (compact) Arrangement.Top else Arrangement.spacedBy(LayerCardGap),
                         modifier = Modifier
                             .fillMaxSize()
                             .floatingToolbarVerticalNestedScroll(
@@ -272,14 +276,27 @@ fun AwardScreen(
                                 ),
                                 onClick = { onPostClick(summary.postId) },
                                 showAwardBadge = false,
+                                groupFirst = index == 0,
+                                groupLast = index == posts.itemCount - 1,
                             )
                         }
                         when (posts.loadState.append) {
-                            LoadState.Loading -> item("appending") { AppendSpinner(Modifier.describedAsLoading()) }
+                            LoadState.Loading ->
+                                item("appending") {
+                                    AppendSpinner(
+                                        (if (compact) Modifier.padding(top = Spacing.sm) else Modifier)
+                                            .describedAsLoading(),
+                                    )
+                                }
 
                             is LoadState.Error ->
                                 item("append-failed") {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = if (compact) Spacing.sm else 0.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         TextButton(onClick = posts::retry) {
                                             Text(stringResource(Res.string.action_retry))
                                         }
@@ -289,6 +306,7 @@ fun AwardScreen(
                             is LoadState.NotLoading -> Unit
                         }
                     }
+                }
             }
 
             if (posts.itemCount > 0) {
