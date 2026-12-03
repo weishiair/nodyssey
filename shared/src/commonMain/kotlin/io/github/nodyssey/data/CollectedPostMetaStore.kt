@@ -76,10 +76,10 @@ interface CollectedPostMetaStore {
      * one is the only way this device hears that it was un-collected somewhere else. Their details
      * stay — see the DAO — so re-collecting one does not cost the row what it knew.
      */
-    suspend fun rememberCollection(metas: List<CollectedPostMeta>)
+    suspend fun rememberCollection(metas: List<CollectedPostMeta>) = rememberCollectionPage(metas, offset = 0, endReached = true)
 
-    /** Records a fetched prefix without unlisting any of the unseen tail. */
-    suspend fun rememberCollectionPrefix(metas: List<CollectedPostMeta>)
+    /** Writes one page after [offset] confirmed rows. The cached tail stays available until [endReached]. */
+    suspend fun rememberCollectionPage(metas: List<CollectedPostMeta>, offset: Int, endReached: Boolean)
 
     /** Takes threads off the list, for the moment this account un-collects one. */
     suspend fun forget(postIds: Collection<Long>)
@@ -110,17 +110,10 @@ class RoomCollectedPostMetaStore(
         dao.trimTo(MAX_REMEMBERED)
     }
 
-    override suspend fun rememberCollection(metas: List<CollectedPostMeta>) {
+    override suspend fun rememberCollectionPage(metas: List<CollectedPostMeta>, offset: Int, endReached: Boolean) {
         val now = clock.nowMillis()
-        // Not short-circuited on empty: a collection emptied on another device is a fact this walk
-        // has just established, and returning early here would leave the old list on screen forever.
-        dao.replaceCollection(metas.map { it.toEntity(now) }, now)
-        dao.trimTo(MAX_REMEMBERED)
-    }
-
-    override suspend fun rememberCollectionPrefix(metas: List<CollectedPostMeta>) {
-        val now = clock.nowMillis()
-        dao.mergeCollectionPrefix(metas.map { it.toEntity(now) }, now)
+        dao.rememberCollectionPage(metas.map { it.toEntity(now) }, offset, endReached, now)
+        if (endReached) dao.trimTo(MAX_REMEMBERED)
     }
 
     override suspend fun forget(postIds: Collection<Long>) {

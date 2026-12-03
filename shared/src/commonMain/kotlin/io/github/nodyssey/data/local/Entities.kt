@@ -420,12 +420,8 @@ data class CollectedPostMetaEntity(
      * Where this thread sat in the collection when the site last listed it, or null for a thread
      * that is remembered but not on the list.
      *
-     * Both halves of that matter. Non-null is the membership mark, and it is written only by a
-     * *complete* walk of `list-collection` — one that also clears the mark from every row the walk
-     * did not return — so the marked rows are the collection as the site last stated it rather than
-     * everything this device has ever seen a star on. The number itself is collection order, which
-     * is the site's own ordering and the only thing 收藏's 「收藏顺序」 can honestly mean when the
-     * list came off disk.
+     * Each fetched page takes its place ahead of the unseen cache. The final page clears the mark
+     * from any remaining cached rows, including threads un-collected on another device.
      */
     val listedOrder: Int? = null,
     val updatedAtMillis: Long,

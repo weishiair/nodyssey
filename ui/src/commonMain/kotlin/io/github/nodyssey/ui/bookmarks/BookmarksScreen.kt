@@ -3,13 +3,15 @@ package io.github.nodyssey.ui.bookmarks
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -67,7 +70,6 @@ import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_sort
-import io.github.nodyssey.ui.resources.bookmarks_count
 import io.github.nodyssey.ui.resources.bookmarks_download_all
 import io.github.nodyssey.ui.resources.bookmarks_empty_body
 import io.github.nodyssey.ui.resources.bookmarks_empty_filter_body
@@ -89,14 +91,15 @@ import io.github.nodyssey.ui.resources.bookmarks_selected
 import io.github.nodyssey.ui.resources.bookmarks_sort_pending
 import io.github.nodyssey.ui.resources.bookmarks_sort_replies
 import io.github.nodyssey.ui.resources.bookmarks_sort_site
+import io.github.nodyssey.ui.resources.bookmarks_stale
 import io.github.nodyssey.ui.resources.bookmarks_title
-import io.github.nodyssey.ui.resources.bookmarks_truncated
 import io.github.nodyssey.ui.resources.history_undo
 import io.github.nodyssey.ui.resources.offline_manage
 import io.github.nodyssey.ui.resources.offline_status
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
@@ -115,9 +118,11 @@ import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
+import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.readableWidth
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -330,38 +335,27 @@ fun BookmarksScreen(
                     // Not while a selection is up: that mode has its own toolbar and its own bar, and
                     // the strip is about a list the reader is reading rather than one they are acting on.
                     state.error?.takeIf { state.isStale }?.let { error ->
-                        BookmarkStaleBanner(
+                        BookmarkLoadError(
                             error = error,
+                            message = stringResource(Res.string.bookmarks_stale, error.shortMessage()),
                             onRetry = onRetry,
                             onSignIn = onSignIn,
                             onVerify = onVerify,
+                            onOpenBrowser = onOpenBrowser,
+                            webPageUrl = webPageUrl,
+                            modifier = Modifier.padding(horizontal = LayerPageGutter).padding(bottom = Spacing.sm),
                         )
-                    }
-                }
-                if (state.truncated) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = LayerPageGutter),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.bookmarks_truncated),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onLoadMore, enabled = !state.isSyncing) {
-                            Text(stringResource(Res.string.bookmarks_load_more))
-                        }
                     }
                 }
                 val pressHaptics = rememberPlatformHaptics()
                 AdaptivePullToRefreshBox(
-                    isRefreshing = state.isSyncing && state.entries.isNotEmpty(),
+                    isRefreshing = state.isSyncing,
+                    indicator = {},
                     onRefresh = {
                         pressHaptics.refreshTriggered()
                         onRetry()
                     },
-                    enabled = !state.inSelection && !state.isSyncing,
+                    enabled = !state.inSelection && !state.isSyncing && !state.isAppending,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
                     BookmarkList(
@@ -370,6 +364,7 @@ fun BookmarksScreen(
                         onOpenBrowser = onOpenBrowser,
                         webPageUrl = webPageUrl,
                         onRetry = onRetry,
+                        onLoadMore = onLoadMore,
                         onStartSelection = { postId ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onStartSelection(postId)
@@ -419,12 +414,23 @@ private fun BookmarkList(
     onVerify: (String) -> Unit,
     webPageUrl: String,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onStartSelection: (Long) -> Unit,
     onToggleSelection: (Long) -> Unit,
     onRowOfflineAction: (BookmarkEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visible = state.visible
+    val listState = rememberLazyListState()
+    val footerKey = visible.lastOrNull()?.takeIf { state.canAutoLoadMore && !state.inSelection }?.let { "after-${it.postId}" }
+    if (footerKey != null && !state.isSyncing && !state.isAppending && state.appendError == null) {
+        LaunchedEffect(listState, footerKey) {
+            snapshotFlow {
+                listState.canScrollBackward && listState.layoutInfo.visibleItemsInfo.any { it.key == footerKey }
+            }.first { it }
+            onLoadMore()
+        }
+    }
     when {
         state.isLoading -> LoadingState(modifier)
 
@@ -453,12 +459,14 @@ private fun BookmarkList(
         else ->
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
+                state = listState,
                 // Room under the last row for whichever thing is floating over it. Both are about
                 // the same height, so one number covers the list in either mode.
                 contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = FLOATING_CLEARANCE),
             ) {
-                // One white card, spread over the items — see [groupSlice].
-                itemsIndexed(visible, key = { _, entry -> entry.postId }) { index, entry ->
+                // Keep a reader at the top when the fresh first page puts new bookmarks above the cached head.
+                // Further down, anchor to the thread being read.
+                itemsIndexed(visible, key = { index, entry -> if (index == 0) "head" else entry.postId }) { index, entry ->
                     BookmarkRow(
                         entry = entry,
                         offlineAvailable = state.offlineAvailable,
@@ -474,6 +482,31 @@ private fun BookmarkList(
                         onOfflineAction = { onRowOfflineAction(entry) },
                         modifier = Modifier.animateItem(),
                     )
+                }
+                if (footerKey != null) {
+                    item(key = footerKey) {
+                        when {
+                            state.appendError != null -> BookmarkLoadError(
+                                error = state.appendError,
+                                message = state.appendError.shortMessage(),
+                                onRetry = onLoadMore,
+                                onSignIn = onSignIn,
+                                onVerify = onVerify,
+                                onOpenBrowser = onOpenBrowser,
+                                webPageUrl = webPageUrl,
+                            )
+
+                            state.isAppending -> AppendSpinner()
+
+                            !listState.canScrollBackward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = onLoadMore, enabled = !state.isSyncing) {
+                                    Text(stringResource(Res.string.bookmarks_load_more))
+                                }
+                            }
+
+                            else -> Spacer(Modifier.height(1.dp))
+                        }
+                    }
                 }
             }
     }
@@ -624,20 +657,9 @@ private fun BookmarksTopBar(
         title = stringResource(Res.string.bookmarks_title),
         state = appBarState,
         onBack = onBack,
-        // 32 篇 · 已离线 N 篇 · 占用 X (board 8e). The offline half used to be a strip of its own
-        // between the chips and the list; as a subtitle it costs no row at all, and these are
-        // standing facts about the screen rather than controls — which is what a subtitle is for.
-        // The offline half waits until something has been downloaded: 「已离线 0 篇 · 占用 0 B」 is a
-        // clause that says nothing and still takes room.
-        subtitle =
-        listOfNotNull(
-            state.entries.size.takeIf { it > 0 }?.let { stringResource(Res.string.bookmarks_count, it) },
-            if (state.offlineAvailable && state.usage.posts > 0) {
-                stringResource(Res.string.offline_status, state.usage.posts, formatBytes(state.usage.totalBytes))
-            } else {
-                null
-            },
-        ).joinToString(SUBTITLE_SEPARATOR).ifEmpty { null },
+        subtitle = state.usage.takeIf { state.offlineAvailable && it.posts > 0 }?.let {
+            stringResource(Res.string.offline_status, it.posts, formatBytes(it.totalBytes))
+        },
         actions = bookmarksTopBarActions(
             sort = state.sort,
             hasEntries = state.entries.isNotEmpty(),
@@ -650,13 +672,7 @@ private fun BookmarksTopBar(
     )
 }
 
-/**
- * 搜索, over the list already in memory.
- *
- * In the bar rather than as its own screen because there is nothing to fetch: the whole collection
- * is loaded, so the results are the list narrowing under the box as it is typed, and pushing that
- * onto a second destination would put a navigation step in front of an instant answer.
- */
+/** Searches the titles and authors of the bookmarks cached on this device. */
 @Composable
 private fun BookmarkSearchField(
     query: String,
@@ -775,8 +791,6 @@ private fun SelectionTopBar(
         )
     }
 }
-
-private const val SUBTITLE_SEPARATOR = " · "
 
 private val BookmarkSort.labelRes: StringResource
     get() =

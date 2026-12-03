@@ -1758,26 +1758,23 @@
     <string name="composer_upload_network">网络异常</string>
     <!-- 收藏 · 独立页与离线下载（画板 i1） -->
     <string name="bookmarks_title">收藏</string>
-    <!-- 收藏总数，副标题的第一段（8e） -->
-    <string name="bookmarks_count">%1$d 篇</string>
     <string name="bookmarks_search">搜索收藏</string>
-    <string name="bookmarks_search_hint">搜标题或作者</string>
+    <string name="bookmarks_search_hint">搜本机收藏的标题或作者</string>
     <string name="bookmarks_search_clear">清空搜索</string>
-    <string name="bookmarks_filter_all">全部 %1$d</string>
+    <string name="bookmarks_filter_all">全部</string>
     <string name="bookmarks_filter_downloaded">已下载 %1$d</string>
     <string name="bookmarks_filter_new_replies">有新回复 %1$d</string>
     <string name="bookmarks_sort_site">收藏顺序</string>
     <string name="bookmarks_sort_replies">回复最多</string>
     <string name="bookmarks_sort_pending">未下载优先</string>
     <string name="bookmarks_stale">%1$s，这是上次同步的列表</string>
-    <string name="bookmarks_truncated">收藏尚未同步完，计数按当前列表计算</string>
-    <string name="bookmarks_load_more">继续加载</string>
+    <string name="bookmarks_load_more">加载更多</string>
     <string name="bookmarks_empty_title">还没有收藏</string>
     <string name="bookmarks_empty_body">帖子右上角的星标会把它收进这里，收藏是帖子级的，站点不提供分组和备注。</string>
     <string name="bookmarks_empty_filter_title">这个筛选下没有帖子</string>
     <string name="bookmarks_empty_filter_body">换一个筛选，或者先下载几篇。</string>
     <string name="bookmarks_empty_search_title">没有匹配的收藏</string>
-    <string name="bookmarks_empty_search_body">换个词试试，搜索只看标题和作者。</string>
+    <string name="bookmarks_empty_search_body">试试别的标题关键词或作者名。</string>
     <string name="bookmarks_selected">已选 %1$d 项</string>
     <string name="bookmarks_select_all">全选</string>
     <string name="bookmarks_select_none">取消全选</string>
@@ -1786,7 +1783,7 @@
     <string name="bookmarks_remove">移出收藏</string>
     <string name="bookmarks_removed">已移出 %1$d 篇收藏</string>
     <string name="bookmarks_remove_failed">移出收藏失败：%1$s</string>
-    <string name="bookmarks_download_all">全部下载 · %1$d 篇</string>
+    <string name="bookmarks_download_all">下载 %1$d 篇</string>
     <string name="bookmarks_selection_size">%1$d 项 · 约 %2$s</string>
     <string name="bookmarks_selection_partial">其中 %1$d 项已离线，将只补新回复</string>
     <string name="bookmarks_selection_all_new">都还没有离线内容</string>
