@@ -3,9 +3,11 @@ package io.github.nodyssey.ui.richtext
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +31,7 @@ import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.richtext.resetNaturalImageSizes
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +40,7 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Rendering tests for post bodies.
@@ -161,6 +165,31 @@ class RichContentTest(private val frostedGlass: Boolean) {
         composeRule
             .onNodeWithContentDescription("已开启「仅 Wi-Fi 加载图片」，当前不是 Wi-Fi")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun `repeated stickers share one image request per URL in a paragraph`() {
+        val repeatedLabel = "repeated sticker"
+        val differentLabel = "other sticker"
+        val repeated = InlineNode.Sticker(url = IMAGE_URL, alt = repeatedLabel)
+        val different = InlineNode.Sticker(url = "https://www.nodeseek.com/static/other.gif", alt = differentLabel)
+        val requests = ConcurrentLinkedQueue<String>()
+        setContent(
+            nodes = listOf(RichNode.Paragraph(List(54) { repeated } + different)),
+            imageLoader = imageLoader { chain ->
+                requests += chain.request.data.toString()
+                SuccessResult(
+                    image = ColorImage(width = 76, height = 55),
+                    request = chain.request,
+                    dataSource = DataSource.MEMORY,
+                )
+            },
+        )
+
+        composeRule.waitUntil { different.url in requests }
+        composeRule.onAllNodesWithContentDescription(repeatedLabel).assertCountEquals(54)
+        composeRule.onNodeWithContentDescription(differentLabel).assertIsDisplayed()
+        assertEquals(listOf(repeated.url, different.url), requests.sorted())
     }
 
     private fun imageLoader(interceptor: Interceptor): ImageLoader =
