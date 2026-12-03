@@ -488,6 +488,9 @@ private fun ReplyEditorSheet(
                     },
                 )
             }
+            val reserveEditorSpace = !fillNativeSheet && editorState.emojiOpen && !handoff.hasMeasuredKeyboardHeight
+            val editorWeight = if (reserveEditorSpace) Modifier else Modifier.weight(1f, fill = fillNativeSheet)
+            val editorHeight = if (fillNativeSheet) Modifier else Modifier.heightIn(min = MIN_EDITOR_HEIGHT, max = MAX_EDITOR_HEIGHT)
             // The default container fills the width it was given, which is what this field needs:
             // `readableWidth` centres what it wraps, so a decoration that measured to its content
             // would centre a half-typed reply.
@@ -499,13 +502,8 @@ private fun ReplyEditorSheet(
                 inlinePictures = stickerPictures,
                 modifier = Modifier
                     .readableWidth()
-                    .then(
-                        if (fillNativeSheet) {
-                            Modifier.weight(1f)
-                        } else {
-                            Modifier.weight(1f, fill = false).heightIn(min = MIN_EDITOR_HEIGHT, max = MAX_EDITOR_HEIGHT)
-                        },
-                    )
+                    .then(editorWeight)
+                    .then(editorHeight)
                     .focusRequester(bodyFocus)
                     .onFocusChanged { if (it.isFocused) handoff.onFieldFocused() }
                     .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.sm),

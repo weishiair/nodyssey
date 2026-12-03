@@ -34,6 +34,7 @@ class EmojiPanelHandoff internal constructor(internal val editor: MarkdownEditor
     internal var coverThreshold by mutableStateOf<Dp?>(null)
         private set
     val emojiSelected: Boolean get() = editor.emojiOpen && coverThreshold == null
+    val hasMeasuredKeyboardHeight: Boolean get() = lastKeyboardHeight > 0.dp
 
     internal fun updateKeyboardInset(inset: Dp) {
         // A retreating keyboard reports progressively smaller insets, including on a manual dismissal.
@@ -86,7 +87,7 @@ fun KeyboardPanelSlot(
     panel: @Composable () -> Unit,
 ) {
     if (handoff.editor.emojiOpen) {
-        val lockedHeight = handoff.lastKeyboardHeight.takeIf { it >= 200.dp }
+        val lockedHeight = handoff.lastKeyboardHeight.takeIf { handoff.hasMeasuredKeyboardHeight }
         Box(
             Modifier.fillMaxWidth()
                 .then(if (lockedHeight != null) Modifier.height(lockedHeight) else Modifier)

@@ -134,6 +134,7 @@ class ComposerEmojiFocusTest {
     }
 
     @Test
+    @Config(qualifiers = "w640dp-h320dp-land")
     fun `focusing reply field closes the open emoji panel`() {
         composeRule.setContent {
             PlazaTheme {
