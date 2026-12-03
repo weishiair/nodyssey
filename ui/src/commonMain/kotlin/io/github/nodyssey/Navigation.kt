@@ -59,6 +59,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.NavMetadataKey
 import androidx.navigation3.runtime.entryProvider
@@ -559,6 +560,18 @@ fun MainNavigation(
             )
         }
 
+    val composedWebPages = remember { mutableIntStateOf(0) }
+    val webBackdropGuard = remember {
+        NavEntryDecorator<NavKey> { entry ->
+            if (entry.metadata[WebPageKey] == true) {
+                DisposableEffect(entry.contentKey) {
+                    composedWebPages.intValue++
+                    onDispose { composedWebPages.intValue-- }
+                }
+            }
+            entry.Content()
+        }
+    }
     val viewModelDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
     val homeEntries =
         rememberDecoratedNavEntries(
@@ -567,6 +580,7 @@ fun MainNavigation(
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 viewModelDecorator,
+                webBackdropGuard,
             ),
             entryProvider = homeProvider,
         )
@@ -577,6 +591,7 @@ fun MainNavigation(
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 viewModelDecorator,
+                webBackdropGuard,
             ),
             entryProvider = notificationsProvider,
         )
@@ -587,6 +602,7 @@ fun MainNavigation(
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 viewModelDecorator,
+                webBackdropGuard,
             ),
             entryProvider = profileProvider,
         )
@@ -674,9 +690,13 @@ fun MainNavigation(
         var composedNotices by remember { mutableIntStateOf(0) }
         // Keep capture through both exit animations. SnackbarHost may draw an outgoing notice
         // after currentSnackbarData clears, or overlap it with the next notice in the queue.
+        // Backdrop records the entire subtree, including the Android WebView's GL functor, which
+        // can crash HWUI in an offscreen layer. Stop before the page enters and resume once its
+        // outgoing scene is disposed. Backdrop 2.0.1 has no way to exclude a descendant from capture.
+        val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
-            enabled = layers.backdropGlass && (
+            enabled = !webPageVisible && layers.backdropGlass && (
                 bottomBarVisibility.currentState || bottomBarVisibility.targetState || !bottomBarVisibility.isIdle ||
                     clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
                 ),
@@ -1229,6 +1249,7 @@ internal fun stackScopedEntryProvider(
         metadata = entry.metadata + paneMetadataOf(key, destination) + metadata {
             put(TabDestinationKey, destination)
             if (key is PostDetailKey) put(ThreadReturnKey, key)
+            if (key is WebKey) put(WebPageKey, true)
         } + NavDisplay.transitionSpec {
             if (isTabSwitch()) SNAP_CONTENT_TRANSFORM else transition?.invoke(this)
         } + NavDisplay.popTransitionSpec {
@@ -1249,6 +1270,8 @@ internal fun stackScopedEntryProvider(
 }
 
 private data object TabDestinationKey : NavMetadataKey<TopLevelDestination>
+
+private data object WebPageKey : NavMetadataKey<Boolean>
 
 /** Peer destinations switch in place; predictive back retains its separate gesture spec. */
 private fun AnimatedContentTransitionScope<Scene<*>>.isTabSwitch(): Boolean {
