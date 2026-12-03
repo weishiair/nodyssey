@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -59,6 +61,8 @@ internal fun PlazaSheet(
     dragHandle: @Composable (() -> Unit)? = { PlazaSheetDefaults.DragHandle() },
     fitNativeSheetContent: Boolean = false,
     dismissible: Boolean = true,
+    preferLargeNativeSheet: Boolean = false,
+    contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
@@ -75,6 +79,7 @@ internal fun PlazaSheet(
                 shape = shape,
                 containerColor = panelColor,
                 dragHandle = dragHandle,
+                contentWindowInsets = contentWindowInsets,
                 properties = ModalBottomSheetProperties(
                     shouldDismissOnBackPress = dismissible,
                     shouldDismissOnClickOutside = dismissible,
@@ -86,6 +91,7 @@ internal fun PlazaSheet(
         },
         containerColor = panelColor,
         fitContent = fitNativeSheetContent,
+        largeOnly = preferLargeNativeSheet,
         dismissible = dismissible,
     ) {
         CompositionLocalProvider(*sheetLocals) {

@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import io.github.nodyssey.core.NodeSeekSite
@@ -67,6 +66,7 @@ import io.github.plaza.designsys.component.GroupCard
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.rememberClipboardCopy
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.richtext.LocalImageLongPress
 import io.github.plaza.designsys.theme.Spacing
@@ -162,7 +162,7 @@ fun ImageActionsSheet(
                     ImageRequest.Builder(context).data(request.url).allowMeteredImage(true).build()
                 }
                 Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small)) {
-                    AsyncImage(
+                    AnimatedAsyncImage(
                         model = imageRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,

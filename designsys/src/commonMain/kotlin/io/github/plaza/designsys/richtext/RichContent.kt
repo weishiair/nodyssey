@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
@@ -113,10 +112,13 @@ import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.naturalSize
+import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
 import io.github.plaza.designsys.resources.richtext_action_open_in_browser
@@ -802,7 +804,7 @@ private fun BlockImage(
                 .imageClicks(node.url, onImageClick),
         ) {
             key(request) {
-                AsyncImage(
+                AnimatedAsyncImage(
                     model = request,
                     contentDescription = node.alt,
                     contentScale = ContentScale.FillWidth,
@@ -1489,12 +1491,13 @@ private fun InlineText(
                 val failure = remember { mutableStateOf<StickerFailure?>(null) }
                 // Each placeholder composes its children separately. Owning the painter here gives
                 // all occurrences of this URL in the paragraph a single decode and animation.
-                val painter =
+                val asyncPainter =
                     rememberAsyncImagePainter(
                         model = request,
                         onSuccess = { state ->
                             failure.value = null
-                            StickerSizeCache.record(url, state.result.image.width, state.result.image.height)
+                            val natural = state.result.image.naturalSize
+                            StickerSizeCache.record(url, natural.width, natural.height)
                         },
                         onError = { error ->
                             failure.value = if (error.result.throwable is ImagesDeferredException) {
@@ -1504,6 +1507,7 @@ private fun InlineText(
                             }
                         },
                     )
+                val painter = rememberAnimatedPainter(asyncPainter)
                 val box = stickerBoxes.getValue(url)
                 val description = sticker.alt ?: stringResource(Res.string.richtext_sticker_description)
                 remember(painter, box, density, stickerGap, description) {

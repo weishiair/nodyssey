@@ -70,10 +70,6 @@ class MarkdownEditorState(
         if (formatOpen) emojiOpen = false
     }
 
-    internal fun closeEmoji() {
-        emojiOpen = false
-    }
-
     /** Puts away whichever panel is open — what back does, and what dismissing a sheet does. */
     fun closePanels() {
         emojiOpen = false
@@ -101,10 +97,9 @@ fun rememberMarkdownEditorState(): MarkdownEditorState =
 /**
  * What a key does, for every editor: toggle the panel, hand the picker back, or rewrite the text.
  *
- * [hideKeyboard] runs only when the emoji panel has just opened — the panel takes the keyboard's
- * place, and the two stacked leave two lines of the text visible.
+ * [hideKeyboard] clears field focus and dismisses the IME when the emoji key selects the panel.
  */
-fun MarkdownEditorState.dispatch(
+fun EmojiPanelHandoff.dispatch(
     action: EditorAction,
     bodyState: TextFieldState,
     onPickImages: () -> Unit,
@@ -113,17 +108,14 @@ fun MarkdownEditorState.dispatch(
     hideKeyboard: () -> Unit,
 ) {
     when (action) {
-        EditorAction.EMOJI -> {
-            toggleEmoji()
-            if (emojiOpen) hideKeyboard()
-        }
+        EditorAction.EMOJI -> onEmojiTap(hideKeyboard)
 
         EditorAction.IMAGE -> onPickImages()
 
         EditorAction.HOSTED_IMAGE -> onPickHostedImages()
 
         else -> {
-            closeEmoji()
+            onFieldFocused()
             bodyState.edit { applyMarkdown(action) }
             onFormatted()
         }

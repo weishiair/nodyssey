@@ -9,8 +9,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -149,6 +152,15 @@ class SearchScreenTest {
             target = SearchTarget.POSTS,
             boards = boards,
         )
+
+    @Test
+    fun `clearing a submitted query returns focus to the search field`() {
+        setScreen(searchedState())
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsNotFocused()
+        composeRule.onNodeWithContentDescription("清空关键词").performClick()
+        field.assertIsFocused()
+    }
 
     @Test
     fun `web fallback after a search 403 opens the same query and filters`() {

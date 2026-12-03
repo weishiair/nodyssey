@@ -120,6 +120,10 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
+import platform.QuartzCore.CAMediaTimingFunction
+import platform.QuartzCore.CATransition
+import platform.QuartzCore.kCAMediaTimingFunctionEaseInEaseOut
+import platform.QuartzCore.kCATransitionFade
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
@@ -686,7 +690,8 @@ private class NativeShell(
         // closes. As on resize, UIKit must finish that transfer before drawing the reused page, so
         // the regroup itself stays instant — [PaneSqueeze] plays the motion inside the pair, the
         // list re-laying out at each intermediate width as the detail pushes it from the right.
-        val wasRootSplit = groups.getValue(destination).firstOrNull() is PaneGroup.Split
+        val previousLayout = groups.getValue(destination)
+        val wasRootSplit = previousLayout.firstOrNull() is PaneGroup.Split
         val isRootSplit = layout.firstOrNull() is PaneGroup.Split
         val animated = onScreen && !needsRelayout && wasRootSplit == isRootSplit
         val currentRootSplit =
@@ -761,6 +766,13 @@ private class NativeShell(
                 }
             }
         }
+        // Read the outgoing key before reconcile releases a popped search page.
+        val searchTransition =
+            animated && previousLayout.lastOrNull() is PaneGroup.Single && layout.lastOrNull() is PaneGroup.Single &&
+                (
+                    (layout.size > previousLayout.size && keys.last() is SearchKey) ||
+                        (layout.size < previousLayout.size && mirror.views.last().key is SearchKey)
+                    )
         val reconciled = mirror.reconcile(keys)
         if (reconciled == null && !needsRelayout) {
             // Re-opening the same detail during a closing squeeze leaves mirror.keys unchanged, so
@@ -823,7 +835,19 @@ private class NativeShell(
                 rootSplit.controller.beginSqueeze(offset = openingOffset)
             }
             if (navigationController.viewControllers != controllers) {
-                navigationController.setViewControllers(controllers, animated = animated)
+                if (searchTransition) {
+                    if (!settings.einkMode && !UIAccessibilityIsReduceMotionEnabled()) {
+                        val fade = CATransition().apply {
+                            type = kCATransitionFade
+                            duration = 0.20
+                            timingFunction = CAMediaTimingFunction.functionWithName(kCAMediaTimingFunctionEaseInEaseOut)
+                        }
+                        navigationController.view.layer.addAnimation(fade, forKey = "searchFade")
+                    }
+                    navigationController.setViewControllers(controllers, animated = false)
+                } else {
+                    navigationController.setViewControllers(controllers, animated = animated)
+                }
             }
             layout.filterIsInstance<PaneGroup.Split>().forEach { group ->
                 val details = pages.subList(group.listIndex + 1, group.listIndex + 1 + group.detailCount)
