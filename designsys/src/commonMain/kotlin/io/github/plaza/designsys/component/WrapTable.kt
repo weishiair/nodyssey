@@ -40,9 +40,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.resources.Res
@@ -242,7 +242,7 @@ private fun CellThumbnail(
         null -> Unit
     }
     key(request) {
-        AsyncImage(
+        AnimatedAsyncImage(
             model = request,
             contentDescription = image.alt,
             contentScale = ContentScale.Fit,

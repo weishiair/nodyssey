@@ -16,6 +16,7 @@ import io.github.plaza.designsys.image.ImageNetworkPolicyInterceptor
 import io.github.plaza.designsys.image.LongLivedImageCacheStrategy
 import io.github.plaza.designsys.image.NetworkCachePolicyClient
 import io.github.plaza.designsys.image.StoredImageInterceptor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import okio.Buffer
 import okio.Path.Companion.toPath
@@ -38,6 +39,7 @@ internal fun nodysseyImageLoader(
     context: PlatformContext,
     offlineFiles: IosOfflineFileStore,
     imagesOnWifiOnly: Flow<Boolean>,
+    scope: CoroutineScope,
     fetch: suspend (String) -> AppleEchResponse?,
 ): ImageLoader =
     ImageLoader
@@ -45,6 +47,7 @@ internal fun nodysseyImageLoader(
         .components {
             add(StoredImageInterceptor(offlineFiles::pathOf))
             add(ImageNetworkPolicyInterceptor(imagesOnWifiOnly, IosImageNetworkMonitor()::hasUnmeteredNetwork))
+            add(IosFluentStickerFetcher(scope, fetch))
             add(
                 NetworkFetcher.Factory(
                     networkClient = { NetworkCachePolicyClient(UrlSessionNetworkClient(fetch)) },
@@ -74,6 +77,7 @@ internal fun nodysseyImageLoader(
             // language. It draws no `<text>` and no `<image>`, so an IP card in a readme and every
             // shields.io badge came out as an empty frame. That decoder keeps Coil's for the documents
             // Skia does draw and sends the rest through WebKit.
+            add(IosAnimatedImageDecoder.Factory())
             add(IosSvgDecoder.Factory())
         }
         .diskCache {

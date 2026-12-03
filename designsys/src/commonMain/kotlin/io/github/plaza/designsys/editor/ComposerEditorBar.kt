@@ -25,7 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.PlazaBackHandler
@@ -82,17 +84,24 @@ fun ComposerEditorBar(
     emojiPanel: @Composable (EmojiPanelScope) -> Unit = {},
     /** What the body field draws as pictures — the same value it was handed. */
     inlinePictures: InlinePictures?,
+    handoff: EmojiPanelHandoff = rememberEmojiPanelHandoff(editorState, 0.dp),
+    baseBottomInset: Dp = 0.dp,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     // The panel stands in for the keyboard, and back puts it away before it leaves.
-    PlazaBackHandler(enabled = editorState.emojiOpen) { editorState.closePanels() }
+    PlazaBackHandler(enabled = editorState.emojiOpen, onBack = handoff::closePanels)
     val onAction: (EditorAction) -> Unit = { action ->
-        editorState.dispatch(action, bodyState, onPickImages, onPickHostedImages, onFormatted) { keyboard?.hide() }
+        handoff.dispatch(action, bodyState, onPickImages, onPickHostedImages, onFormatted) {
+            // The next tap on the field must regain focus to close the panel.
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
     }
 
     /** What a template does: rewrite the text, then hand focus back the way a formatting key would. */
     fun insertTemplate(insertion: TextFieldBuffer.() -> Unit) {
-        editorState.closePanels()
+        handoff.onFieldFocused()
         bodyState.edit { insertion() }
         onFormatted()
     }
@@ -117,14 +126,16 @@ fun ComposerEditorBar(
     Column(modifier) {
         Strip(
             actions = actions,
-            active = if (editorState.emojiOpen) setOf(EditorAction.EMOJI) else emptySet(),
+            active = if (handoff.emojiSelected) setOf(EditorAction.EMOJI) else emptySet(),
             onAction = onAction,
             appMenu = appMenu,
             onCustomize = onCustomize,
             linkMenu = linkMenu,
             modifier = barModifier,
         )
-        if (editorState.emojiOpen) emojiPanel(editorState.emojiPanelScope(bodyState, inlinePictures))
+        KeyboardPanelSlot(handoff, baseBottomInset) {
+            emojiPanel(editorState.emojiPanelScope(bodyState, inlinePictures))
+        }
     }
 }
 
@@ -142,8 +153,7 @@ private fun Strip(
     val darkTheme = LocalPlazaDarkTheme.current
     val scroll = rememberScrollState()
     // Recessed rather than raised: the strip is part of the page the writer is typing on.
-    // With native controls it floats as a capsule instead; it already sits above the keyboard because
-    // both composers apply imePadding upstream, so no insets here.
+    // With native controls the strip floats as a capsule.
     Surface(
         color =
         if (layers.backdropGlass) {

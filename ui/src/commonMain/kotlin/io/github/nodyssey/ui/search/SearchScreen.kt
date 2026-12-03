@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -462,6 +463,7 @@ private fun SearchInputRow(
     onBack: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val layers = LocalPlazaLayers.current
     val searchLabel = stringResource(Res.string.action_search)
 
@@ -511,7 +513,17 @@ private fun SearchInputRow(
             trailingIcon = {
                 Row(modifier = Modifier.padding(end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
                     if (queryState.text.isNotEmpty()) {
-                        IconButton(onClick = { queryState.clearText() }, modifier = Modifier.size(SearchKeySize)) {
+                        IconButton(
+                            onClick = {
+                                queryState.clearText()
+                                try {
+                                    if (focusRequester.requestFocus()) keyboard?.show()
+                                } catch (_: IllegalStateException) {
+                                    // The field has detached.
+                                }
+                            },
+                            modifier = Modifier.size(SearchKeySize),
+                        ) {
                             PlazaIcon(
                                 Icons.Default.Close,
                                 contentDescription = stringResource(Res.string.search_clear_query),
@@ -526,7 +538,13 @@ private fun SearchInputRow(
     }
 
     LaunchedEffect(Unit) {
-        if (autoFocus) focusRequester.requestFocus()
+        if (autoFocus) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Field detached before first focus.
+            }
+        }
     }
 }
 

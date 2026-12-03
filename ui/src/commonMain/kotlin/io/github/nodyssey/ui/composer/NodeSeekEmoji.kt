@@ -7,9 +7,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import coil3.size.Size
+import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.NodeSeekStickers
 import io.github.nodyssey.data.sticker.StickerCdnSettings
 import io.github.nodyssey.ui.resources.Res
@@ -29,6 +30,7 @@ import io.github.plaza.designsys.editor.EmojiGroup
 import io.github.plaza.designsys.editor.EmojiPanel
 import io.github.plaza.designsys.editor.InlinePicture
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.allowMeteredImage
 import kotlinx.coroutines.flow.flowOf
 import org.jetbrains.compose.resources.stringResource
@@ -98,12 +100,15 @@ fun NodeSeekStickerImage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalPlatformContext.current
-    val request = remember(sticker.url) {
+    val request = remember(context, sticker.url) {
         ImageRequest
             .Builder(context)
             .data(sticker.url)
             .allowMeteredImage(true)
-            .build()
+            .apply {
+                // Match the rich-text request so the panel and editor can reuse its decoded frames.
+                if (NodeSeekSite.isStickerUrl(sticker.url)) size(Size.ORIGINAL)
+            }.build()
     }
     // A cell whose preview fails is not an empty cell: it would read as a sticker that exists and
     // draws nothing, and the grid would silently lose a column's worth of them on a bad connection.
@@ -111,7 +116,7 @@ fun NodeSeekStickerImage(
     if (failed) {
         ImageFallback(modifier = modifier)
     } else {
-        AsyncImage(
+        AnimatedAsyncImage(
             model = request,
             contentDescription = contentDescription,
             onError = { failed = true },

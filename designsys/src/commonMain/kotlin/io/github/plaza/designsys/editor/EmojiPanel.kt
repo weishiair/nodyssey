@@ -12,11 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -205,67 +210,78 @@ fun EmojiPanel(
     }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = Spacing.md, end = Spacing.md, top = 10.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        BoxWithConstraints {
+            val fixedHeight = constraints.hasFixedHeight
+            Column(
+                modifier = (if (fixedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    .padding(horizontal = Spacing.md, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GroupPill(
-                    title = stringResource(Res.string.composer_emoji_recent),
-                    selected = selectedIndex == RECENT,
-                    onClick = { selectedKey = RECENT_KEY },
-                )
-                groups.forEachIndexed { index, candidate ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     GroupPill(
-                        title = candidate.title(),
-                        selected = index == selectedIndex,
-                        onClick = { selectedKey = candidate.selectionKey(index) },
-                        icon = candidate.icon,
-                        badge = candidate.badge,
+                        title = stringResource(Res.string.composer_emoji_recent),
+                        selected = selectedIndex == RECENT,
+                        onClick = { selectedKey = RECENT_KEY },
                     )
+                    groups.forEachIndexed { index, candidate ->
+                        GroupPill(
+                            title = candidate.title(),
+                            selected = index == selectedIndex,
+                            onClick = { selectedKey = candidate.selectionKey(index) },
+                            icon = candidate.icon,
+                            badge = candidate.badge,
+                        )
+                    }
+                    if (onManage != null) ManagePill(label = manageLabel, onClick = onManage)
                 }
-                if (onManage != null) ManagePill(label = manageLabel, onClick = onManage)
-            }
-            selectedGroup?.header?.invoke()
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // The panel is sized from its cells rather than the other way round: square cells
-                // under a fixed height showed a different number of rows on every width and left the
-                // backspace key between two of them. More columns, not bigger cells, on a wide sheet.
-                val columns = maxOf(COLUMNS, ceil((maxWidth + CELL_GAP) / (MAX_CELL + CELL_GAP)).toInt())
-                val cell = (maxWidth - CELL_GAP * (columns - 1)) / columns
-                Box(Modifier.fillMaxWidth().height(cell * VISIBLE_ROWS + CELL_GAP * (VISIBLE_ROWS - 1))) {
-                    val leadingCell = selectedGroup?.leadingCell
-                    if (entries.isNotEmpty() || leadingCell != null) {
-                        EmojiGrid(
-                            entries = entries,
-                            columns = columns,
-                            onSelect = { insert(it.insertion) },
-                            stickerImage = stickerImage,
-                            bottomClearance = cell + CELL_GAP,
-                            leadingCell = leadingCell,
-                            entryMenu = selectedGroup?.entryMenu,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                selectedGroup?.header?.invoke()
+                val gridModifier = if (fixedHeight) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth()
+                BoxWithConstraints(gridModifier) {
+                    // Cap the row height so four rows and the safe area fit in the keyboard's space.
+                    // Wide sheets gain columns while the backspace key stays aligned with the last cell.
+                    val columns = maxOf(COLUMNS, ceil((maxWidth + CELL_GAP) / (MAX_CELL + CELL_GAP)).toInt())
+                    val cell = (maxWidth - CELL_GAP * (columns - 1)) / columns
+                    val naturalRowHeight = cell.coerceAtMost(MAX_ROW_HEIGHT)
+                    val rowGaps = CELL_GAP * (VISIBLE_ROWS - 1)
+                    val rowHeight = if (fixedHeight) {
+                        ((maxHeight - rowGaps) / VISIBLE_ROWS).coerceIn(minOf(48.dp, naturalRowHeight), naturalRowHeight)
+                    } else {
+                        naturalRowHeight
                     }
-                    if (entries.isEmpty()) {
-                        Text(
-                            text = if (selectedIndex == RECENT) {
-                                stringResource(Res.string.composer_emoji_recent_empty)
-                            } else {
-                                selectedGroup?.emptyText ?: emptyGroupText
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.align(Alignment.Center).padding(horizontal = Spacing.xl),
-                        )
+                    val viewport = if (fixedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(rowHeight * VISIBLE_ROWS + rowGaps)
+                    Box(viewport) {
+                        val leadingCell = selectedGroup?.leadingCell
+                        if (entries.isNotEmpty() || leadingCell != null) {
+                            EmojiGrid(
+                                entries = entries,
+                                columns = columns,
+                                onSelect = { insert(it.insertion) },
+                                stickerImage = stickerImage,
+                                rowHeight = rowHeight,
+                                leadingCell = leadingCell,
+                                entryMenu = selectedGroup?.entryMenu,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (entries.isEmpty()) {
+                            Text(
+                                text = if (selectedIndex == RECENT) {
+                                    stringResource(Res.string.composer_emoji_recent_empty)
+                                } else {
+                                    selectedGroup?.emptyText ?: emptyGroupText
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.align(Alignment.Center).padding(horizontal = Spacing.xl),
+                            )
+                        }
+                        BackspaceKey(onClick = onBackspace, modifier = Modifier.align(Alignment.BottomEnd).size(width = cell, height = rowHeight))
                     }
-                    BackspaceKey(onClick = onBackspace, modifier = Modifier.align(Alignment.BottomEnd).size(cell))
                 }
             }
         }
@@ -334,7 +350,7 @@ private fun EmojiGrid(
     columns: Int,
     onSelect: (EmojiEntry) -> Unit,
     stickerImage: @Composable (EmojiEntry.Sticker, String?, Modifier) -> Unit,
-    bottomClearance: Dp,
+    rowHeight: Dp,
     leadingCell: (@Composable (Modifier) -> Unit)?,
     entryMenu: (@Composable ColumnScope.(EmojiEntry, () -> Unit) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -342,15 +358,15 @@ private fun EmojiGrid(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = bottomClearance),
+        contentPadding = PaddingValues(bottom = rowHeight + CELL_GAP),
         horizontalArrangement = Arrangement.spacedBy(CELL_GAP),
         verticalArrangement = Arrangement.spacedBy(CELL_GAP),
     ) {
         if (leadingCell != null) {
-            item(key = LEADING_KEY) { leadingCell(Modifier.aspectRatio(1f)) }
+            item(key = LEADING_KEY) { leadingCell(Modifier.height(rowHeight)) }
         }
         items(entries, key = { it.insertion }) { entry ->
-            EmojiCell(entry = entry, onClick = { onSelect(entry) }, stickerImage = stickerImage, menu = entryMenu)
+            EmojiCell(entry = entry, onClick = { onSelect(entry) }, stickerImage = stickerImage, menu = entryMenu, modifier = Modifier.height(rowHeight))
         }
     }
 }
@@ -370,7 +386,6 @@ private fun EmojiCell(
     var menuOpen by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
-            .aspectRatio(1f)
             .clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(
@@ -384,8 +399,8 @@ private fun EmojiCell(
         contentAlignment = Alignment.Center,
     ) {
         when (entry) {
-            is EmojiEntry.Unicode -> Text(entry.character, fontSize = 24.sp)
-            is EmojiEntry.Sticker -> stickerImage(entry, null, Modifier.size(STICKER_SIZE))
+            is EmojiEntry.Unicode -> Text(entry.character, fontSize = 28.sp)
+            is EmojiEntry.Sticker -> stickerImage(entry, null, Modifier.fillMaxSize().padding(8.dp))
         }
         if (menu != null) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -423,16 +438,15 @@ private fun BackspaceKey(
     }
 }
 
-private const val COLUMNS = 6
+private const val COLUMNS = 5
 private const val RECENT = -1
 private const val RECENT_KEY = "recent"
 private const val LEADING_KEY = "\u0000leading"
 
-/** Every sticker ever inserted is not a useful tab; three rows of the grid is. */
-private const val RECENT_LIMIT = 18
+private const val VISIBLE_ROWS = 4
+private const val RECENT_LIMIT = COLUMNS * VISIBLE_ROWS
 private val CELL_GAP = 6.dp
-private const val VISIBLE_ROWS = 3
 
 /** Past this a wide sheet gets another column instead of bigger cells. */
-private val MAX_CELL = 64.dp
-private val STICKER_SIZE = 36.dp
+private val MAX_CELL = 80.dp
+private val MAX_ROW_HEIGHT = 62.dp

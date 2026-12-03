@@ -87,7 +87,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import io.github.plaza.core.richtext.InlineNode
@@ -111,10 +110,12 @@ import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.naturalSize
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
 import io.github.plaza.designsys.resources.richtext_action_open_in_browser
@@ -800,7 +801,7 @@ private fun BlockImage(
                 .imageClicks(node.url, onImageClick),
         ) {
             key(request) {
-                AsyncImage(
+                AnimatedAsyncImage(
                     model = request,
                     contentDescription = node.alt,
                     contentScale = ContentScale.FillWidth,
@@ -1497,24 +1498,20 @@ private fun InlineText(
                                     // sticker sits in the 20sp fallback box, and a request sized to
                                     // that box would come back 20sp wide — natural-size mode would
                                     // record *that* as the sticker's natural size and never grow.
-                                    // Stickers are 90px at most, so keeping them whole costs
-                                    // nothing, and it means one cached bitmap per sticker rather
-                                    // than one per slider position.
+                                    // Keep the request independent of the slider. The decoder
+                                    // can bound animated pixels while retaining source dimensions.
                                     .size(CoilSize.ORIGINAL)
                                     .build()
                             }
-                        AsyncImage(
+                        AnimatedAsyncImage(
                             model = request,
                             // Sticker markup often has no alt text, and an image with no
                             // content description is silent to a screen reader.
                             contentDescription =
                             sticker.alt ?: stringResource(Res.string.richtext_sticker_description),
                             onSuccess = { state ->
-                                StickerSizeCache.record(
-                                    url = sticker.url,
-                                    width = state.result.image.width,
-                                    height = state.result.image.height,
-                                )
+                                val natural = state.result.image.naturalSize
+                                StickerSizeCache.record(sticker.url, natural.width, natural.height)
                             },
                             onError = { error ->
                                 failure = if (error.result.throwable is ImagesDeferredException) {
