@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -70,7 +71,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -129,6 +129,8 @@ import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.arm
+import io.github.nodyssey.ui.common.boardFamilyColors
+import io.github.nodyssey.ui.common.boardFamilyOf
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
@@ -1060,7 +1062,7 @@ private fun BoardFeed(
                         val prevPinned = index > 0 && posts.peek(index - 1)?.summary?.isPinned == true
                         val nextPinned = index + 1 < posts.itemCount && posts.peek(index + 1)?.summary?.isPinned == true
                         val groupFirst = index == 0 || prevPinned
-                        val groupLast = index == posts.itemCount - 1
+                        val groupLast = index == posts.itemCount - 1 || nextPinned
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
                         // undo the stable indices placeholders were turned on for.
@@ -1070,7 +1072,10 @@ private fun BoardFeed(
                             else -> {
                                 val rowModifier =
                                     if (compact && post.summary.isPinned) {
-                                        Modifier.padding(bottom = if (nextPinned) Spacing.xs else LayerCardGap)
+                                        Modifier.padding(
+                                            top = if (index > 0 && !prevPinned) LayerCardGap else 0.dp,
+                                            bottom = if (nextPinned) Spacing.xs else LayerCardGap,
+                                        )
                                     } else {
                                         Modifier
                                     }
@@ -1845,14 +1850,9 @@ private val PostCardPadding = PaddingValues(start = 14.dp, end = 14.dp, top = Sp
 private val PostCardLineGap = 6.dp
 
 /**
- * Compact density's inset grouped row: sits inside the same 16dp rounded card language as settings
- * and history ([groupSlice]) with an inset hairline between posts so 1-line and 2-line titles flow
- * smoothly without jarring standalone card height jumps.
- *
- * Uses a calmer Medium title weight and optical start hanging for leading full-width CJK brackets
- * (`【`, `（`, `「`, `《`, …) so bracketed prefixes line up visually with plain titles, wrapped
- * continuation lines and the 16dp mini avatar below. Omits the last commenter's name on purpose so
- * every remaining field stays legible on a 360dp phone.
+ * Compact density's inset rounded pill inside the [groupSlice] card, with a 16dp avatar and a
+ * dotted board marker. Leading full-width brackets hang optically; the view count and last
+ * commenter are left to standard density.
  */
 @Composable
 private fun CompactPostRow(
@@ -1896,8 +1896,8 @@ private fun CompactPostRow(
     ) {
         Surface(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RectangleShape,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            shape = RoundedCornerShape(10.dp),
             color = overlayColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -1942,7 +1942,7 @@ private fun CompactPostRow(
                                 .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
                         )
                         UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
-                        BoardTag(
+                        CompactBoardDot(
                             title = summary.categoryTitle,
                             slug = summary.categorySlug,
                             modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadBoard(summary.postId, THREAD_ORIGIN_FEED) },
@@ -1950,13 +1950,6 @@ private fun CompactPostRow(
                     }
                     PostBadges(summary, showAward = showAwardBadge)
                     PostReplyStat(post)
-                    summary.viewCount?.let {
-                        MetaStat(
-                            icon = PlazaIcons.Visibility,
-                            value = compactCount(it),
-                            contentDescription = stringResource(Res.string.post_view_count, it),
-                        )
-                    }
                     summary.lastActiveText?.let { time ->
                         MetaText(
                             text = TimeFormat.withoutAgo(time),
@@ -1970,18 +1963,40 @@ private fun CompactPostRow(
     }
 }
 
+@Composable
+private fun CompactBoardDot(
+    title: String?,
+    slug: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (title.isNullOrBlank()) return
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(boardFamilyColors(boardFamilyOf(slug, title)).accent),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private val CompactRowHorizontalPadding = 14.dp
 private val CompactPinnedShape = RoundedCornerShape(12.dp)
-private val CompactPostRowPadding =
-    PaddingValues(
-        start = CompactRowHorizontalPadding,
-        end = CompactRowHorizontalPadding,
-        top = 10.dp,
-        bottom = 9.dp,
-    )
-private val CompactPostRowLineGap = 6.dp
+private val CompactPostRowPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 6.dp)
+private val CompactPostRowLineGap = 5.dp
 private val CompactCardAvatarSize = 16.dp
-private const val COMPACT_TITLE_LINE_HEIGHT_SP = 21f
+private const val COMPACT_TITLE_LINE_HEIGHT_SP = 20f
 
 /**
  * A pinned notice: one line on a tonal strip, above the cards rather than among them.
@@ -2003,13 +2018,13 @@ private fun PinnedRow(
         shape = if (compact) CompactPinnedShape else MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth().heightIn(min = if (compact) 32.dp else 36.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = if (compact) 30.dp else 36.dp),
     ) {
         Row(
             modifier =
             Modifier.padding(
                 horizontal = Spacing.md,
-                vertical = if (compact) 6.dp else Spacing.sm,
+                vertical = if (compact) 5.dp else Spacing.sm,
             ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -2120,7 +2135,12 @@ internal fun FeedRowPlaceholder(
                     first = groupFirst,
                     last = groupLast,
                     dividerInset = CompactRowHorizontalPadding,
-                ).padding(CompactPostRowPadding),
+                ).padding(
+                    start = CompactRowHorizontalPadding,
+                    end = CompactRowHorizontalPadding,
+                    top = 9.dp,
+                    bottom = 8.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(CompactPostRowLineGap),
         ) {
             Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {

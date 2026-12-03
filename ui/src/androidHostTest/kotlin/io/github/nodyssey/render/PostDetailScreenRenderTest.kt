@@ -111,6 +111,14 @@ class PostDetailScreenRenderTest {
     }
 
     @Test
+    fun `compact replies at the largest reading size`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT, fontScale = 1.5f) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+
+        composeRule.onRoot().captureRender("post-detail-compact-replies-large-text")
+    }
+
+    @Test
     fun `the thread in dark`() {
         composeRule.setContent { Screen(darkTheme = true) }
 

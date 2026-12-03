@@ -97,8 +97,7 @@ internal fun Char.isLeadingFullWidthPunctuation(): Boolean =
         this == '『' ||
         this == '《' ||
         this == '〈' ||
-        this == '〔' ||
-        this == '“'
+        this == '〔'
 
 /**
  * Computes the optical hang amount for [text] under [style], or [TextUnit.Unspecified] when the

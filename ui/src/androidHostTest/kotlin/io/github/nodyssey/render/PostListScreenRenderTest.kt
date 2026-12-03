@@ -78,9 +78,10 @@ class PostListScreenRenderTest {
         darkTheme: Boolean,
         pureWhite: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
+        fontScale: Float = 1f,
         posts: List<FeedPost> = FEED,
     ) {
-        PlazaTheme(darkTheme = darkTheme, pureWhite = pureWhite) {
+        PlazaTheme(darkTheme = darkTheme, fontScale = fontScale, pureWhite = pureWhite) {
             CompositionLocalProvider(LocalDisplayDensity provides density) {
                 Feed(posts = posts)
             }
@@ -277,6 +278,15 @@ class PostListScreenRenderTest {
         composeRule.setContent { GlassShell(darkTheme = false, density = DisplayDensity.COMPACT, posts = COMPACT_FEED) }
 
         composeRule.onRoot().captureRender("post-list-compact-pure-white-glass")
+    }
+
+    @Test
+    fun `compact feed at the largest reading size`() {
+        composeRule.setContent {
+            Screen(darkTheme = false, density = DisplayDensity.COMPACT, fontScale = 1.5f, posts = COMPACT_FEED)
+        }
+
+        composeRule.onRoot().captureRender("post-list-compact-large-text")
     }
 
     @Test

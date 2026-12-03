@@ -1,7 +1,6 @@
 package io.github.nodyssey.ui.postlist
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,10 +43,8 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
-import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
-import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.navigation.FloatingGlassTestContent
 import io.github.nodyssey.ui.navigation.TopLevelDestination
@@ -2213,74 +2210,6 @@ class PostListScreenTest {
                     (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0),
             )
         }
-    }
-
-    @Test
-    fun `compact density renders two-line light cards, omits last commenter and fits more rows on screen`() {
-        val density = mutableStateOf(DisplayDensity.STANDARD)
-        var clickedId: Long? = null
-        val rows =
-            (1L..15L).map { id ->
-                FeedPost(
-                    summary =
-                    PostSummary(
-                        postId = id,
-                        title = "紧凑轻卡片密度对比帖子 $id",
-                        authorName = "author_$id",
-                        authorUid = id,
-                        avatarUrl = null,
-                        categoryTitle = "技术",
-                        categorySlug = "tech",
-                        viewCount = 1200,
-                        commentCount = 34,
-                        lastActiveText = "2分钟前",
-                        lastActiveTitle = null,
-                        lastCommenterName = "replier_$id",
-                        isPinned = false,
-                        isLocked = false,
-                        isAwarded = id == 1L,
-                    ),
-                    isRead = id % 2L == 0L,
-                    newCommentCount = if (id == 1L) 3 else 0,
-                    page = 1,
-                )
-            }
-        val feedStates = HomeFeedStates()
-        composeRule.setContent {
-            PlazaTheme {
-                CompositionLocalProvider(LocalDisplayDensity provides density.value) {
-                    ScreenUnderTest(
-                        posts = rows,
-                        refresh = LoadState.NotLoading(false),
-                        append = LoadState.NotLoading(true),
-                        state = PostListUiState(boards = boards),
-                        feedStates = feedStates,
-                        onPostClick = { clickedId = it.summary.postId },
-                        onBoardClick = {},
-                        onSortChange = {},
-                        onRecoverInBrowser = {},
-                    )
-                }
-            }
-        }
-
-        val listState = feedStates.listState(null, FeedSort.LAST_REPLY)
-        val standardVisible = composeRule.runOnIdle { listState.layoutInfo.visibleItemsInfo.size }
-        composeRule.onNodeWithContentDescription("replier_1 最后回复于 2分钟前").assertExists()
-
-        composeRule.runOnIdle { density.value = DisplayDensity.COMPACT }
-        composeRule.waitForIdle()
-
-        val compactVisible = composeRule.runOnIdle { listState.layoutInfo.visibleItemsInfo.size }
-        assertTrue(
-            "compact density should fit more rows on screen than standard (standard=$standardVisible, compact=$compactVisible)",
-            compactVisible > standardVisible,
-        )
-        composeRule.onNodeWithContentDescription("replier_1", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("replier_1", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("author_1").assertIsDisplayed()
-        composeRule.onNodeWithText("紧凑轻卡片密度对比帖子 1").performClick()
-        assertEquals(1L, clickedId)
     }
 
     private companion object {

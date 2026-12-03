@@ -1963,10 +1963,11 @@ private fun ThreadHeader(
     onOpenOriginalPost: (() -> Unit)? = null,
     onTitlePlaced: (LayoutCoordinates) -> Unit = {},
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     Column(
         modifier =
         modifier.then(if (onOpenOriginalPost != null) Modifier.clickable(onClick = onOpenOriginalPost) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else Spacing.sm),
     ) {
         val category = body?.categoryTitle ?: preview?.categoryTitle
         // The row that opened this thread names its own key namespace; see THREAD_ORIGIN_*.
@@ -2037,6 +2038,7 @@ private fun ThreadAuthorRow(
     authorName: String,
     modifier: Modifier = Modifier,
     avatarSize: Dp = ThreadAvatarSize,
+    gap: Dp = Spacing.md,
     /** 原版 keeps the site's squircle; the 1.3.4 layouts round the opening post's avatar. */
     avatarShape: Shape = CircleShape,
     /** Put on the avatar and the name only — the badges, note and time beside them are not a way in. */
@@ -2051,7 +2053,7 @@ private fun ThreadAuthorRow(
         // would tie where it lands to how tall that text measures — which changes the moment badges
         // arrive with the thread, under an avatar still settling out of its flight.
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         modifier = modifier,
     ) {
         UserAvatar(
@@ -2212,6 +2214,8 @@ private fun ThreadOpeningPost(
                     avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
                     authorName = body?.authorName ?: preview?.authorName.orEmpty(),
                     modifier = Modifier.weight(1f),
+                    avatarSize = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
+                    gap = if (compact) 8.dp else Spacing.md,
                     identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
                     accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
                     badges = {
@@ -2461,7 +2465,7 @@ private val CompactThreadContentInset = 14.dp
 
 private val ThreadAvatarSize = 32.dp
 
-private val CompactThreadAvatarSize = 28.dp
+private val CompactThreadAvatarSize = 24.dp
 
 /**
  * The official build's reply size: `bodyMedium` stepped down to 14/22, one step under the opening
@@ -2630,23 +2634,23 @@ private fun CommentRow(
         bottomPadding = if (compact) Spacing.xs else 0.dp,
         showDivider = showDivider,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else Spacing.md),
-        ) {
-            UserAvatar(
-                url = comment.avatarUrl,
-                name = comment.authorName,
-                size = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
-                shape = CircleShape,
-                modifier = Modifier
-                    .authorClickable(comment.authorUid, onAuthorClick)
-                    // The name beside it is the same way in, and the one a screen reader is told about.
-                    .clearAndSetSemantics {},
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                UserAvatar(
+                    url = comment.avatarUrl,
+                    name = comment.authorName,
+                    size = CompactThreadAvatarSize,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .authorClickable(comment.authorUid, onAuthorClick)
+                        .clearAndSetSemantics {},
+                )
                 FlowRow(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
@@ -2661,10 +2665,47 @@ private fun CommentRow(
                     if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
                     FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
                     UserNoteTag(comment.authorUid)
+                    FloorTimeLine(comment)
                 }
-                FloorTimeLine(comment)
+                FloorLabel(comment)
             }
-            FloorLabel(comment)
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                UserAvatar(
+                    url = comment.avatarUrl,
+                    name = comment.authorName,
+                    size = ThreadAvatarSize,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .authorClickable(comment.authorUid, onAuthorClick)
+                        // The name beside it is the same way in, and the one a screen reader is told about.
+                        .clearAndSetSemantics {},
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = comment.authorName,
+                            style = floorNameStyle(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.authorClickable(comment.authorUid, onAuthorClick),
+                        )
+                        if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
+                        FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
+                        UserNoteTag(comment.authorUid)
+                    }
+                    FloorTimeLine(comment)
+                }
+                FloorLabel(comment)
+            }
         }
         ReportOriginFloor(comment.floor) {
             ImageActionsFrom(comment.authorName, comment.floor) {
@@ -2912,7 +2953,7 @@ private fun FloorRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = inset, end = inset, top = topPad, bottom = bottomPad),
-            verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm else Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else Spacing.md),
             content = content,
         )
         if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = inset))
