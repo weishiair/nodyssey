@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,6 +79,7 @@ import io.github.nodyssey.ui.resources.viewer_saved
 import io.github.nodyssey.ui.resources.viewer_zoom_hint
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.imageLoadFailureText
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
@@ -100,7 +102,8 @@ fun ImageViewerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenBrowser: (String) -> Unit = {},
-    saveOutcome: SaveOutcome? = null,
+    saveResult: ImageSaveResult? = null,
+    onSaveResultShown: (ImageSaveResult) -> Unit = {},
     onSave: (String) -> Unit = {},
 ) {
     if (urls.isEmpty()) {
@@ -113,14 +116,21 @@ fun ImageViewerScreen(
     var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
     var canPage by remember(pagerState.currentPage) { mutableStateOf(true) }
 
-    val notice =
-        when (saveOutcome) {
-            null -> null
-            SaveOutcome.SAVED -> stringResource(Res.string.viewer_saved)
-            SaveOutcome.UNSUPPORTED_OS -> stringResource(Res.string.viewer_save_unsupported)
-            SaveOutcome.PERMISSION_DENIED -> stringResource(Res.string.viewer_save_no_permission)
-            SaveOutcome.FAILED -> stringResource(Res.string.viewer_save_failed)
+    val snackbarHostState = remember { SnackbarHostState() }
+    if (saveResult != null) {
+        val message = stringResource(
+            when (saveResult.outcome) {
+                SaveOutcome.SAVED -> Res.string.viewer_saved
+                SaveOutcome.UNSUPPORTED_OS -> Res.string.viewer_save_unsupported
+                SaveOutcome.PERMISSION_DENIED -> Res.string.viewer_save_no_permission
+                SaveOutcome.FAILED -> Res.string.viewer_save_failed
+            },
+        )
+        LaunchedEffect(saveResult, message) {
+            snackbarHostState.showSnackbar(message)
+            onSaveResultShown(saveResult)
         }
+    }
 
     Column(
         modifier = modifier
@@ -137,23 +147,29 @@ fun ImageViewerScreen(
             onOpenBrowser = { onOpenBrowser(urls[pagerState.currentPage]) },
         )
 
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = canPage,
-            modifier = Modifier.fillMaxWidth().weight(1f),
-        ) { page ->
-            key(urls[page]) {
-                ZoomableImage(
-                    url = urls[page],
-                    isCurrentPage = page == pagerState.currentPage,
-                    zoomState = rememberViewerZoomState(),
-                    onDismiss = onClose,
-                    onGesturesChanged = { dismissByDrag, pageBySwipe ->
-                        canDismissByDrag = dismissByDrag
-                        canPage = pageBySwipe
-                    },
-                )
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = canPage,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                key(urls[page]) {
+                    ZoomableImage(
+                        url = urls[page],
+                        isCurrentPage = page == pagerState.currentPage,
+                        zoomState = rememberViewerZoomState(),
+                        onDismiss = onClose,
+                        onGesturesChanged = { dismissByDrag, pageBySwipe ->
+                            canDismissByDrag = dismissByDrag
+                            canPage = pageBySwipe
+                        },
+                    )
+                }
             }
+            PlazaSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         Column(
@@ -166,7 +182,7 @@ fun ImageViewerScreen(
             if (urls.size > 1) PageDots(count = urls.size, current = pagerState.currentPage)
             val hint = if (canDismissByDrag) Res.string.viewer_gesture_hint else Res.string.viewer_zoom_hint
             Text(
-                text = notice ?: stringResource(hint),
+                text = stringResource(hint),
                 style = MaterialTheme.typography.labelMedium,
                 color = VIEWER_SECONDARY_CONTENT,
                 textAlign = TextAlign.Center,

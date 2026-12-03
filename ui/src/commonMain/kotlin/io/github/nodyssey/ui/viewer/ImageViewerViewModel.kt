@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** Each completed write has its own result, even when consecutive outcomes match. */
+class ImageSaveResult(val outcome: SaveOutcome)
+
 /**
  * Owns the gallery-save side effect so it outlives the composition: launched from the screen's own
  * scope, a rotation mid-write cancelled the download and dropped the outcome the user was owed.
@@ -18,15 +21,18 @@ class ImageViewerViewModel(
     private val saver: ImageGallerySaver,
 ) : ViewModel() {
 
-    private val _saveOutcome = MutableStateFlow<SaveOutcome?>(null)
+    private val _saveResult = MutableStateFlow<ImageSaveResult?>(null)
 
-    /** Null until a save has run; then the latest save's outcome, for the screen to word. */
-    val saveOutcome: StateFlow<SaveOutcome?> = _saveOutcome.asStateFlow()
+    val saveResult: StateFlow<ImageSaveResult?> = _saveResult.asStateFlow()
 
     fun save(url: String) {
         viewModelScope.launch {
-            _saveOutcome.value = saver.save(url)
+            _saveResult.value = ImageSaveResult(saver.save(url))
         }
+    }
+
+    fun consumeSaveResult(result: ImageSaveResult) {
+        _saveResult.compareAndSet(result, null)
     }
 
     companion object {
