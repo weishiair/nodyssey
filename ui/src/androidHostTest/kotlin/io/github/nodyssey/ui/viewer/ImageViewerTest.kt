@@ -6,8 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -19,6 +25,7 @@ import coil3.annotation.DelicateCoilApi
 import com.github.panpf.zoomimage.CoilZoomState
 import io.github.plaza.designsys.image.StoredImageInterceptor
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,6 +96,122 @@ class ImageViewerTest {
         composeRule.runOnIdle { assertTrue(dismissed) }
     }
 
+    @Test
+    fun `long pressing the image opens the action sheet and saves the current url`() {
+        val url = "https://example.test/photo.jpg"
+        val saved = mutableListOf<String>()
+        installTestImageLoader(imageHeight = 640)
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    onSave = { saved += it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onRoot().performTouchInput { longClick(center) }
+        composeRule.waitUntil("action sheet save row", timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            runCatching { composeRule.onNodeWithText("保存到相册").assertIsDisplayed() }.isSuccess
+        }
+        composeRule.onNodeWithText("保存到相册").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(url), saved)
+        composeRule.onNodeWithText("保存到相册").assertDoesNotExist()
+    }
+
+    @Test
+    fun `save notice shows transiently without replacing the bottom hint and auto-dismisses`() {
+        val url = "https://example.test/photo.jpg"
+        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    saveEvents = events,
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        assertTrue(events.tryEmit(SaveOutcome.SAVED))
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
+        composeRule.onNodeWithText("双击放大 · 长按更多 · 下拉关闭").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(SAVED_NOTICE_DURATION_MS + 500)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("已保存到相册").assertDoesNotExist()
+        composeRule.onNodeWithText("双击放大 · 长按更多 · 下拉关闭").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a newer save outcome replaces the currently shown notice immediately`() {
+        val url = "https://example.test/photo.jpg"
+        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    saveEvents = events,
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        assertTrue(events.tryEmit(SaveOutcome.SAVED))
+        composeRule.mainClock.advanceTimeBy(150)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
+
+        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("已保存到相册").assertDoesNotExist()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+    }
+
+    @Test
+    fun `top bar save button is disabled while the current image is saving`() {
+        val url = "https://example.test/photo.jpg"
+        var saveClicks = 0
+        installTestImageLoader(imageHeight = 640)
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    savingUrls = setOf(url),
+                    onSave = { saveClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("保存").assertIsNotEnabled()
+        assertEquals(0, saveClicks)
+    }
+
     private fun waitForImageState(description: String, condition: () -> Boolean) {
         composeRule.waitUntil(description, timeoutMillis = 10_000) {
             // Coil and ZoomImage post results and delayed work to the Android main looper.
@@ -97,7 +220,7 @@ class ImageViewerTest {
         }
     }
 
-    private fun setContent(imageHeight: Int) {
+    private fun installTestImageLoader(imageHeight: Int) {
         val bytes = ByteArrayOutputStream().use { output ->
             val bitmap = Bitmap.createBitmap(640, imageHeight, Bitmap.Config.ARGB_8888)
             try {
@@ -113,6 +236,10 @@ class ImageViewerTest {
                 .components { add(StoredImageInterceptor { bytes }) }
                 .build(),
         )
+    }
+
+    private fun setContent(imageHeight: Int) {
+        installTestImageLoader(imageHeight)
         composeRule.setContent {
             PlazaTheme {
                 Box(Modifier.fillMaxSize()) {

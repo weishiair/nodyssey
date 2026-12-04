@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -44,6 +46,7 @@ import io.github.nodyssey.data.sticker.stickerNameFromUrl
 import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.action_share
 import io.github.nodyssey.ui.resources.sticker_added
 import io.github.nodyssey.ui.resources.sticker_added_none
 import io.github.nodyssey.ui.resources.sticker_image_add
@@ -55,11 +58,7 @@ import io.github.nodyssey.ui.resources.sticker_image_of
 import io.github.nodyssey.ui.resources.sticker_image_open
 import io.github.nodyssey.ui.resources.sticker_image_save
 import io.github.nodyssey.ui.resources.sticker_undo
-import io.github.nodyssey.ui.resources.viewer_save_failed
-import io.github.nodyssey.ui.resources.viewer_save_no_permission
-import io.github.nodyssey.ui.resources.viewer_save_unsupported
-import io.github.nodyssey.ui.resources.viewer_saved
-import io.github.nodyssey.ui.viewer.SaveOutcome
+import io.github.nodyssey.ui.viewer.messageRes
 import io.github.nodyssey.ui.viewer.rememberImageGallerySaver
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.designsys.component.GroupCard
@@ -116,14 +115,21 @@ class ImageActionsState {
 fun rememberImageActionsState(): ImageActionsState = remember { ImageActionsState() }
 
 /**
- * 1a: what a long press on a picture in a post offers — 添加到我的表情 first, then the three things
- * anyone does with a picture. Outcomes go to [snackbarHostState], the adding one with its undo.
+ * 1a: what a long press on a picture offers — 添加到我的表情 first, then saving, sharing, copying
+ * and opening in the browser. Outcomes go to [snackbarHostState], the adding one with its undo.
+ *
+ * Callers that already own a gallery-save pipeline (such as the full-screen viewer's ViewModel)
+ * supply [onSave] and [savingUrls] so the sheet shares the same in-flight guard and lifecycle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImageActionsSheet(
     state: ImageActionsState,
     snackbarHostState: SnackbarHostState,
+    onSave: ((String) -> Unit)? = null,
+    savingUrls: Set<String> = emptySet(),
+    onShare: ((String) -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
 ) {
     // Above the early return, so they belong to the screen hosting the sheet rather than to the sheet:
     // every action closes the sheet first, and a scope remembered past the return would leave the
@@ -243,20 +249,30 @@ fun ImageActionsSheet(
                     title = stringResource(Res.string.sticker_image_save),
                     icon = PlazaIcons.Download,
                     first = true,
+                    enabled = request.url !in savingUrls,
                     showChevron = false,
                     onClick = {
                         dismiss()
-                        scope.launch {
-                            val message = when (saver.save(request.url)) {
-                                SaveOutcome.SAVED -> Res.string.viewer_saved
-                                SaveOutcome.UNSUPPORTED_OS -> Res.string.viewer_save_unsupported
-                                SaveOutcome.PERMISSION_DENIED -> Res.string.viewer_save_no_permission
-                                SaveOutcome.FAILED -> Res.string.viewer_save_failed
+                        if (onSave != null) {
+                            onSave(request.url)
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(getString(saver.save(request.url).messageRes()))
                             }
-                            snackbarHostState.showSnackbar(getString(message))
                         }
                     },
                 )
+                if (onShare != null) {
+                    GroupedRow(
+                        title = stringResource(Res.string.action_share),
+                        icon = Icons.Default.Share,
+                        showChevron = false,
+                        onClick = {
+                            dismiss()
+                            onShare(request.url)
+                        },
+                    )
+                }
                 GroupedRow(
                     title = stringResource(Res.string.sticker_image_copy),
                     icon = PlazaIcons.Link,
@@ -273,7 +289,11 @@ fun ImageActionsSheet(
                     showChevron = false,
                     onClick = {
                         dismiss()
-                        runCatching { uriHandler.openUri(request.url) }
+                        if (onOpenBrowser != null) {
+                            onOpenBrowser(request.url)
+                        } else {
+                            runCatching { uriHandler.openUri(request.url) }
+                        }
                     },
                 )
             }
