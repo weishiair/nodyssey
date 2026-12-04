@@ -408,6 +408,83 @@ class ImageViewerTest {
         composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
     }
 
+    @Test
+    fun `save failure arriving while the action sheet is open appears after the sheet closes`() {
+        val url = "https://example.test/photo.jpg"
+        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    onOpenBrowser = {},
+                    saveEvents = events,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 1_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+
+        composeRule.onNodeWithText("在浏览器打开").performClick()
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+    }
+
+    @Test
+    fun `an already visible save failure notice does not expire while covered by the action sheet`() {
+        val url = "https://example.test/photo.jpg"
+        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                    onOpenBrowser = {},
+                    saveEvents = events,
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 1_000L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("在浏览器打开").performClick()
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+    }
+
     private fun waitForImageState(description: String, condition: () -> Boolean) {
         composeRule.waitUntil(description, timeoutMillis = 10_000) {
             // Coil and ZoomImage post results and delayed work to the Android main looper.

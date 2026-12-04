@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +108,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
@@ -140,8 +142,11 @@ fun ImageViewerScreen(
     val currentUrl = urls[pagerState.currentPage]
 
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(saveEvents) {
+    LaunchedEffect(saveEvents, imageActions) {
         saveEvents.collectLatest { outcome ->
+            // Wait until the modal action sheet closes before showing the notice so a save result
+            // (especially a failure) is neither hidden behind the sheet nor announced out of view.
+            snapshotFlow { imageActions.request == null }.first { it }
             // Leave interactive notices (e.g. "添加到我的表情" with its 撤销 button) intact so
             // a finishing download does not strip away the undo affordance; only replace passive
             // notices so consecutive saves refresh promptly.
@@ -205,6 +210,7 @@ fun ImageViewerScreen(
             }
             ViewerNoticeHost(
                 hostState = snackbarHostState,
+                paused = imageActions.request != null,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -249,6 +255,7 @@ private data class ViewerNoticeVisuals(
 @Composable
 private fun ViewerNoticeHost(
     hostState: SnackbarHostState,
+    paused: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val currentData = hostState.currentSnackbarData
@@ -256,8 +263,10 @@ private fun ViewerNoticeHost(
     // SnackbarHost's shortest built-in timeout is 4s (SnackbarDuration.Short), which leaves a
     // simple save confirmation lingering over the picture. ViewerNoticeVisuals uses Indefinite so
     // this effect dismisses it after its shorter duration while still honouring AccessibilityManager;
-    // remove once Material exposes a shorter duration or configurable timeout on SnackbarHost.
-    LaunchedEffect(currentData) {
+    // pause the countdown while the action sheet covers the bottom edge so an already-shown notice
+    // cannot expire unseen behind the modal. Remove once Material exposes a configurable timeout.
+    LaunchedEffect(currentData, paused) {
+        if (paused) return@LaunchedEffect
         val visuals = currentData?.visuals as? ViewerNoticeVisuals ?: return@LaunchedEffect
         val timeout = accessibilityManager?.calculateRecommendedTimeoutMillis(
             originalTimeoutMillis = visuals.displayDurationMillis,
