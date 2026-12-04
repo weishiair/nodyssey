@@ -192,6 +192,7 @@ import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.brotli.BrotliInterceptor
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -528,6 +529,9 @@ class DefaultAppContainer(
             // A *network* interceptor, because it is about a hop the application layer never sees:
             // the `Referer` stamped above must not follow a redirect off the host it was addressed
             // to, or an image host that 302s to a CDN with hotlink protection refuses every image.
+            // Last of the application interceptors, so [postResponseDiagnostics] above it samples the
+            // decoded page: Cloudflare compresses HTML with Brotli for any client that asks.
+            .addInterceptor(BrotliInterceptor)
             .addNetworkInterceptor(CrossOriginRefererInterceptor())
             .build().let(::ownClient)
     }
