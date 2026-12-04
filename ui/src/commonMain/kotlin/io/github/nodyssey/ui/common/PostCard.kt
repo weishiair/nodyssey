@@ -17,8 +17,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,38 +55,25 @@ val LocalDisplayDensity = staticCompositionLocalOf { DisplayDensity.STANDARD }
 internal fun postCardTitleStyle(
     sizeSp: Float = 15f,
     lineHeightSp: Float = 22f,
-    trimFirstLineTop: Boolean = false,
 ): TextStyle {
     val base = MaterialTheme.typography.titleMedium
     val scale = sizeSp / TITLE_MEDIUM_SP
-    val scaled =
-        base.copy(
-            fontSize = base.fontSize * scale,
-            lineHeight = base.fontSize * scale * (lineHeightSp / sizeSp),
-        )
-    return if (trimFirstLineTop) {
-        scaled.copy(
-            lineHeightStyle =
-            LineHeightStyle(
-                alignment = LineHeightStyle.Alignment.Proportional,
-                trim = LineHeightStyle.Trim.FirstLineTop,
-            ),
-        )
-    } else {
-        scaled
-    }
+    return base.copy(
+        fontSize = base.fontSize * scale,
+        lineHeight = base.fontSize * scale * (lineHeightSp / sizeSp),
+    )
 }
 
 /** `titleMedium`'s own size, which [postCardTitleStyle] scales from. */
 private const val TITLE_MEDIUM_SP = 15f
 
-/** Half-width optical hang fraction for CJK opening punctuation in compact grouped rows. */
+/** How far a compact card's title is pulled start-ward when it opens on a full-width bracket. */
 private const val LEADING_PUNCTUATION_HANG_EM = 0.42f
 
 /**
  * Full-width CJK opening brackets and quotes whose glyph box begins with ~0.45em of empty space.
- * Pulling only the first line out by [LEADING_PUNCTUATION_HANG_EM] lines the visible stroke up with
- * plain-text rows, the row's own wrapped second line, and the avatar below.
+ * Pulling the title out by [LEADING_PUNCTUATION_HANG_EM] lines the visible stroke up with plain-text
+ * titles and with the avatar below.
  */
 internal fun Char.isLeadingFullWidthPunctuation(): Boolean =
     this == '【' ||
@@ -114,15 +99,9 @@ internal fun leadingPunctuationHang(
     }
 
 /**
- * Applies [TextIndent] on wrapped continuation lines to pair with [Modifier.hangFirstLineStart].
- */
-internal fun TextStyle.withLeadingPunctuationHang(hang: TextUnit): TextStyle =
-    if (hang.isSp) copy(textIndent = TextIndent(restLine = hang)) else this
-
-/**
- * Shifts a text block start-ward by [hang] while widening its measurement budget by the same amount,
- * so the first line's visible stroke aligns with `0dp`, wrapped continuation lines stay at `0dp`
- * via [withLeadingPunctuationHang], and the trailing wrap boundary stays flush with the card edge.
+ * Shifts a single-line title start-ward by [hang] while widening its measurement budget by the same
+ * amount, so its visible stroke starts at `0dp` and its ellipsis still lands flush with the card's
+ * end padding.
  */
 internal fun Modifier.hangFirstLineStart(hang: TextUnit): Modifier =
     if (!hang.isSp) {

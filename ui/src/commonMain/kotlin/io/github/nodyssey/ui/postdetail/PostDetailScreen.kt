@@ -250,7 +250,7 @@ import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
-import io.github.plaza.designsys.component.LayerCardShape
+import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
@@ -264,7 +264,6 @@ import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
-import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberPlatformHaptics
@@ -1222,8 +1221,6 @@ private fun Modifier.drawLeadingFloorAccent(color: Color): Modifier =
 private fun ReplySurface(
     cards: Boolean,
     highlighted: Boolean,
-    groupFirst: Boolean = true,
-    groupLast: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
@@ -1247,48 +1244,15 @@ private fun ReplySurface(
         label = "floorHighlightAccent",
     )
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val cardGutter = if (compact) LayerPageGutter else 12.dp
     val accentColor = scheme.primary
-    if (cards && compact) {
-        val overlayColor = if (containerColor == layers.card) Color.Transparent else containerColor
-        Box(
-            modifier =
-            Modifier
-                .padding(horizontal = LayerPageGutter)
-                .fillMaxWidth()
-                .groupSlice(
-                    layers = layers,
-                    first = groupFirst,
-                    last = groupLast,
-                    dividerInset = CompactThreadContentInset,
-                ),
-        ) {
-            Surface(
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (accentAlpha > 0.01f) {
-                            Modifier.drawLeadingFloorAccent(accentColor.copy(alpha = accentAlpha))
-                        } else {
-                            Modifier
-                        },
-                    ),
-                shape = RectangleShape,
-                color = overlayColor,
-                contentColor = scheme.onSurface,
-            ) {
-                content()
-            }
-        }
-        return
-    }
     Surface(
         modifier =
         Modifier
             .padding(
-                start = if (cards) 12.dp else 0.dp,
-                end = if (cards) 12.dp else 0.dp,
-                bottom = if (cards) 9.dp else 0.dp,
+                start = if (cards) cardGutter else 0.dp,
+                end = if (cards) cardGutter else 0.dp,
+                bottom = if (cards) (if (compact) LayerCardGap else 9.dp) else 0.dp,
             ).fillMaxWidth()
             .then(
                 if (!cards && accentAlpha > 0.01f) {
@@ -1812,15 +1776,9 @@ private fun ThreadList(
                     )
                 }
             } else {
-                val groupFirst = index == 0 || state.startsNewReplies(index)
-                val groupLast =
-                    index == state.comments.lastIndex ||
-                        (index + 1 < state.comments.size && state.startsNewReplies(index + 1))
                 ReplySurface(
                     cards = state.postReplyStyle == PostReplyStyle.CARDS,
                     highlighted = highlighted,
-                    groupFirst = groupFirst,
-                    groupLast = groupLast,
                 ) {
                     BlockAware(content = comment, revealed = state.showBlockedContent) {
                         CommentRow(
@@ -2148,29 +2106,14 @@ private fun ThreadOpeningPost(
     val opening = remember { OpeningCoordinates() }
 
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
-    val layers = LocalPlazaLayers.current
     val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
-    val backgroundColor = floorBackground(highlighted, layers.card)
-    val containerModifier =
-        when {
-            replyStyle == PostReplyStyle.FLAT ->
-                Modifier.background(backgroundColor)
-
-            compact ->
-                Modifier
-                    .padding(horizontal = LayerPageGutter)
-                    .groupSlice(layers = layers, first = true, last = true)
-                    .background(if (backgroundColor == layers.card) Color.Transparent else backgroundColor)
-
-            else ->
-                Modifier
-                    .padding(horizontal = 12.dp)
-                    .clip(LayerCardShape)
-                    .background(backgroundColor)
-        }
+    val cardGutter = if (compact) LayerPageGutter else 12.dp
 
     Column(
-        modifier = containerModifier
+        modifier = Modifier
+            .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else cardGutter)
+            .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
+            .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
@@ -2338,7 +2281,6 @@ private fun OriginalOpeningPost(
             .fillMaxWidth()
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
-        shape = LayerCardShape,
         containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
         contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),

@@ -70,7 +70,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -80,6 +79,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -140,7 +140,6 @@ import io.github.nodyssey.ui.common.labelRes
 import io.github.nodyssey.ui.common.leadingPunctuationHang
 import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
-import io.github.nodyssey.ui.common.readMarkDimsTitle
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
 import io.github.nodyssey.ui.common.refreshError
@@ -154,7 +153,6 @@ import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
 import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.common.webViewUrl
-import io.github.nodyssey.ui.common.withLeadingPunctuationHang
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_create_post
@@ -193,9 +191,10 @@ import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PrefetchAvatars
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
-import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -1053,47 +1052,28 @@ private fun BoardFeed(
                         top = Spacing.xs,
                         bottom = FeedBottomClearance + bottomInset,
                     ),
-                    verticalArrangement = if (compact) Arrangement.Top else Arrangement.spacedBy(LayerCardGap),
+                    verticalArrangement = Arrangement.spacedBy(LayerCardGap),
                 ) {
                     items(
                         count = posts.itemCount,
                         key = posts.itemKey { it.summary.postId },
                     ) { index ->
-                        val prevPinned = index > 0 && posts.peek(index - 1)?.summary?.isPinned == true
-                        val nextPinned = index + 1 < posts.itemCount && posts.peek(index + 1)?.summary?.isPinned == true
-                        val groupFirst = index == 0 || prevPinned
-                        val groupLast = index == posts.itemCount - 1 || nextPinned
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
                         // undo the stable indices placeholders were turned on for.
                         when (val post = posts[index]) {
-                            null -> FeedRowPlaceholder(groupFirst = groupFirst, groupLast = groupLast)
+                            null -> FeedRowPlaceholder()
 
-                            else -> {
-                                val rowModifier =
-                                    if (compact && post.summary.isPinned) {
-                                        Modifier.padding(
-                                            top = if (index > 0 && !prevPinned) LayerCardGap else 0.dp,
-                                            bottom = if (nextPinned) Spacing.xs else LayerCardGap,
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
+                            else ->
                                 PostRow(
                                     post = post,
                                     onClick = { onPostClick(post) },
-                                    modifier = rowModifier,
                                     sharedWithThread = sharedWithThread,
-                                    groupFirst = groupFirst,
-                                    groupLast = groupLast,
                                 )
-                            }
                         }
                     }
                     if (appendState is LoadState.Loading) {
-                        item(key = "append-spinner") {
-                            AppendSpinner(if (compact) Modifier.padding(top = Spacing.sm) else Modifier)
-                        }
+                        item(key = "append-spinner") { AppendSpinner() }
                     }
                 }
             }
@@ -1715,12 +1695,6 @@ internal fun PostRow(
      * moment is a state the shared-element machinery has no answer for.
      */
     sharedWithThread: Boolean = false,
-    /**
-     * Slice boundaries within compact density's inset grouped card ([groupSlice]). Ignored by
-     * standard density's standalone cards and pinned notices.
-     */
-    groupFirst: Boolean = true,
-    groupLast: Boolean = true,
 ) {
     val summary = post.summary
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
@@ -1735,8 +1709,6 @@ internal fun PostRow(
             modifier = modifier,
             showAwardBadge = showAwardBadge,
             sharedWithThread = sharedWithThread,
-            groupFirst = groupFirst,
-            groupLast = groupLast,
         )
         return
     }
@@ -1850,9 +1822,14 @@ private val PostCardPadding = PaddingValues(start = 14.dp, end = 14.dp, top = Sp
 private val PostCardLineGap = 6.dp
 
 /**
- * Compact density's inset rounded pill inside the [groupSlice] card, with a 16dp avatar and a
- * dotted board marker. Leading full-width brackets hang optically; the view count and last
- * commenter are left to standard density.
+ * 紧凑密度's card: the standard card itself — its shape, fill, 已读 tint, selection and gap — cut
+ * down to two lines so that every row on the page stands at the same height.
+ *
+ * Both lines are fixed rather than measured. The title keeps to one line, and the meta line is held
+ * at the height of the tallest thing it can carry (a 备注 pill), so neither a long title nor a note
+ * makes one card taller than its neighbours: a column of a dozen cards at two different heights
+ * read as noise, where the standard feed's three-line cards are far enough apart for it not to.
+ * The view count and the last commenter are left to standard density.
  */
 @Composable
 private fun CompactPostRow(
@@ -1861,105 +1838,89 @@ private fun CompactPostRow(
     modifier: Modifier = Modifier,
     showAwardBadge: Boolean = true,
     sharedWithThread: Boolean = false,
-    groupFirst: Boolean = true,
-    groupLast: Boolean = true,
 ) {
     val summary = post.summary
-    val layers = LocalPlazaLayers.current
-    val selected = LocalSelectedPostId.current == summary.postId
-    val readColor = readMarkCardColor(post.isRead)
-    val overlayColor =
-        when {
-            selected -> MaterialTheme.colorScheme.secondaryContainer
-            readColor != layers.card -> readColor
-            else -> Color.Transparent
-        }
-    val baseTitleStyle =
-        postCardTitleStyle(
-            sizeSp = 15f,
-            lineHeightSp = COMPACT_TITLE_LINE_HEIGHT_SP,
-            trimFirstLineTop = true,
-        )
-    val titleHang = leadingPunctuationHang(summary.title, baseTitleStyle)
-    val titleWeight = if (readMarkDimsTitle(post.isRead)) FontWeight.Normal else FontWeight.Medium
-
-    Box(
-        modifier =
-        modifier
-            .fillMaxWidth()
-            .groupSlice(
-                layers = layers,
-                first = groupFirst,
-                last = groupLast,
-                dividerInset = CompactRowHorizontalPadding,
-            ),
+    val titleStyle = compactPostTitleStyle()
+    val titleHang = leadingPunctuationHang(summary.title, titleStyle)
+    val (titleLine, metaLine) = compactPostCardLines()
+    LayerCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        containerColor = readMarkCardColor(post.isRead),
+        contentPadding = CompactPostCardPadding,
+        verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
+        selected = LocalSelectedPostId.current == summary.postId,
     ) {
-        Surface(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = overlayColor,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+        Box(Modifier.fillMaxWidth().height(titleLine), contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = summary.title,
+                style = titleStyle,
+                color = readMarkTitleColor(post.isRead),
+                fontWeight = readMarkTitleWeight(post.isRead),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                Modifier
+                    .hangFirstLineStart(titleHang)
+                    .thenIf(sharedWithThread) { Modifier.sharedThreadTitle(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(metaLine),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(CompactPostRowPadding),
-                verticalArrangement = Arrangement.spacedBy(CompactPostRowLineGap),
+            UserAvatar(
+                url = summary.avatarUrl,
+                name = summary.authorName,
+                size = CompactCardAvatarSize,
+                modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadAvatar(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = summary.title,
-                    style = baseTitleStyle.withLeadingPunctuationHang(titleHang),
-                    color = readMarkTitleColor(post.isRead),
-                    fontWeight = titleWeight,
-                    maxLines = 2,
+                    text = summary.authorName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =
                     Modifier
-                        .hangFirstLineStart(titleHang)
-                        .thenIf(sharedWithThread) { Modifier.sharedThreadTitle(summary.postId, THREAD_ORIGIN_FEED) },
+                        .weight(1f, fill = false)
+                        .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    UserAvatar(
-                        url = summary.avatarUrl,
-                        name = summary.authorName,
-                        size = CompactCardAvatarSize,
-                        modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadAvatar(summary.postId, THREAD_ORIGIN_FEED) },
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        MetaText(
-                            text = summary.authorName,
-                            singleLine = true,
-                            modifier =
-                            Modifier
-                                .weight(1f, fill = false)
-                                .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
-                        )
-                        UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
-                        CompactBoardDot(
-                            title = summary.categoryTitle,
-                            slug = summary.categorySlug,
-                            modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadBoard(summary.postId, THREAD_ORIGIN_FEED) },
-                        )
-                    }
-                    PostBadges(summary, showAward = showAwardBadge)
-                    PostReplyStat(post)
-                    summary.lastActiveText?.let { time ->
-                        MetaText(
-                            text = TimeFormat.withoutAgo(time),
-                            singleLine = true,
-                            modifier = Modifier.semantics { contentDescription = time },
-                        )
-                    }
-                }
+                UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
+                CompactBoardDot(
+                    title = summary.categoryTitle,
+                    slug = summary.categorySlug,
+                    modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadBoard(summary.postId, THREAD_ORIGIN_FEED) },
+                )
+            }
+            PostBadges(summary, showAward = showAwardBadge)
+            PostReplyStat(post)
+            summary.lastActiveText?.let { time ->
+                MetaText(
+                    text = TimeFormat.withoutAgo(time),
+                    singleLine = true,
+                    modifier = Modifier.semantics { contentDescription = time },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun compactPostTitleStyle(): TextStyle = postCardTitleStyle(sizeSp = 15f, lineHeightSp = COMPACT_TITLE_LINE_HEIGHT_SP)
+
+@Composable
+private fun compactPostCardLines(): Pair<Dp, Dp> {
+    val titleLine = compactPostTitleStyle().lineHeight
+    val tagLine = tonalTagTextStyle().lineHeight
+    return with(LocalDensity.current) {
+        titleLine.toDp() to maxOf(tagLine.toDp() + TonalTagVerticalPadding * 2, CompactCardAvatarSize)
     }
 }
 
@@ -1991,10 +1952,11 @@ private fun CompactBoardDot(
     }
 }
 
-private val CompactRowHorizontalPadding = 14.dp
 private val CompactPinnedShape = RoundedCornerShape(12.dp)
-private val CompactPostRowPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 6.dp)
-private val CompactPostRowLineGap = 5.dp
+
+private val CompactPostCardPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+
+private val CompactPostCardLineGap = 5.dp
 private val CompactCardAvatarSize = 16.dp
 private const val COMPACT_TITLE_LINE_HEIGHT_SP = 20f
 
@@ -2093,15 +2055,10 @@ private fun FeedSkeleton(modifier: Modifier = Modifier) {
         modifier
             .fillMaxSize()
             .padding(horizontal = LayerPageGutter, vertical = Spacing.xs),
-        verticalArrangement = if (compact) Arrangement.Top else Arrangement.spacedBy(LayerCardGap),
+        verticalArrangement = Arrangement.spacedBy(LayerCardGap),
     ) {
         widths.forEachIndexed { index, width ->
-            FeedRowPlaceholder(
-                titleFraction = width,
-                metaFraction = metaWidths[index],
-                groupFirst = index == 0,
-                groupLast = index == widths.lastIndex,
-            )
+            FeedRowPlaceholder(titleFraction = width, metaFraction = metaWidths[index])
         }
     }
 }
@@ -2118,35 +2075,19 @@ private fun FeedSkeleton(modifier: Modifier = Modifier) {
 internal fun FeedRowPlaceholder(
     titleFraction: Float = 0.82f,
     metaFraction: Float = 0.48f,
-    groupFirst: Boolean = true,
-    groupLast: Boolean = true,
 ) {
     if (LocalDisplayDensity.current == DisplayDensity.COMPACT) {
-        val titleLine =
-            with(LocalDensity.current) {
-                postCardTitleStyle(sizeSp = 15f, lineHeightSp = COMPACT_TITLE_LINE_HEIGHT_SP).lineHeight.toDp()
-            }
-        Column(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .groupSlice(
-                    layers = LocalPlazaLayers.current,
-                    first = groupFirst,
-                    last = groupLast,
-                    dividerInset = CompactRowHorizontalPadding,
-                ).padding(
-                    start = CompactRowHorizontalPadding,
-                    end = CompactRowHorizontalPadding,
-                    top = 9.dp,
-                    bottom = 8.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(CompactPostRowLineGap),
+        val (titleLine, metaLine) = compactPostCardLines()
+        LayerCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = CompactPostCardPadding,
+            verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
         ) {
             Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {
                 SkeletonBar(fraction = titleFraction, height = 15.dp)
             }
             Row(
+                modifier = Modifier.height(metaLine),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
