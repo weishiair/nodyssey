@@ -5,9 +5,11 @@ import io.github.plaza.core.net.HttpResponse
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.htmlTitle
+import io.github.plaza.core.net.isCapturedSecurityCheck
 import io.github.plaza.core.net.isChallengeAnswer
 import io.github.plaza.core.net.isHtmlAnswer
 import io.github.plaza.core.net.isSiteSecurityCheckAnswer
+import io.github.plaza.core.net.isUnlabelledSecurityCheck
 
 /**
  * Throws when Cloudflare answered instead of the site.
@@ -36,6 +38,14 @@ internal fun throwIfChallenge(
         // The refused address, not the site's front door: see [SiteError.Cloudflare] for the zone
         // rule that makes the difference between a web view that can clear this and one that cannot.
         throw SiteException(SiteError.Cloudflare(NodeSeekSite.absoluteUrl(path) ?: NodeSeekSite.BASE_URL))
+    }
+    // The wordless edge page, in the order [io.github.plaza.core.net.ChallengeDetector] tries it:
+    // after every Cloudflare signal, so an API call refused by it is the same check a page is.
+    if (
+        isUnlabelledSecurityCheck(response.code, response.body, response.header("server"), response.header("server-timing"), response.header("cf-mitigated")) ||
+        isCapturedSecurityCheck(response.code, response.body, NodeSeekSite.CONFIG.markers)
+    ) {
+        throw SiteException(SiteError.SecurityCheck(NodeSeekSite.absoluteUrl(path) ?: NodeSeekSite.BASE_URL))
     }
 }
 

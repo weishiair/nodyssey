@@ -2508,4 +2508,9 @@
     <string name="vps_at_value">原价</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <!-- 站方检查页的标题与正文摘要：不保存 HTML，令牌型的长字符串已替换。 -->
+    <string name="network_check_post_failure_page">错误页原文</string>
+    <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
+    <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
+    <string name="action_view_latest_in_web">网页查看最新</string>
 </resources>

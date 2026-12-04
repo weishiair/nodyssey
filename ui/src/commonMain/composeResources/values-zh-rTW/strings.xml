@@ -2215,4 +2215,7 @@
     <string name="vps_at_value">原價</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <string name="network_check_post_failure_page">錯誤頁原文</string>
+    <string name="security_check_stale_banner">站方安全檢查中，目前顯示快取</string>
+    <string name="action_view_latest_in_web">網頁查看最新</string>
 </resources>

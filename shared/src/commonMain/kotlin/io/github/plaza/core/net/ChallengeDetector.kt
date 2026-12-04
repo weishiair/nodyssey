@@ -72,6 +72,13 @@ class ChallengeDetector(private val markers: PageMarkers) {
         // After the throttle, for the reason [PageMarkers.edgeBlock] gives: a 429 wears the same title.
         if (isEdgeBlock(statusCode, html, markers)) return SiteError.Cloudflare(url)
 
+        if (
+            isUnlabelledSecurityCheck(statusCode, html, normalized["server"], normalized["server-timing"], normalized["cf-mitigated"]) ||
+            isCapturedSecurityCheck(statusCode, html, markers)
+        ) {
+            return SiteError.SecurityCheck(url)
+        }
+
         if (statusCode !in 200..299) return SiteError.Http(statusCode)
 
         return SiteError.Unparsable
@@ -142,3 +149,61 @@ fun isGenericSiteSecurityCheck(statusCode: Int, body: String, markers: PageMarke
         !isEdgeBlock(statusCode, body, markers) &&
         markers.usablePage.none(body::contains) &&
         markers.siteSecurityCheckGeneric.any(body::contains)
+
+/**
+ * The site's security check in a shape that carries none of its sentences: seen from 2026-12-04 as
+ * a ~1.6 KB 403 the Cloudflare edge serves on its own — `Server-Timing: cfOrigin;dur=0`, no
+ * `cf-mitigated` — whose words the page's script draws rather than its HTML. The site raises it for
+ * a while and drops it again; every stack is refused while it stands, so the reader is told so and
+ * given the visible page. A short 403 the origin sent through the edge is the site talking, not
+ * the check, and stays an ordinary HTTP error: only an answer that never reached the origin counts.
+ */
+fun isUnlabelledSecurityCheck(
+    statusCode: Int,
+    body: String,
+    server: String?,
+    serverTiming: String?,
+    cfMitigated: String?,
+): Boolean =
+    statusCode == 403 &&
+        server?.contains("cloudflare", ignoreCase = true) == true &&
+        !cfMitigated.equals("challenge", ignoreCase = true) &&
+        serverTiming != null && EDGE_ONLY.containsMatchIn(serverTiming) &&
+        isHtmlAnswer(body) &&
+        body.length <= UNLABELLED_CHECK_MAX_CHARS
+
+private const val UNLABELLED_CHECK_MAX_CHARS = 4_096
+
+/** `cfOrigin;dur=0` — the edge answered without asking the origin. */
+private val EDGE_ONLY = Regex("""(?i)(?:^|[\s,])cfOrigin;dur=0(?:\.0+)?(?![0-9.])""")
+
+/**
+ * A small 403 whose [pageSummary] is one the site's check was captured as — see
+ * [PageMarkers.siteSecurityCheckSummary]. Needs no `Server-Timing`: those exact words are the check
+ * whichever hop sent them, so a missing header cannot turn it back into a plain HTTP 403.
+ */
+fun isCapturedSecurityCheck(statusCode: Int, body: String, markers: PageMarkers): Boolean =
+    statusCode == 403 &&
+        markers.siteSecurityCheckSummary.isNotEmpty() &&
+        isHtmlAnswer(body) &&
+        body.length <= UNLABELLED_CHECK_MAX_CHARS &&
+        pageSummary(body).let { summary -> markers.siteSecurityCheckSummary.any { it.equals(summary, ignoreCase = true) } }
+
+/**
+ * A page's `<title>` and visible text, scripts and styles dropped, token-like runs cut, capped short:
+ * what Network Check keeps of a check page instead of its HTML, and the shape
+ * [PageMarkers.siteSecurityCheckSummary] is written in.
+ */
+fun pageSummary(html: String): String {
+    val document = Ksoup.parse(html)
+    val title = document.title().trim()
+    document.select("script, style, noscript, template").forEach { it.remove() }
+    val text = document.body().text().trim()
+    return listOf(title, text).filter { it.isNotEmpty() }.joinToString(" | ")
+        .replace(SUMMARY_TOKEN_LIKE, "[…]")
+        .take(SUMMARY_CHARS)
+        .ifEmpty { "—" }
+}
+
+private const val SUMMARY_CHARS = 240
+private val SUMMARY_TOKEN_LIKE = Regex("[A-Za-z0-9_-]{24,}")

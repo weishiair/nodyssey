@@ -2223,4 +2223,7 @@
     <string name="vps_at_value">at value</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <string name="network_check_post_failure_page">Error page</string>
+    <string name="security_check_stale_banner">Security check in progress, showing cached content</string>
+    <string name="action_view_latest_in_web">Latest in browser</string>
 </resources>

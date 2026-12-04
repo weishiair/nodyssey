@@ -26,6 +26,40 @@ import java.util.zip.GZIPOutputStream
 /** Catch loss of the original error body, leaked credentials, and evidence erased by recovery. */
 @RunWith(RobolectricTestRunner::class)
 class PostResponseDiagnosticsTest {
+    private fun smallForbidden(serverTiming: String?): PostResponseDiagnostic? {
+        val nonce = "a".repeat(40)
+        val body = "<!DOCTYPE html><html><head><title>NodeSeek</title><script>var t='$nonce'</script></head>" +
+            "<body><div id=\"app\">Loading $nonce</div></body></html>"
+        var record: PostResponseDiagnostic? = null
+        withServer { server, origin ->
+            server.createContext("/post-1105759-1") { exchange ->
+                exchange.responseHeaders.add("Content-Type", "text/html")
+                exchange.responseHeaders.add("Server", "cloudflare")
+                serverTiming?.let { exchange.responseHeaders.add("Server-Timing", it) }
+                exchange.sendResponseHeaders(403, body.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(body.toByteArray()) }
+            }
+            val records = mutableListOf<PostResponseDiagnostic>()
+            client(observer(origin, records::add)).newCall(Request.Builder().url("$origin/post-1105759-1").build()).execute().close()
+            record = records.single()
+            assertFalse(nonce in Json.encodeToString(record))
+        }
+        return record
+    }
+
+    @Test
+    fun `an edge-only 403 keeps a title and a scrubbed summary but never its html`() {
+        val sample = requireNotNull(smallForbidden("cfEdge;dur=372,cfOrigin;dur=0")?.pageSample)
+        assertEquals("NodeSeek | Loading […]", sample)
+        assertFalse(sample.contains("<"))
+    }
+
+    @Test
+    fun `a short 403 from the origin keeps nothing of its page`() {
+        assertNull(smallForbidden("cfEdge;dur=12,cfOrigin;dur=148")?.pageSample)
+        assertNull(smallForbidden(null)?.pageSample)
+    }
+
     @Test
     fun `a gzip challenge is recorded without consuming the body or leaking tokens`() = withServer { server, origin ->
         val body = "<html><script>_cf_chl_opt = 'body-secret'</script>Just a moment...</html>"
