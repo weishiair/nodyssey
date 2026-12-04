@@ -560,6 +560,87 @@ class ImageViewerTest {
         composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
     }
 
+    @Test
+    fun `unshown save outcome waiting behind sticker undo survives viewer recreation without replaying once shown`() {
+        val url = "https://example.test/sticker.png"
+        val dispatcher = UnconfinedTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val database = inMemoryDatabase(dispatcher)
+        val library = testStickerLibrary(database, testSettingsRepository(scope), FakeStickerHttp(), scope)
+        val saveGate = CompletableDeferred<SaveOutcome>()
+        val viewModel = ImageViewerViewModel(
+            saver = object : ImageGallerySaver {
+                override suspend fun save(url: String): SaveOutcome = saveGate.await()
+            },
+        )
+        var recreationKey by mutableIntStateOf(0)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                PlazaTheme {
+                    CompositionLocalProvider(LocalStickerLibrary provides library) {
+                        val savingUrls by viewModel.savingUrls.collectAsState()
+                        val saveEvents by viewModel.saveEvents.collectAsState()
+                        key(recreationKey) {
+                            ImageViewerScreen(
+                                urls = listOf(url),
+                                initialIndex = 0,
+                                onClose = {},
+                                savingUrls = savingUrls,
+                                saveEvents = saveEvents,
+                                onSaveEventShown = viewModel::consumeSaveEventsThrough,
+                                onSave = viewModel::save,
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+
+            // Trigger a sticker add so its undo snackbar occupies the host, then let a save fail.
+            viewModel.save(url)
+            composeRule.onNodeWithContentDescription("更多").performClick()
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("添加到我的表情").performClick()
+            composeRule.mainClock.advanceTimeBy(300)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("撤销").assertIsDisplayed()
+
+            saveGate.complete(SaveOutcome.FAILED)
+            composeRule.waitUntil("save failure recorded in ViewModel", timeoutMillis = 5_000) {
+                ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+                viewModel.saveEvents.value.size == 1
+            }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("撤销").assertIsDisplayed()
+            composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+            assertEquals(1, viewModel.saveEvents.value.size)
+
+            // Recreate while waiting behind undo: the new viewer must still show the failure.
+            recreationKey++
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+            assertTrue(viewModel.saveEvents.value.isEmpty())
+
+            // Once presented, another recreation must not replay it.
+            recreationKey++
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+        } finally {
+            scope.cancel()
+            database.close()
+        }
+    }
+
     private class SaveEventQueue {
         private var nextId = 0L
         var events by mutableStateOf<List<ImageSaveEvent>>(emptyList())

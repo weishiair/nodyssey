@@ -33,7 +33,9 @@ class ImageViewerViewModel(
     private val saver: ImageGallerySaver,
 ) : ViewModel() {
 
+    private var nextRequestSequence = 0L
     private var nextEventId = 0L
+    private var latestFailureRequest = 0L
 
     private val _savingUrls = MutableStateFlow<Set<String>>(emptySet())
 
@@ -48,9 +50,18 @@ class ImageViewerViewModel(
     fun save(url: String) {
         val previous = _savingUrls.getAndUpdate { it + url }
         if (url in previous) return
+        val requestSequence = ++nextRequestSequence
         viewModelScope.launch {
             try {
-                val event = ImageSaveEvent(id = ++nextEventId, outcome = saver.save(url))
+                val outcome = saver.save(url)
+                if (outcome != SaveOutcome.SAVED) {
+                    latestFailureRequest = maxOf(latestFailureRequest, requestSequence)
+                } else if (requestSequence < latestFailureRequest) {
+                    // An older write finished successfully after a newer write already failed;
+                    // drop the stale success so it cannot overwrite the newer failure notice.
+                    return@launch
+                }
+                val event = ImageSaveEvent(id = ++nextEventId, outcome = outcome)
                 _saveEvents.update { it + event }
             } finally {
                 _savingUrls.update { it - url }

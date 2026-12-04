@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,6 +144,7 @@ fun ImageViewerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val noticeScope = rememberCoroutineScope()
     var activeNoticeJob by remember { mutableStateOf<Job?>(null) }
+    var queuedEventId by remember { mutableStateOf<Long?>(null) }
     val pendingSaveEvent = saveEvents.lastOrNull()
     val pendingMessage = pendingSaveEvent?.let { stringResource(it.outcome.messageRes()) }
     val sheetOpen = imageActions.request != null
@@ -152,9 +154,15 @@ fun ImageViewerScreen(
         val message = pendingMessage?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
         // Hold unshown outcomes in ViewModel state while the action sheet or an interactive
         // snackbar (e.g. "添加到我的表情" with 撤销) occupies the viewer, so a recreation during
-        // that wait still delivers the outcome instead of dropping an already-pulled event.
+        // that wait still delivers the outcome instead of dropping an already-consumed event.
         if (sheetOpen || hasInteractiveNotice) return@LaunchedEffect
+        if (queuedEventId == event.id) return@LaunchedEffect
+        // Re-check live state in case a sheet or undo snackbar appeared earlier in the same frame.
+        if (imageActions.request != null) return@LaunchedEffect
+        val current = snackbarHostState.currentSnackbarData
+        if (current?.visuals?.actionLabel != null) return@LaunchedEffect
         val visuals = ViewerNoticeVisuals(
+            eventId = event.id,
             message = message,
             isError = event.outcome != SaveOutcome.SAVED,
             displayDurationMillis = if (event.outcome == SaveOutcome.SAVED) {
@@ -163,11 +171,11 @@ fun ImageViewerScreen(
                 ERROR_NOTICE_DURATION_MS
             },
         )
-        // Consume only at the point presentation starts, and run showSnackbar on the screen scope
-        // so clearing the ViewModel state does not cancel the active notice.
-        onSaveEventShown(event.id)
+        // Only hand the visuals to SnackbarHost here; actual consumption happens in ViewerNoticeHost
+        // once this notice becomes the visible currentSnackbarData so recreation while queued behind
+        // an undo snackbar still preserves the unshown save outcome.
+        queuedEventId = event.id
         activeNoticeJob?.cancel()
-        val current = snackbarHostState.currentSnackbarData
         if (current != null && current.visuals.actionLabel == null) {
             current.dismiss()
         }
@@ -219,6 +227,7 @@ fun ImageViewerScreen(
             ViewerNoticeHost(
                 hostState = snackbarHostState,
                 paused = imageActions.request != null,
+                onNoticeShown = onSaveEventShown,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -252,6 +261,7 @@ fun ImageViewerScreen(
 }
 
 private data class ViewerNoticeVisuals(
+    val eventId: Long,
     override val message: String,
     val isError: Boolean,
     val displayDurationMillis: Long,
@@ -264,10 +274,12 @@ private data class ViewerNoticeVisuals(
 private fun ViewerNoticeHost(
     hostState: SnackbarHostState,
     paused: Boolean,
+    onNoticeShown: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentData = hostState.currentSnackbarData
     val accessibilityManager = LocalAccessibilityManager.current
+    val latestOnNoticeShown by rememberUpdatedState(onNoticeShown)
     // SnackbarHost's shortest built-in timeout is 4s (SnackbarDuration.Short), which leaves a
     // simple save confirmation lingering over the picture. ViewerNoticeVisuals uses Indefinite so
     // this effect dismisses it after its shorter duration while still honouring AccessibilityManager;
@@ -276,6 +288,7 @@ private fun ViewerNoticeHost(
     LaunchedEffect(currentData, paused) {
         if (paused) return@LaunchedEffect
         val visuals = currentData?.visuals as? ViewerNoticeVisuals ?: return@LaunchedEffect
+        latestOnNoticeShown(visuals.eventId)
         val timeout = accessibilityManager?.calculateRecommendedTimeoutMillis(
             originalTimeoutMillis = visuals.displayDurationMillis,
             containsIcons = true,

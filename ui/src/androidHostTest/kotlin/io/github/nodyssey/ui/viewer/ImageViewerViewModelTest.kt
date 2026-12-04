@@ -89,4 +89,44 @@ class ImageViewerViewModelTest {
                 viewModel.saveEvents.value.map { it.outcome },
             )
         }
+
+    @Test
+    fun `an older save finishing successfully does not overwrite a newer failed save`() =
+        runTest(dispatcher) {
+            val gates = mutableMapOf<String, CompletableDeferred<SaveOutcome>>()
+            val viewModel = ImageViewerViewModel(
+                saver = object : ImageGallerySaver {
+                    override suspend fun save(url: String): SaveOutcome = gates.getValue(url).await()
+                },
+            )
+            val olderUrl = "https://example.test/older.jpg"
+            val newerUrl = "https://example.test/newer.jpg"
+            gates[olderUrl] = CompletableDeferred()
+            gates[newerUrl] = CompletableDeferred()
+
+            viewModel.save(olderUrl)
+            viewModel.save(newerUrl)
+            runCurrent()
+
+            // The newer request fails first, then the older request finishes successfully.
+            gates.getValue(newerUrl).complete(SaveOutcome.FAILED)
+            runCurrent()
+            gates.getValue(olderUrl).complete(SaveOutcome.SAVED)
+            runCurrent()
+
+            val afterStaleSuccess = viewModel.saveEvents.value
+            assertEquals(listOf(SaveOutcome.FAILED), afterStaleSuccess.map { it.outcome })
+
+            // A subsequent retry started after the failure still reports its success normally.
+            val retryGate = CompletableDeferred<SaveOutcome>()
+            gates[newerUrl] = retryGate
+            viewModel.save(newerUrl)
+            runCurrent()
+            retryGate.complete(SaveOutcome.SAVED)
+            runCurrent()
+
+            val withRetry = viewModel.saveEvents.value
+            assertEquals(listOf(SaveOutcome.FAILED, SaveOutcome.SAVED), withRetry.map { it.outcome })
+            assertTrue(withRetry[0].id < withRetry[1].id)
+        }
 }
