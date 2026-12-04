@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.plaza.core.AppClock
+import io.github.plaza.core.net.REQUEST_ID_HEADER
 import kotlinx.serialization.json.Json
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -275,5 +276,46 @@ class PostResponseDiagnosticsTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `a recovery note lands only on the record of the request that asked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("post-response-recovery-test", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val clock = AppClock { 1_000L }
+        val store = PostResponseDiagnosticStore(preferences, clock)
+        store.save(
+            PostResponseDiagnostic(
+                1_000L, "https://www.nodeseek.com/search", "https://www.nodeseek.com/search", 403,
+                "cloudflare", null, false, "html", 5, emptyList(), emptyList(), emptyList(), null, null, null, null,
+                requestKey = "1000-1",
+            ),
+            ForumRequestKind.SEARCH,
+        )
+        store.noteRecovery("SOLVED_WEB_FETCH", "1000-2", ForumRequestKind.SEARCH)
+        assertNull(store.read(ForumRequestKind.SEARCH)?.recovery)
+        store.noteRecovery("SOLVED_WEB_FETCH", "1000-1", ForumRequestKind.SEARCH)
+        assertEquals("SOLVED_WEB_FETCH", store.read(ForumRequestKind.SEARCH)?.recovery)
+    }
+
+    @Test
+    fun `the read's id is recorded and never sent`() {
+        var arrived: String? = "unset"
+        withServer { server, origin ->
+            server.createContext("/post-1105759-1") { exchange ->
+                arrived = exchange.requestHeaders.getFirst(REQUEST_ID_HEADER)
+                val body = "<html>nope</html>".toByteArray()
+                exchange.sendResponseHeaders(403, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            val records = mutableListOf<PostResponseDiagnostic>()
+            client(observer(origin, records::add))
+                .newCall(Request.Builder().url("$origin/post-1105759-1").header(REQUEST_ID_HEADER, "1000-7").build())
+                .execute()
+                .close()
+            assertEquals("1000-7", records.single().requestKey)
+        }
+        assertNull(arrived)
     }
 }

@@ -3,6 +3,7 @@ package io.github.nodyssey.data.diagnostics
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.github.plaza.core.AppClock
+import io.github.plaza.core.net.REQUEST_ID_HEADER
 import io.github.plaza.core.runCatchingExceptCancellation
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -28,8 +29,25 @@ internal class PostResponseDiagnosticStore(
         }
     }
 
+    /**
+     * Stamps the recovery outcome onto the record the same refusal just wrote — only that one: a
+     * record another read has written since, even of the same address, is not this recovery's to
+     * mark. [requestKey] is the read's [REQUEST_ID_HEADER].
+     */
+    @Synchronized
+    fun noteRecovery(step: String, requestKey: String, kind: ForumRequestKind = ForumRequestKind.POST) {
+        val record = read(kind)
+            ?.takeIf { it.requestKey == requestKey && clock.nowMillis() - it.recordedAtMillis < RECOVERY_WINDOW_MILLIS }
+            ?: return
+        preferences.edit { putString(key(kind), ForumResponseDiagnostics.encode(record.copy(recovery = step))) }
+    }
+
     @Synchronized
     fun clear(kind: ForumRequestKind = ForumRequestKind.POST) = preferences.edit { remove(key(kind)) }
+
+    private companion object {
+        const val RECOVERY_WINDOW_MILLIS = 60_000L
+    }
 
     private fun key(kind: ForumRequestKind) = when (kind) {
         ForumRequestKind.POST -> "last_failure"
@@ -54,7 +72,9 @@ internal class PostResponseDiagnosticsInterceptor(private val diagnostics: Forum
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val request = chain.request()
+        // The read's id is for the record only; it never reaches the wire.
+        val requestId = chain.request().header(REQUEST_ID_HEADER)
+        val request = chain.request().newBuilder().removeHeader(REQUEST_ID_HEADER).build()
         val kind = diagnostics.requestKind(request.method, request.url.toString()) ?: return chain.proceed(request)
         val trace = WireTrace()
         val response = chain.proceed(request.newBuilder().tag(WireTrace::class.java, trace).build())
@@ -72,6 +92,7 @@ internal class PostResponseDiagnosticsInterceptor(private val diagnostics: Forum
                     sampledBytes = sampledBytes,
                     receivedCookieNames = response.headers.values("Set-Cookie").map { it.substringBefore('=').trim() },
                     connection = trace.connection,
+                    requestKey = requestId,
                 )
             }
         }

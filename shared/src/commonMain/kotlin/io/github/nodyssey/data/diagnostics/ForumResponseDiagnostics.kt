@@ -33,6 +33,8 @@ class ForumResponseDiagnostics(
         sampledBytes: Int,
         receivedCookieNames: List<String>,
         connection: ForumFailureConnection,
+        /** The read's own id — see [io.github.plaza.core.net.REQUEST_ID_HEADER]. */
+        requestKey: String? = null,
     ) {
         runCatchingExceptCancellation {
             val contentType = header("Content-Type")?.substringBefore(';')?.substringAfter('/')?.trim()?.lowercase()
@@ -41,6 +43,7 @@ class ForumResponseDiagnostics(
                 PostResponseDiagnostic(
                     recordedAtMillis = clock.nowMillis(),
                     requestedUrl = safeAddress(requestedUrl),
+                    requestKey = requestKey,
                     finalUrl = safeAddress(finalUrl),
                     statusCode = statusCode,
                     server = when (header("Server")?.lowercase()) {
