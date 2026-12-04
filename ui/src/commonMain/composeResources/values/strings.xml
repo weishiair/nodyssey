@@ -2508,4 +2508,21 @@
     <string name="vps_at_value">原价</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <!-- 管理网页卡在站方安全检查时的底部提示。 -->
+    <string name="security_check_stalled">安全检查迟迟没有完成，内置网页可能被站方拦截，可以改用外部浏览器打开。</string>
+    <!-- 站方检查页的标题与正文摘要：不保存 HTML，令牌型的长字符串已替换。 -->
+    <string name="network_check_post_failure_page">错误页原文</string>
+    <!-- 内置网页一直空白、连不上站点时的底部提示。 -->
+    <string name="webview_unreachable">内置网页连不上 NodeSeek，可能是当前网络的 DNS 把站点解析到了错误地址。开着加密 DNS 时，浏览页面会改走 App 的线路，但登录、回复等提交和部分第三方脚本仍走系统网络。可以在系统设置里打开「私人 DNS」、换个网络，或者改用外部浏览器。</string>
+    <!-- 设置 › 加密 DNS：站方安全检查时用隐藏的内置网页代为加载，默认关闭，见 WebAssistSettings。 -->
+    <string name="web_recovery_title">安全检查时用内置网页代为加载</string>
+    <string name="web_recovery_hint">站方开启「正在进行安全检查」时，App 在后台用看不见的内置网页打开页面，由站点自己的脚本完成检查后取回内容。这是站方没有提供的自动化，被识别时可能影响账号或当前网络的访问，请自行决定是否打开。</string>
+    <!-- 代为加载打开后才出现：所有读取请求都先走内置网页。 -->
+    <string name="network_web_compat_title">网页兼容模式</string>
+    <string name="network_web_compat_hint">所有读取都先由内置网页代为加载，不等被拦再切换。比直接请求慢一些；网页加载不了时仍会直接请求。</string>
+    <!-- 帖子失败记录里代为加载走到哪一步。 -->
+    <string name="network_check_post_failure_recovery">代为加载</string>
+    <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
+    <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
+    <string name="action_view_latest_in_web">网页查看最新</string>
 </resources>

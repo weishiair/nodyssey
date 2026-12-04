@@ -57,6 +57,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -162,6 +163,7 @@ import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_refresh
 import io.github.nodyssey.ui.resources.action_share
+import io.github.nodyssey.ui.resources.action_view_latest_in_web
 import io.github.nodyssey.ui.resources.chicken_dialog_body
 import io.github.nodyssey.ui.resources.chicken_dialog_body_free
 import io.github.nodyssey.ui.resources.chicken_dialog_confirm
@@ -227,13 +229,16 @@ import io.github.nodyssey.ui.resources.post_unpin_action
 import io.github.nodyssey.ui.resources.post_unpin_body
 import io.github.nodyssey.ui.resources.post_unpin_success
 import io.github.nodyssey.ui.resources.post_untrack_thread
+import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.user_note_action
 import io.github.nodyssey.ui.richtext.PostRichContent
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.nodyssey.ui.sticker.ImageActionsFrom
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
 import io.github.nodyssey.ui.sticker.LocalImageActions
 import io.github.nodyssey.ui.sticker.rememberImageActionsState
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
@@ -853,6 +858,19 @@ fun PostDetailScreen(
                 }
                 val error = state.error
                 val pressHaptics = rememberPlatformHaptics()
+                // A thread already on screen stays there through the site's check: one short strip
+                // says the page is the cached copy, and offers the web view for the latest.
+                val staleBanner = stringResource(Res.string.security_check_stale_banner)
+                val viewLatest = stringResource(Res.string.action_view_latest_in_web)
+                LaunchedEffect(error, state.hasContent) {
+                    if (!state.hasContent || error !is SiteError.SecurityCheck) return@LaunchedEffect
+                    val result = snackbarHostState.showSnackbar(
+                        message = staleBanner,
+                        actionLabel = viewLatest.takeIf { embeddedWebViewPassesSiteSecurityCheck },
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) onOpenBrowser(postUrl)
+                }
                 when {
                     /*
                      * Only where nothing told us anything about this thread — a notification, a deep

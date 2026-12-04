@@ -149,15 +149,18 @@ import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_create_post
 import io.github.nodyssey.ui.resources.action_refresh
+import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_scroll_to_top
 import io.github.nodyssey.ui.resources.action_sort
 import io.github.nodyssey.ui.resources.action_switch_site
+import io.github.nodyssey.ui.resources.action_view_latest_in_web
 import io.github.nodyssey.ui.resources.feed_page_size_note
 import io.github.nodyssey.ui.resources.home_search_hint
 import io.github.nodyssey.ui.resources.page_jump_newest
 import io.github.nodyssey.ui.resources.post_badge_pinned
 import io.github.nodyssey.ui.resources.post_last_reply_by
 import io.github.nodyssey.ui.resources.post_view_count
+import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.site_switch_next_launch
 import io.github.nodyssey.ui.resources.site_switch_separate_sessions
 import io.github.nodyssey.ui.resources.site_switch_signed_in_as
@@ -165,6 +168,7 @@ import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.rememberSiteSwitch
 import io.github.nodyssey.ui.settings.siteSwitchRestartsApp
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AppendSpinner
@@ -598,7 +602,13 @@ fun PostListScreen(
             ?.takeIf { posts.itemCount > 0 }
             ?.error
             ?.toSiteError()
-    val staleRefreshMessage = staleRefreshError?.shortMessage()
+    // The site's check over a cached feed says just that, and offers the page rather than 重试 —
+    // which earns the same refusal for as long as the check stands.
+    val staleBanner = stringResource(Res.string.security_check_stale_banner)
+    val viewLatest = stringResource(Res.string.action_view_latest_in_web)
+    val retryLabel = stringResource(Res.string.action_retry)
+    val staleRefreshMessage =
+        if (staleRefreshError is SiteError.SecurityCheck) staleBanner else staleRefreshError?.shortMessage()
     val staleRefreshAction =
         staleRefreshError?.let { error ->
             siteErrorRecovery(
@@ -609,7 +619,10 @@ fun PostListScreen(
                     markRefreshScrollToTop(state.categorySlug)
                     posts.refresh()
                 },
-            )
+                onOpenBrowser = onOpenBrowser,
+            )?.let { action ->
+                if (error is SiteError.SecurityCheck && action.label != retryLabel) action.copy(label = viewLatest) else action
+            }
         }
     LaunchedEffect(staleRefreshMessage) {
         val error = staleRefreshError ?: return@LaunchedEffect

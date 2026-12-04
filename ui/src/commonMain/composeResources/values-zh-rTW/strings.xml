@@ -2215,4 +2215,14 @@
     <string name="vps_at_value">原價</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <string name="security_check_stalled">安全檢查遲遲沒有完成，內建網頁可能被站方攔截，可以改用外部瀏覽器開啟。</string>
+    <string name="network_check_post_failure_page">錯誤頁原文</string>
+    <string name="webview_unreachable">內建網頁連不上 NodeSeek，可能是目前網路的 DNS 把站點解析到了錯誤位址。開著加密 DNS 時，瀏覽頁面會改走 App 的線路，但登入、回覆等提交和部分第三方腳本仍走系統網路。可以在系統設定裡開啟「私人 DNS」、換個網路，或改用外部瀏覽器。</string>
+    <string name="web_recovery_title">安全檢查時用內建網頁代為載入</string>
+    <string name="web_recovery_hint">站方開啟「正在進行安全檢查」時，App 在背景用看不見的內建網頁開啟頁面，由站點自己的腳本完成檢查後取回內容。這是站方沒有提供的自動化，被識別時可能影響帳號或目前網路的存取，請自行決定是否開啟。</string>
+    <string name="network_web_compat_title">網頁相容模式</string>
+    <string name="network_web_compat_hint">所有讀取都先由內建網頁代為載入，不等被攔再切換。比直接請求慢一些；網頁載入不了時仍會直接請求。</string>
+    <string name="network_check_post_failure_recovery">代為載入</string>
+    <string name="security_check_stale_banner">站方安全檢查中，目前顯示快取</string>
+    <string name="action_view_latest_in_web">網頁查看最新</string>
 </resources>

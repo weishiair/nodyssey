@@ -341,4 +341,49 @@ class ChallengeDetectorTest {
         val html = "<html><body>Sorry, you have been blocked Security Check</body></html>"
         assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
     }
+
+    @Test
+    fun `a small edge 403 with none of the check's sentences is still the site's check`() {
+        // The 2026-12-04 shape: ~1.6 KB, no cf-mitigated, words drawn by script rather than HTML.
+        val html = "<!DOCTYPE html><html><head><script src=\"/sw-install.js\"></script></head><body><div id=\"app\"></div></body></html>"
+        val edge = mapOf("Server" to "cloudflare", "Server-Timing" to "cfEdge;dur=372,cfOrigin;dur=0")
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(html, 403, edge, URL))
+    }
+
+    @Test
+    fun `a short 403 the origin sent through the edge stays an http error`() {
+        val html = "<!DOCTYPE html><html><body><div id=\"app\"></div></body></html>"
+        val origin = mapOf("Server" to "cloudflare", "Server-Timing" to "cfEdge;dur=12,cfOrigin;dur=148")
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, origin, URL))
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL))
+    }
+
+    @Test
+    fun `a 403 from somewhere other than the edge stays an http error`() {
+        val html = "<html><body><div id=\"app\"></div></body></html>"
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, mapOf("Server" to "nginx"), URL))
+    }
+
+    @Test
+    fun `a large edge 403 is not taken for the check`() {
+        val html = "<html><body>" + "x".repeat(8_000) + "</body></html>"
+        val edge = mapOf("Server" to "cloudflare", "Server-Timing" to "cfOrigin;dur=0")
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, edge, URL))
+    }
+
+    @Test
+    fun `the captured check page is recognised without any server timing`() {
+        val split = "<!DOCTYPE html><html><head><title>NodeSeek</title><script>x()</script></head><body><p>security check</p></body></html>"
+        val whole = "<!DOCTYPE html><html><head><title>NodeSeek | security check</title></head><body></body></html>"
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(split, 403, mapOf("Server" to "cloudflare"), URL))
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(whole, 403, emptyMap(), URL))
+    }
+
+    @Test
+    fun `the captured words on anything but a small 403 are not the check`() {
+        val split = "<!DOCTYPE html><html><head><title>NodeSeek</title></head><body><p>security check</p></body></html>"
+        assertEquals(SiteError.Http(404), detector.detect(split, 404, emptyMap(), URL))
+        val long = split.replace("</body>", "<p>${"x ".repeat(3_000)}</p></body>")
+        assertEquals(SiteError.Http(403), detector.detect(long, 403, emptyMap(), URL))
+    }
 }

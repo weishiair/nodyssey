@@ -3,7 +3,10 @@ package io.github.nodyssey.data.diagnostics
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteConfig
 import io.github.plaza.core.net.WebUrl
+import io.github.plaza.core.net.isCapturedSecurityCheck
 import io.github.plaza.core.net.isSiteSecurityCheckAnswer
+import io.github.plaza.core.net.isUnlabelledSecurityCheck
+import io.github.plaza.core.net.pageSummary
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.serialization.json.Json
 
@@ -30,6 +33,8 @@ class ForumResponseDiagnostics(
         sampledBytes: Int,
         receivedCookieNames: List<String>,
         connection: ForumFailureConnection,
+        /** The read's own id — see [io.github.plaza.core.net.REQUEST_ID_HEADER]. */
+        requestKey: String? = null,
     ) {
         runCatchingExceptCancellation {
             val contentType = header("Content-Type")?.substringBefore(';')?.substringAfter('/')?.trim()?.lowercase()
@@ -38,6 +43,7 @@ class ForumResponseDiagnostics(
                 PostResponseDiagnostic(
                     recordedAtMillis = clock.nowMillis(),
                     requestedUrl = safeAddress(requestedUrl),
+                    requestKey = requestKey,
                     finalUrl = safeAddress(finalUrl),
                     statusCode = statusCode,
                     server = when (header("Server")?.lowercase()) {
@@ -64,6 +70,15 @@ class ForumResponseDiagnostics(
                     cfOriginMillis = header("Server-Timing")?.let { CF_ORIGIN.find(it) }?.groupValues?.get(1)?.toIntOrNull(),
                     connectionEngine = connection.engine,
                     availableCookieNames = connection.availableCookieNames?.let(::knownCookieNames),
+                    // Never the page itself: its title and a short summary of its text, for a 403
+                    // the edge answered without the origin — the one shape that names no reader.
+                    pageSample = bodySample.takeIf {
+                        "small-403" in bodyFeatures(statusCode, header("CF-Mitigated"), it) &&
+                            (
+                                isUnlabelledSecurityCheck(statusCode, it, header("Server"), header("Server-Timing"), header("CF-Mitigated")) ||
+                                    isCapturedSecurityCheck(statusCode, it, config.markers)
+                                )
+                    }?.let(::pageSummary),
                 ),
             )
         }
@@ -80,6 +95,7 @@ class ForumResponseDiagnostics(
         // site's check, and the report must not say otherwise.
         if (isSiteSecurityCheckAnswer(statusCode, body, cfMitigated, config.markers)) add("site-security-check")
         if (body.contains("不支持iOS的应用内嵌浏览器", ignoreCase = true)) add("ios-webview-unsupported")
+        if (statusCode == 403 && none { it.startsWith("cf-") || it.startsWith("site-") } && body.length <= PAGE_SAMPLE_CHARS) add("small-403")
     }
 
     private fun safeAddress(url: String): String {
@@ -101,6 +117,9 @@ class ForumResponseDiagnostics(
 
     companion object {
         const val MAX_SAMPLE_BYTES = 32_768
+
+        /** The size an unlabelled check page stays under — see [PostResponseDiagnostic.pageSample]. */
+        const val PAGE_SAMPLE_CHARS = 4_096
 
         fun recentRecord(stored: String?, nowMillis: Long): PostResponseDiagnostic? =
             stored?.let { runCatchingExceptCancellation { Json.decodeFromString<PostResponseDiagnostic>(it) }.getOrNull() }

@@ -297,4 +297,12 @@ object Selectors {
         "Security Check",
         "Please wait a moment...",
     )
+
+    /**
+     * The 1664 B edge 403 the site served from 2026-12-04, as Network Check summarised it — the
+     * shape [io.github.plaza.core.net.PageMarkers.siteSecurityCheckSummary] compares against.
+     */
+    val SITE_SECURITY_CHECK_SUMMARIES = listOf(
+        "NodeSeek | security check",
+    )
 }
