@@ -3,16 +3,14 @@ package io.github.nodyssey.ui.viewer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -28,34 +26,28 @@ class ImageViewerViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     @Test
-    fun `consecutive saves emit separate one-shot events without replaying to later collectors`() =
+    fun `consecutive saves produce distinct events and only clear through the consumed id`() =
         runTest(dispatcher) {
             val viewModel = ImageViewerViewModel(
                 saver = object : ImageGallerySaver {
                     override suspend fun save(url: String) = SaveOutcome.SAVED
                 },
             )
-            val firstCollector = mutableListOf<SaveOutcome>()
-            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                viewModel.saveEvents.toList(firstCollector)
-            }
-
             val url = "https://example.test/photo.jpg"
             viewModel.save(url)
             runCurrent()
             viewModel.save(url)
             runCurrent()
-            assertEquals(listOf(SaveOutcome.SAVED, SaveOutcome.SAVED), firstCollector)
-            job.cancel()
 
-            // Re-attaching after rotation must not replay notices that were already consumed.
-            val secondCollector = mutableListOf<SaveOutcome>()
-            val secondJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                viewModel.saveEvents.toList(secondCollector)
-            }
-            runCurrent()
-            assertTrue(secondCollector.isEmpty())
-            secondJob.cancel()
+            val events = viewModel.saveEvents.value
+            assertEquals(listOf(SaveOutcome.SAVED, SaveOutcome.SAVED), events.map { it.outcome })
+            assertNotEquals(events[0].id, events[1].id)
+
+            viewModel.consumeSaveEventsThrough(events[0].id)
+            assertEquals(listOf(events[1]), viewModel.saveEvents.value)
+
+            viewModel.consumeSaveEventsThrough(events[1].id)
+            assertTrue(viewModel.saveEvents.value.isEmpty())
         }
 
     @Test
@@ -92,12 +84,9 @@ class ImageViewerViewModelTest {
             runCurrent()
             assertTrue(viewModel.savingUrls.value.isEmpty())
 
-            val outcomes = mutableListOf<SaveOutcome>()
-            val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                viewModel.saveEvents.toList(outcomes)
-            }
-            runCurrent()
-            assertEquals(listOf(SaveOutcome.SAVED, SaveOutcome.FAILED), outcomes)
-            collectJob.cancel()
+            assertEquals(
+                listOf(SaveOutcome.SAVED, SaveOutcome.FAILED),
+                viewModel.saveEvents.value.map { it.outcome },
+            )
         }
 }

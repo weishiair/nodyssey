@@ -42,8 +42,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,12 +104,10 @@ import io.github.plaza.designsys.image.diagnoseImageFailure
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.first
-import org.jetbrains.compose.resources.getString
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 
@@ -125,7 +123,8 @@ fun ImageViewerScreen(
     modifier: Modifier = Modifier,
     onOpenBrowser: (String) -> Unit = {},
     savingUrls: Set<String> = emptySet(),
-    saveEvents: Flow<SaveOutcome> = emptyFlow(),
+    saveEvents: List<ImageSaveEvent> = emptyList(),
+    onSaveEventShown: (Long) -> Unit = {},
     onSave: (String) -> Unit = {},
 ) {
     if (urls.isEmpty()) {
@@ -142,29 +141,38 @@ fun ImageViewerScreen(
     val currentUrl = urls[pagerState.currentPage]
 
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(saveEvents, imageActions) {
-        saveEvents.collectLatest { outcome ->
-            // Wait until the modal action sheet closes before showing the notice so a save result
-            // (especially a failure) is neither hidden behind the sheet nor announced out of view.
-            snapshotFlow { imageActions.request == null }.first { it }
-            // Leave interactive notices (e.g. "添加到我的表情" with its 撤销 button) intact so
-            // a finishing download does not strip away the undo affordance; only replace passive
-            // notices so consecutive saves refresh promptly.
-            val current = snackbarHostState.currentSnackbarData
-            if (current != null && current.visuals.actionLabel == null) {
-                current.dismiss()
-            }
-            snackbarHostState.showSnackbar(
-                ViewerNoticeVisuals(
-                    message = getString(outcome.messageRes()),
-                    isError = outcome != SaveOutcome.SAVED,
-                    displayDurationMillis = if (outcome == SaveOutcome.SAVED) {
-                        SAVED_NOTICE_DURATION_MS
-                    } else {
-                        ERROR_NOTICE_DURATION_MS
-                    },
-                ),
-            )
+    val noticeScope = rememberCoroutineScope()
+    var activeNoticeJob by remember { mutableStateOf<Job?>(null) }
+    val pendingSaveEvent = saveEvents.lastOrNull()
+    val pendingMessage = pendingSaveEvent?.let { stringResource(it.outcome.messageRes()) }
+    val sheetOpen = imageActions.request != null
+    val hasInteractiveNotice = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
+    LaunchedEffect(pendingSaveEvent?.id, pendingMessage, sheetOpen, hasInteractiveNotice) {
+        val event = pendingSaveEvent ?: return@LaunchedEffect
+        val message = pendingMessage?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        // Hold unshown outcomes in ViewModel state while the action sheet or an interactive
+        // snackbar (e.g. "添加到我的表情" with 撤销) occupies the viewer, so a recreation during
+        // that wait still delivers the outcome instead of dropping an already-pulled event.
+        if (sheetOpen || hasInteractiveNotice) return@LaunchedEffect
+        val visuals = ViewerNoticeVisuals(
+            message = message,
+            isError = event.outcome != SaveOutcome.SAVED,
+            displayDurationMillis = if (event.outcome == SaveOutcome.SAVED) {
+                SAVED_NOTICE_DURATION_MS
+            } else {
+                ERROR_NOTICE_DURATION_MS
+            },
+        )
+        // Consume only at the point presentation starts, and run showSnackbar on the screen scope
+        // so clearing the ViewModel state does not cancel the active notice.
+        onSaveEventShown(event.id)
+        activeNoticeJob?.cancel()
+        val current = snackbarHostState.currentSnackbarData
+        if (current != null && current.visuals.actionLabel == null) {
+            current.dismiss()
+        }
+        activeNoticeJob = noticeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            snackbarHostState.showSnackbar(visuals)
         }
     }
 

@@ -47,6 +47,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
         val viewModel: ImageViewerViewModel =
             viewModel(factory = ImageViewerViewModel.factory(saver))
         val savingUrls by viewModel.savingUrls.collectAsStateWithLifecycle()
+        val saveEvents by viewModel.saveEvents.collectAsStateWithLifecycle()
         ImageViewerScreen(
             urls = key.urls,
             initialIndex = key.index,
@@ -56,7 +57,8 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             // something the session's web view does better.
             onOpenBrowser = openExternalUrl,
             savingUrls = savingUrls,
-            saveEvents = viewModel.saveEvents,
+            saveEvents = saveEvents,
+            onSaveEventShown = viewModel::consumeSaveEventsThrough,
             onSave = viewModel::save,
         )
     }

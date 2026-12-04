@@ -7,7 +7,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -43,11 +49,11 @@ import io.github.nodyssey.ui.sticker.testStickerLibrary
 import io.github.plaza.designsys.image.ImageNetworkPolicyInterceptor
 import io.github.plaza.designsys.image.StoredImageInterceptor
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -155,7 +161,7 @@ class ImageViewerTest {
     @Test
     fun `save notice shows transiently without replacing the bottom hint and auto-dismisses`() {
         val url = "https://example.test/photo.jpg"
-        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        val queue = SaveEventQueue()
         installTestImageLoader(imageHeight = 640)
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
@@ -164,15 +170,17 @@ class ImageViewerTest {
                     urls = listOf(url),
                     initialIndex = 0,
                     onClose = {},
-                    saveEvents = events,
+                    saveEvents = queue.events,
+                    onSaveEventShown = queue::consumeThrough,
                 )
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
 
-        assertTrue(events.tryEmit(SaveOutcome.SAVED))
-        composeRule.mainClock.advanceTimeBy(150)
+        queue.emit(SaveOutcome.SAVED)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
@@ -188,7 +196,7 @@ class ImageViewerTest {
     @Test
     fun `a newer save outcome replaces the currently shown notice immediately`() {
         val url = "https://example.test/photo.jpg"
-        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        val queue = SaveEventQueue()
         installTestImageLoader(imageHeight = 640)
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
@@ -197,19 +205,22 @@ class ImageViewerTest {
                     urls = listOf(url),
                     initialIndex = 0,
                     onClose = {},
-                    saveEvents = events,
+                    saveEvents = queue.events,
+                    onSaveEventShown = queue::consumeThrough,
                 )
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
 
-        assertTrue(events.tryEmit(SaveOutcome.SAVED))
-        composeRule.mainClock.advanceTimeBy(150)
+        queue.emit(SaveOutcome.SAVED)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
 
-        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        queue.emit(SaveOutcome.FAILED)
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(300)
         composeRule.waitForIdle()
 
@@ -332,7 +343,7 @@ class ImageViewerTest {
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val database = inMemoryDatabase(dispatcher)
         val library = testStickerLibrary(database, testSettingsRepository(scope), FakeStickerHttp(), scope)
-        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        val queue = SaveEventQueue()
         installTestImageLoader(imageHeight = 640)
         composeRule.mainClock.autoAdvance = false
         try {
@@ -343,7 +354,8 @@ class ImageViewerTest {
                             urls = listOf(url),
                             initialIndex = 0,
                             onClose = {},
-                            saveEvents = events,
+                            saveEvents = queue.events,
+                            onSaveEventShown = queue::consumeThrough,
                         )
                     }
                 }
@@ -360,7 +372,7 @@ class ImageViewerTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("撤销").assertIsDisplayed()
 
-            assertTrue(events.tryEmit(SaveOutcome.SAVED))
+            queue.emit(SaveOutcome.SAVED)
             composeRule.mainClock.advanceTimeBy(300)
             composeRule.waitForIdle()
 
@@ -411,7 +423,7 @@ class ImageViewerTest {
     @Test
     fun `save failure arriving while the action sheet is open appears after the sheet closes`() {
         val url = "https://example.test/photo.jpg"
-        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        val queue = SaveEventQueue()
         installTestImageLoader(imageHeight = 640)
         composeRule.setContent {
             PlazaTheme {
@@ -420,7 +432,8 @@ class ImageViewerTest {
                     initialIndex = 0,
                     onClose = {},
                     onOpenBrowser = {},
-                    saveEvents = events,
+                    saveEvents = queue.events,
+                    onSaveEventShown = queue::consumeThrough,
                 )
             }
         }
@@ -431,7 +444,7 @@ class ImageViewerTest {
         composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
 
         composeRule.mainClock.autoAdvance = false
-        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        queue.emit(SaveOutcome.FAILED)
         composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 1_000L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
@@ -449,7 +462,7 @@ class ImageViewerTest {
     @Test
     fun `an already visible save failure notice does not expire while covered by the action sheet`() {
         val url = "https://example.test/photo.jpg"
-        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        val queue = SaveEventQueue()
         installTestImageLoader(imageHeight = 640)
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
@@ -459,14 +472,16 @@ class ImageViewerTest {
                     initialIndex = 0,
                     onClose = {},
                     onOpenBrowser = {},
-                    saveEvents = events,
+                    saveEvents = queue.events,
+                    onSaveEventShown = queue::consumeThrough,
                 )
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
 
-        assertTrue(events.tryEmit(SaveOutcome.FAILED))
+        queue.emit(SaveOutcome.FAILED)
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(200)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
@@ -483,6 +498,80 @@ class ImageViewerTest {
         composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 500L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+    }
+
+    @Test
+    fun `unshown save outcome waiting behind the action sheet survives viewer recreation without replaying once shown`() {
+        val url = "https://example.test/photo.jpg"
+        val saveGate = CompletableDeferred<SaveOutcome>()
+        val viewModel = ImageViewerViewModel(
+            saver = object : ImageGallerySaver {
+                override suspend fun save(url: String): SaveOutcome = saveGate.await()
+            },
+        )
+        var recreationKey by mutableIntStateOf(0)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.setContent {
+            PlazaTheme {
+                val savingUrls by viewModel.savingUrls.collectAsState()
+                val saveEvents by viewModel.saveEvents.collectAsState()
+                key(recreationKey) {
+                    ImageViewerScreen(
+                        urls = listOf(url),
+                        initialIndex = 0,
+                        onClose = {},
+                        savingUrls = savingUrls,
+                        saveEvents = saveEvents,
+                        onSaveEventShown = viewModel::consumeSaveEventsThrough,
+                        onSave = viewModel::save,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Start a save, open the action sheet, and let the write fail while covered.
+        viewModel.save(url)
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
+
+        saveGate.complete(SaveOutcome.FAILED)
+        composeRule.waitUntil("save failure recorded in ViewModel", timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            viewModel.saveEvents.value.size == 1
+        }
+        composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+
+        // Recreate the viewer while the outcome is still unshown: it must appear in the new viewer.
+        composeRule.mainClock.autoAdvance = false
+        recreationKey++
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+        assertTrue(viewModel.saveEvents.value.isEmpty())
+
+        // Once presented, another recreation must not replay the already-shown notice.
+        recreationKey++
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertDoesNotExist()
+    }
+
+    private class SaveEventQueue {
+        private var nextId = 0L
+        var events by mutableStateOf<List<ImageSaveEvent>>(emptyList())
+            private set
+
+        fun emit(outcome: SaveOutcome) {
+            events = events + ImageSaveEvent(id = ++nextId, outcome = outcome)
+        }
+
+        fun consumeThrough(id: Long) {
+            events = events.filter { it.id > id }
+        }
     }
 
     private fun waitForImageState(description: String, condition: () -> Boolean) {

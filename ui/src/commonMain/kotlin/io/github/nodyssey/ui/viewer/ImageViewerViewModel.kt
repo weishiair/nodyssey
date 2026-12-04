@@ -1,52 +1,66 @@
 package io.github.nodyssey.ui.viewer
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** One completed gallery write with a unique [id], even when consecutive outcomes match. */
+@Immutable
+data class ImageSaveEvent(
+    val id: Long,
+    val outcome: SaveOutcome,
+)
 
 /**
  * Owns the gallery-save side effect so it outlives the composition: launched from the screen's own
  * scope, a rotation mid-write cancelled the download and dropped the outcome the user was owed.
  *
- * Results flow through a buffered [Channel] rather than a nullable `StateFlow` so consecutive
- * identical outcomes are preserved, a completion during a rotation gap is delivered on re-attach,
- * and an already-displayed notice is never replayed after a configuration change.
+ * Unshown outcomes stay in a [StateFlow] queue until the viewer actually begins presenting them.
+ * Unlike a `Channel` consumed before gating on a closing sheet or an active undo snackbar, a
+ * viewer recreation while waiting keeps the pending outcome intact, while consuming on display
+ * start ensures an already-shown notice is never replayed after a later rotation.
  */
 class ImageViewerViewModel(
     private val saver: ImageGallerySaver,
 ) : ViewModel() {
+
+    private var nextEventId = 0L
 
     private val _savingUrls = MutableStateFlow<Set<String>>(emptySet())
 
     /** URLs currently being written to the gallery, used to disable duplicate taps and show progress. */
     val savingUrls: StateFlow<Set<String>> = _savingUrls.asStateFlow()
 
-    private val _saveEvents = Channel<SaveOutcome>(Channel.BUFFERED)
+    private val _saveEvents = MutableStateFlow<List<ImageSaveEvent>>(emptyList())
 
-    /** One-shot outcomes of completed gallery writes, consumed once by the viewer screen. */
-    val saveEvents: Flow<SaveOutcome> = _saveEvents.receiveAsFlow()
+    /** Pending completed writes waiting to be presented by the viewer screen. */
+    val saveEvents: StateFlow<List<ImageSaveEvent>> = _saveEvents.asStateFlow()
 
     fun save(url: String) {
         val previous = _savingUrls.getAndUpdate { it + url }
         if (url in previous) return
         viewModelScope.launch {
             try {
-                _saveEvents.trySend(saver.save(url))
+                val event = ImageSaveEvent(id = ++nextEventId, outcome = saver.save(url))
+                _saveEvents.update { it + event }
             } finally {
                 _savingUrls.update { it - url }
             }
         }
+    }
+
+    /** Marks all pending save outcomes up through [id] as shown. */
+    fun consumeSaveEventsThrough(id: Long) {
+        _saveEvents.update { events -> events.filter { it.id > id } }
     }
 
     companion object {
