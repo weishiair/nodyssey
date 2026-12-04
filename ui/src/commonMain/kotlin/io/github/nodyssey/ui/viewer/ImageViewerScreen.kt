@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,7 @@ import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_load_anyway
+import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_share
@@ -140,7 +142,13 @@ fun ImageViewerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(saveEvents) {
         saveEvents.collectLatest { outcome ->
-            snackbarHostState.currentSnackbarData?.dismiss()
+            // Leave interactive notices (e.g. "添加到我的表情" with its 撤销 button) intact so
+            // a finishing download does not strip away the undo affordance; only replace passive
+            // notices so consecutive saves refresh promptly.
+            val current = snackbarHostState.currentSnackbarData
+            if (current != null && current.visuals.actionLabel == null) {
+                current.dismiss()
+            }
             snackbarHostState.showSnackbar(
                 ViewerNoticeVisuals(
                     message = getString(outcome.messageRes()),
@@ -169,6 +177,7 @@ fun ImageViewerScreen(
             onSave = { onSave(currentUrl) },
             onShare = { shareText(currentUrl, null) },
             onOpenBrowser = { onOpenBrowser(currentUrl) },
+            onMore = { imageActions.open(ImageActionRequest(url = currentUrl, author = null, floor = null)) },
         )
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -330,6 +339,7 @@ private fun ViewerTopBar(
     onSave: () -> Unit,
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onMore: () -> Unit,
 ) {
     val saveLabel = stringResource(Res.string.viewer_save)
     Row(
@@ -378,6 +388,13 @@ private fun ViewerTopBar(
             PlazaIcon(
                 PlazaIcons.OpenInNew,
                 contentDescription = stringResource(Res.string.action_open_in_browser),
+                tint = VIEWER_CONTENT,
+            )
+        }
+        IconButton(onClick = onMore) {
+            PlazaIcon(
+                PlazaIcons.MoreHoriz,
+                contentDescription = stringResource(Res.string.action_more),
                 tint = VIEWER_CONTENT,
             )
         }
@@ -453,6 +470,7 @@ internal fun ZoomableImage(
 
     var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
+    val moreLabel = stringResource(Res.string.action_more)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -475,7 +493,13 @@ internal fun ZoomableImage(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = Spacing.sm)
-                    .graphicsLayer { translationY = dragY },
+                    .graphicsLayer { translationY = dragY }
+                    .semantics {
+                        onLongClick(label = moreLabel) {
+                            onLongPress()
+                            true
+                        }
+                    },
                 zoomState = zoomState,
                 onLongPress = { onLongPress() },
                 onState = { state ->

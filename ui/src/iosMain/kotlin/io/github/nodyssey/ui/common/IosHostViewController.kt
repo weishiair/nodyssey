@@ -1,9 +1,11 @@
 package io.github.nodyssey.ui.common
 
+import kotlinx.coroutines.delay
 import platform.UIKit.UIApplication
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
+import platform.UIKit.transitionCoordinator
 
 /**
  * The controller a modal should be presented from: the topmost one on the foreground scene's key
@@ -28,3 +30,28 @@ internal fun topmostViewController(): UIViewController? {
         controller = controller.presentedViewController ?: return controller
     }
 }
+
+/**
+ * Waits for any in-flight modal presentation or dismissal on the topmost controller to settle.
+ *
+ * Presenting another modal (such as `UIActivityViewController`) while a native sheet is animating
+ * away is either ignored by UIKit or dismissed alongside the closing sheet.
+ */
+internal suspend fun awaitIdleTopmostViewController(): UIViewController? {
+    var controller = topmostViewController() ?: return null
+    repeat(MAX_TRANSITION_WAIT_FRAMES) {
+        if (
+            !controller.isBeingPresented() &&
+            !controller.isBeingDismissed() &&
+            controller.transitionCoordinator == null
+        ) {
+            return controller
+        }
+        delay(TRANSITION_POLL_MS)
+        controller = topmostViewController() ?: return null
+    }
+    return controller
+}
+
+private const val TRANSITION_POLL_MS = 16L
+private const val MAX_TRANSITION_WAIT_FRAMES = 125

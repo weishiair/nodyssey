@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -66,7 +67,6 @@ import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.image.AnimatedAsyncImage
-import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.richtext.LocalImageLongPress
 import io.github.plaza.designsys.theme.Spacing
 import kotlinx.coroutines.flow.flowOf
@@ -136,6 +136,16 @@ fun ImageActionsSheet(
     // composition with it — cancelling a save half-written and an add before its 撤销 is offered.
     val scope = rememberCoroutineScope()
     val saver = rememberImageGallerySaver(remember { AppDispatchers() })
+    // Share waits until the sheet has left composition so a dismissing native iOS sheet does not
+    // intercept or tear down the system share controller presented on top of it.
+    var pendingShareUrl by remember { mutableStateOf<String?>(null) }
+    val latestOnShare by rememberUpdatedState(onShare)
+    LaunchedEffect(state.request, pendingShareUrl) {
+        val url = pendingShareUrl ?: return@LaunchedEffect
+        if (state.request != null) return@LaunchedEffect
+        pendingShareUrl = null
+        latestOnShare?.invoke(url)
+    }
     val request = state.request ?: return
     val library = LocalStickerLibrary.current
     val uriHandler = LocalUriHandler.current
@@ -165,7 +175,9 @@ fun ImageActionsSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 val context = LocalPlatformContext.current
                 val imageRequest = remember(request.url) {
-                    ImageRequest.Builder(context).data(request.url).allowMeteredImage(true).build()
+                    // Respect the Wi-Fi-only image preference: cached pictures still render from
+                    // disk/memory, while deferred images are not fetched merely by opening the menu.
+                    ImageRequest.Builder(context).data(request.url).build()
                 }
                 Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small)) {
                     AnimatedAsyncImage(
@@ -268,8 +280,8 @@ fun ImageActionsSheet(
                         icon = Icons.Default.Share,
                         showChevron = false,
                         onClick = {
+                            pendingShareUrl = request.url
                             dismiss()
-                            onShare(request.url)
                         },
                     )
                 }

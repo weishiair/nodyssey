@@ -4,8 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -14,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -22,10 +29,29 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
+import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
 import com.github.panpf.zoomimage.CoilZoomState
+import io.github.nodyssey.data.inMemoryDatabase
+import io.github.nodyssey.data.testSettingsRepository
+import io.github.nodyssey.ui.sticker.FakeStickerHttp
+import io.github.nodyssey.ui.sticker.ImageActionRequest
+import io.github.nodyssey.ui.sticker.ImageActionsSheet
+import io.github.nodyssey.ui.sticker.ImageActionsState
+import io.github.nodyssey.ui.sticker.LocalStickerLibrary
+import io.github.nodyssey.ui.sticker.testStickerLibrary
+import io.github.plaza.designsys.image.ImageNetworkPolicyInterceptor
 import io.github.plaza.designsys.image.StoredImageInterceptor
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,9 +63,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-@OptIn(DelicateCoilApi::class)
+@OptIn(DelicateCoilApi::class, ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ImageViewerTest {
@@ -210,6 +237,175 @@ class ImageViewerTest {
 
         composeRule.onNodeWithContentDescription("保存").assertIsNotEnabled()
         assertEquals(0, saveClicks)
+    }
+
+    @Test
+    fun `action sheet defers sharing until the sheet leaves composition`() {
+        val url = "https://example.test/photo.jpg"
+        installTestImageLoader(imageHeight = 640)
+        var sheetInComposition = false
+        var sheetActiveWhenShared: Boolean? = null
+        val shared = mutableListOf<String>()
+
+        composeRule.setContent {
+            PlazaTheme {
+                val actions = remember {
+                    ImageActionsState().apply {
+                        open(ImageActionRequest(url = url, author = null, floor = null))
+                    }
+                }
+                if (actions.request != null) {
+                    DisposableEffect(Unit) {
+                        sheetInComposition = true
+                        onDispose { sheetInComposition = false }
+                    }
+                }
+                ImageActionsSheet(
+                    state = actions,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onShare = {
+                        sheetActiveWhenShared = sheetInComposition
+                        shared += it
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("分享").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(url), shared)
+        assertEquals(false, sheetActiveWhenShared)
+    }
+
+    @Test
+    fun `action sheet preview respects the wifi-only deferral policy`() {
+        val url = "https://example.test/deferred.jpg"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val networkReads = mutableListOf<Boolean>()
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(context)
+                .diskCache(null)
+                .components {
+                    add(
+                        ImageNetworkPolicyInterceptor(
+                            imagesOnWifiOnly = flowOf(true),
+                            hasUnmeteredNetwork = { false },
+                        ),
+                    )
+                    add(
+                        Interceptor { chain ->
+                            networkReads += chain.request.networkCachePolicy.readEnabled
+                            ErrorResult(null, chain.request, IOException("blocked in test"))
+                        },
+                    )
+                }
+                .build(),
+        )
+
+        composeRule.setContent {
+            PlazaTheme {
+                val actions = remember {
+                    ImageActionsState().apply {
+                        open(ImageActionRequest(url = url, author = null, floor = null))
+                    }
+                }
+                ImageActionsSheet(
+                    state = actions,
+                    snackbarHostState = remember { SnackbarHostState() },
+                )
+            }
+        }
+        composeRule.waitUntil("preview request intercepted", timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            networkReads.isNotEmpty()
+        }
+
+        assertTrue(networkReads.all { !it })
+    }
+
+    @Test
+    fun `save completion queues behind an active sticker undo snackbar without dismissing undo`() {
+        val url = "https://example.test/sticker.png"
+        val dispatcher = UnconfinedTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val database = inMemoryDatabase(dispatcher)
+        val library = testStickerLibrary(database, testSettingsRepository(scope), FakeStickerHttp(), scope)
+        val events = MutableSharedFlow<SaveOutcome>(extraBufferCapacity = 4)
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                PlazaTheme {
+                    CompositionLocalProvider(LocalStickerLibrary provides library) {
+                        ImageViewerScreen(
+                            urls = listOf(url),
+                            initialIndex = 0,
+                            onClose = {},
+                            saveEvents = events,
+                        )
+                    }
+                }
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithContentDescription("更多").performClick()
+            composeRule.mainClock.advanceTimeBy(200)
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("添加到我的表情").performClick()
+            composeRule.mainClock.advanceTimeBy(300)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("撤销").assertIsDisplayed()
+
+            assertTrue(events.tryEmit(SaveOutcome.SAVED))
+            composeRule.mainClock.advanceTimeBy(300)
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("撤销").assertIsDisplayed()
+            composeRule.onNodeWithText("已保存到相册").assertDoesNotExist()
+
+            composeRule.onNodeWithText("撤销").performClick()
+            composeRule.mainClock.advanceTimeBy(300)
+            composeRule.waitForIdle()
+
+            assertTrue(runBlocking { library.mine.first().isEmpty() })
+            composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
+        } finally {
+            scope.cancel()
+            database.close()
+        }
+    }
+
+    @Test
+    fun `top bar more button and image long-click semantics both open the action sheet`() {
+        val url = "https://example.test/photo.jpg"
+        installTestImageLoader(imageHeight = 640)
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(
+                    urls = listOf(url),
+                    initialIndex = 0,
+                    onClose = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
+        composeRule.onNodeWithText("保存到相册").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存到相册").assertDoesNotExist()
+
+        composeRule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存到相册").assertIsDisplayed()
     }
 
     private fun waitForImageState(description: String, condition: () -> Boolean) {
