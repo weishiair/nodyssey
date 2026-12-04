@@ -145,24 +145,45 @@ fun ImageViewerScreen(
     val noticeScope = rememberCoroutineScope()
     var activeNoticeJob by remember { mutableStateOf<Job?>(null) }
     var queuedEventId by remember { mutableStateOf<Long?>(null) }
-    val pendingSaveEvent = saveEvents.lastOrNull()
+    val pendingSaveEvent = saveEvents.firstOrNull()
     val pendingMessage = pendingSaveEvent?.let { stringResource(it.outcome.messageRes()) }
     val sheetOpen = imageActions.request != null
-    val hasInteractiveNotice = snackbarHostState.currentSnackbarData?.visuals?.actionLabel != null
-    LaunchedEffect(pendingSaveEvent?.id, pendingMessage, sheetOpen, hasInteractiveNotice) {
+    val currentVisuals = snackbarHostState.currentSnackbarData?.visuals
+    val hasInteractiveNotice = currentVisuals?.actionLabel != null
+    val activeFailure = (currentVisuals as? ViewerNoticeVisuals)?.takeIf { it.isError }
+    // If an older write finishes successfully while a newer write's failure is still on screen,
+    // wait for the failure notice to finish instead of overwriting it or dropping the success.
+    val waitingForActiveFailure =
+        activeFailure != null &&
+            pendingSaveEvent != null &&
+            pendingSaveEvent.outcome == SaveOutcome.SAVED &&
+            pendingSaveEvent.requestSequence < activeFailure.requestSequence
+    LaunchedEffect(
+        pendingSaveEvent?.id,
+        pendingMessage,
+        sheetOpen,
+        hasInteractiveNotice,
+        waitingForActiveFailure,
+    ) {
         val event = pendingSaveEvent ?: return@LaunchedEffect
         val message = pendingMessage?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
-        // Hold unshown outcomes in ViewModel state while the action sheet or an interactive
-        // snackbar (e.g. "添加到我的表情" with 撤销) occupies the viewer, so a recreation during
-        // that wait still delivers the outcome instead of dropping an already-consumed event.
-        if (sheetOpen || hasInteractiveNotice) return@LaunchedEffect
+        // Hold unshown outcomes in ViewModel state while the action sheet, an interactive
+        // snackbar (e.g. "添加到我的表情" with 撤销), or a newer failure notice occupies the viewer,
+        // so a recreation during that wait still delivers the outcome.
+        if (sheetOpen || hasInteractiveNotice || waitingForActiveFailure) return@LaunchedEffect
         if (queuedEventId == event.id) return@LaunchedEffect
-        // Re-check live state in case a sheet or undo snackbar appeared earlier in the same frame.
+        // Re-check live state in case a sheet, undo snackbar or newer failure appeared earlier in the same frame.
         if (imageActions.request != null) return@LaunchedEffect
         val current = snackbarHostState.currentSnackbarData
-        if (current?.visuals?.actionLabel != null) return@LaunchedEffect
+        val liveVisuals = current?.visuals
+        if (liveVisuals?.actionLabel != null) return@LaunchedEffect
+        val liveFailure = (liveVisuals as? ViewerNoticeVisuals)?.takeIf { it.isError }
+        if (liveFailure != null && event.outcome == SaveOutcome.SAVED && event.requestSequence < liveFailure.requestSequence) {
+            return@LaunchedEffect
+        }
         val visuals = ViewerNoticeVisuals(
             eventId = event.id,
+            requestSequence = event.requestSequence,
             message = message,
             isError = event.outcome != SaveOutcome.SAVED,
             displayDurationMillis = if (event.outcome == SaveOutcome.SAVED) {
@@ -172,11 +193,11 @@ fun ImageViewerScreen(
             },
         )
         // Only hand the visuals to SnackbarHost here; actual consumption happens in ViewerNoticeHost
-        // once this notice becomes the visible currentSnackbarData so recreation while queued behind
-        // an undo snackbar still preserves the unshown save outcome.
+        // once this notice becomes the visible currentSnackbarData so recreation while queued
+        // still preserves the unshown save outcome.
         queuedEventId = event.id
         activeNoticeJob?.cancel()
-        if (current != null && current.visuals.actionLabel == null) {
+        if (current != null && liveVisuals?.actionLabel == null) {
             current.dismiss()
         }
         activeNoticeJob = noticeScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -262,6 +283,7 @@ fun ImageViewerScreen(
 
 private data class ViewerNoticeVisuals(
     val eventId: Long,
+    val requestSequence: Long,
     override val message: String,
     val isError: Boolean,
     val displayDurationMillis: Long,

@@ -522,7 +522,7 @@ class ImageViewerTest {
                         onClose = {},
                         savingUrls = savingUrls,
                         saveEvents = saveEvents,
-                        onSaveEventShown = viewModel::consumeSaveEventsThrough,
+                        onSaveEventShown = viewModel::consumeSaveEvent,
                         onSave = viewModel::save,
                     )
                 }
@@ -589,7 +589,7 @@ class ImageViewerTest {
                                 onClose = {},
                                 savingUrls = savingUrls,
                                 saveEvents = saveEvents,
-                                onSaveEventShown = viewModel::consumeSaveEventsThrough,
+                                onSaveEventShown = viewModel::consumeSaveEvent,
                                 onSave = viewModel::save,
                             )
                         }
@@ -641,17 +641,85 @@ class ImageViewerTest {
         }
     }
 
+    @Test
+    fun `older concurrent save success waits behind a newer failure and still displays afterwards`() {
+        val olderUrl = "https://example.test/older.jpg"
+        val newerUrl = "https://example.test/newer.jpg"
+        val gates = mutableMapOf(
+            olderUrl to CompletableDeferred<SaveOutcome>(),
+            newerUrl to CompletableDeferred<SaveOutcome>(),
+        )
+        val viewModel = ImageViewerViewModel(
+            saver = object : ImageGallerySaver {
+                override suspend fun save(url: String): SaveOutcome = gates.getValue(url).await()
+            },
+        )
+        installTestImageLoader(imageHeight = 640)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            PlazaTheme {
+                val savingUrls by viewModel.savingUrls.collectAsState()
+                val saveEvents by viewModel.saveEvents.collectAsState()
+                ImageViewerScreen(
+                    urls = listOf(olderUrl, newerUrl),
+                    initialIndex = 0,
+                    onClose = {},
+                    savingUrls = savingUrls,
+                    saveEvents = saveEvents,
+                    onSaveEventShown = viewModel::consumeSaveEvent,
+                    onSave = viewModel::save,
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        viewModel.save(olderUrl)
+        viewModel.save(newerUrl)
+        gates.getValue(newerUrl).complete(SaveOutcome.FAILED)
+        composeRule.waitUntil("newer failure consumed onto screen", timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            composeRule.mainClock.advanceTimeBy(200)
+            runCatching { composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed() }.isSuccess
+        }
+
+        // Older write succeeds while the newer failure is still on screen: it must wait, not overwrite.
+        gates.getValue(olderUrl).complete(SaveOutcome.SAVED)
+        composeRule.waitUntil("older success queued", timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            viewModel.saveEvents.value.size == 1
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("保存失败，稍后再试").assertIsDisplayed()
+        composeRule.onNodeWithText("已保存到相册").assertDoesNotExist()
+
+        // Once the failure notice finishes its duration, the older picture's success appears next.
+        composeRule.mainClock.advanceTimeBy(ERROR_NOTICE_DURATION_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已保存到相册").assertIsDisplayed()
+        assertTrue(viewModel.saveEvents.value.isEmpty())
+
+        composeRule.mainClock.advanceTimeBy(SAVED_NOTICE_DURATION_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已保存到相册").assertDoesNotExist()
+    }
+
     private class SaveEventQueue {
         private var nextId = 0L
         var events by mutableStateOf<List<ImageSaveEvent>>(emptyList())
             private set
 
         fun emit(outcome: SaveOutcome) {
-            events = events + ImageSaveEvent(id = ++nextId, outcome = outcome)
+            val id = ++nextId
+            events = events + ImageSaveEvent(id = id, outcome = outcome, requestSequence = id)
         }
 
         fun consumeThrough(id: Long) {
-            events = events.filter { it.id > id }
+            events = events.filterNot { it.id == id }
         }
     }
 

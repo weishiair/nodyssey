@@ -58,7 +58,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             onOpenBrowser = openExternalUrl,
             savingUrls = savingUrls,
             saveEvents = saveEvents,
-            onSaveEventShown = viewModel::consumeSaveEventsThrough,
+            onSaveEventShown = viewModel::consumeSaveEvent,
             onSave = viewModel::save,
         )
     }

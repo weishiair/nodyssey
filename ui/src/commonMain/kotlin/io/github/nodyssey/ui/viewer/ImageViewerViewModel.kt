@@ -13,11 +13,18 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** One completed gallery write with a unique [id], even when consecutive outcomes match. */
+/**
+ * One completed gallery write with a unique completion [id] and its start order [requestSequence].
+ *
+ * Completion [id] grows monotonically as writes finish; [requestSequence] records when the user
+ * tapped save so the UI can let a newer failure finish displaying before showing an older write's
+ * success, without dropping either picture's outcome.
+ */
 @Immutable
 data class ImageSaveEvent(
     val id: Long,
     val outcome: SaveOutcome,
+    val requestSequence: Long = id,
 )
 
 /**
@@ -35,7 +42,6 @@ class ImageViewerViewModel(
 
     private var nextRequestSequence = 0L
     private var nextEventId = 0L
-    private var latestFailureRequest = 0L
 
     private val _savingUrls = MutableStateFlow<Set<String>>(emptySet())
 
@@ -54,14 +60,11 @@ class ImageViewerViewModel(
         viewModelScope.launch {
             try {
                 val outcome = saver.save(url)
-                if (outcome != SaveOutcome.SAVED) {
-                    latestFailureRequest = maxOf(latestFailureRequest, requestSequence)
-                } else if (requestSequence < latestFailureRequest) {
-                    // An older write finished successfully after a newer write already failed;
-                    // drop the stale success so it cannot overwrite the newer failure notice.
-                    return@launch
-                }
-                val event = ImageSaveEvent(id = ++nextEventId, outcome = outcome)
+                val event = ImageSaveEvent(
+                    id = ++nextEventId,
+                    outcome = outcome,
+                    requestSequence = requestSequence,
+                )
                 _saveEvents.update { it + event }
             } finally {
                 _savingUrls.update { it - url }
@@ -69,9 +72,9 @@ class ImageViewerViewModel(
         }
     }
 
-    /** Marks all pending save outcomes up through [id] as shown. */
-    fun consumeSaveEventsThrough(id: Long) {
-        _saveEvents.update { events -> events.filter { it.id > id } }
+    /** Removes the single save outcome [id] once the viewer begins presenting it. */
+    fun consumeSaveEvent(id: Long) {
+        _saveEvents.update { events -> events.filterNot { it.id == id } }
     }
 
     companion object {

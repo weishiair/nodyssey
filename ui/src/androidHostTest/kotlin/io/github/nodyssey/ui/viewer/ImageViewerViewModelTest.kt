@@ -26,7 +26,7 @@ class ImageViewerViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     @Test
-    fun `consecutive saves produce distinct events and only clear through the consumed id`() =
+    fun `consecutive saves produce distinct events and consume only the requested id`() =
         runTest(dispatcher) {
             val viewModel = ImageViewerViewModel(
                 saver = object : ImageGallerySaver {
@@ -43,10 +43,10 @@ class ImageViewerViewModelTest {
             assertEquals(listOf(SaveOutcome.SAVED, SaveOutcome.SAVED), events.map { it.outcome })
             assertNotEquals(events[0].id, events[1].id)
 
-            viewModel.consumeSaveEventsThrough(events[0].id)
+            viewModel.consumeSaveEvent(events[0].id)
             assertEquals(listOf(events[1]), viewModel.saveEvents.value)
 
-            viewModel.consumeSaveEventsThrough(events[1].id)
+            viewModel.consumeSaveEvent(events[1].id)
             assertTrue(viewModel.saveEvents.value.isEmpty())
         }
 
@@ -91,7 +91,7 @@ class ImageViewerViewModelTest {
         }
 
     @Test
-    fun `an older save finishing successfully does not overwrite a newer failed save`() =
+    fun `out-of-order concurrent saves preserve both outcomes with monotonic completion ids and start order`() =
         runTest(dispatcher) {
             val gates = mutableMapOf<String, CompletableDeferred<SaveOutcome>>()
             val viewModel = ImageViewerViewModel(
@@ -114,19 +114,9 @@ class ImageViewerViewModelTest {
             gates.getValue(olderUrl).complete(SaveOutcome.SAVED)
             runCurrent()
 
-            val afterStaleSuccess = viewModel.saveEvents.value
-            assertEquals(listOf(SaveOutcome.FAILED), afterStaleSuccess.map { it.outcome })
-
-            // A subsequent retry started after the failure still reports its success normally.
-            val retryGate = CompletableDeferred<SaveOutcome>()
-            gates[newerUrl] = retryGate
-            viewModel.save(newerUrl)
-            runCurrent()
-            retryGate.complete(SaveOutcome.SAVED)
-            runCurrent()
-
-            val withRetry = viewModel.saveEvents.value
-            assertEquals(listOf(SaveOutcome.FAILED, SaveOutcome.SAVED), withRetry.map { it.outcome })
-            assertTrue(withRetry[0].id < withRetry[1].id)
+            val events = viewModel.saveEvents.value
+            assertEquals(listOf(SaveOutcome.FAILED, SaveOutcome.SAVED), events.map { it.outcome })
+            assertTrue(events[0].id < events[1].id)
+            assertTrue(events[1].requestSequence < events[0].requestSequence)
         }
 }
