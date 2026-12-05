@@ -110,7 +110,9 @@ import io.github.nodyssey.ui.resources.network_check_post_failure_final
 import io.github.nodyssey.ui.resources.network_check_post_failure_headers
 import io.github.nodyssey.ui.resources.network_check_post_failure_hint
 import io.github.nodyssey.ui.resources.network_check_post_failure_none
+import io.github.nodyssey.ui.resources.network_check_post_failure_page
 import io.github.nodyssey.ui.resources.network_check_post_failure_received_cookies
+import io.github.nodyssey.ui.resources.network_check_post_failure_recovery
 import io.github.nodyssey.ui.resources.network_check_post_failure_request
 import io.github.nodyssey.ui.resources.network_check_post_failure_sent_cookies
 import io.github.nodyssey.ui.resources.network_check_post_failure_time
@@ -523,7 +525,7 @@ private fun failureSection(title: String, record: PostResponseDiagnostic?): Chec
         lines = if (record == null) {
             listOf(CheckLine(stringResource(Res.string.network_check_status), stringResource(Res.string.network_check_post_failure_none)))
         } else {
-            listOf(
+            listOfNotNull(
                 CheckLine(stringResource(Res.string.network_check_post_failure_time), Instant.fromEpochMilliseconds(record.recordedAtMillis).toString(), stacked = true),
                 CheckLine(stringResource(Res.string.network_check_status), "HTTP ${record.statusCode}", alert = true),
                 CheckLine(stringResource(Res.string.network_check_post_failure_request), record.requestedUrl, stacked = true),
@@ -550,6 +552,15 @@ private fun failureSection(title: String, record: PostResponseDiagnostic?): Chec
                     stacked = true,
                 ),
                 CheckLine(stringResource(Res.string.network_check_post_failure_received_cookies), record.receivedCookieNames.joinToString().ifEmpty { "—" }, stacked = true),
+                CheckLine(
+                    stringResource(Res.string.network_check_post_failure_recovery),
+                    listOfNotNull(
+                        record.recovery,
+                        "clearance_sent".takeIf { record.cfMitigated && "cf_clearance" in record.sentCookieNames },
+                    ).joinToString("; ").ifEmpty { "—" },
+                    stacked = true,
+                ),
+                record.pageSample?.let { CheckLine(stringResource(Res.string.network_check_post_failure_page), it, stacked = true) },
                 CheckLine(
                     stringResource(Res.string.network_check_post_failure_connection),
                     listOfNotNull(

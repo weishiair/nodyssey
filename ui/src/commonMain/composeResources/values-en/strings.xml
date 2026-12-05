@@ -1018,8 +1018,8 @@
 
     <string name="viewer_save">Save</string>
 
-    <string name="viewer_gesture_hint">Double-tap to zoom · Swipe down to close</string>
-    <string name="viewer_zoom_hint">Double-tap or pinch to zoom</string>
+    <string name="viewer_gesture_hint">Double-tap to zoom · Long-press for options · Swipe down to close</string>
+    <string name="viewer_zoom_hint">Double-tap or pinch to zoom · Long-press for options</string>
     <string name="viewer_saved">Saved to the gallery</string>
     <string name="viewer_save_failed">Could not save — try again later</string>
     <string name="viewer_save_unsupported">Below Android 10 the gallery cannot be written without a permission; Share it to another app instead</string>
@@ -1914,6 +1914,10 @@
     <string name="settings_search_history_limit">Search history limit</string>
     <string name="settings_search_history_limit_hint">Separate limits for posts and users; lowering the limit removes older entries</string>
     <string name="settings_search_history_limit_count">%1$d per type</string>
+    <string name="settings_display_density">Display density</string>
+    <string name="settings_display_density_hint">Compact grouped feed and thread reply lists that fit more on screen</string>
+    <string name="settings_display_density_standard">Standard</string>
+    <string name="settings_display_density_compact">Compact</string>
     <string name="settings_post_reply_style">Post reply layout</string>
     <string name="settings_post_reply_style_hint">Choose the layout for reading replies</string>
     <string name="settings_post_reply_style_flat">Full width</string>
@@ -2223,4 +2227,14 @@
     <string name="vps_at_value">at value</string>
     <string name="vps_unknown">--</string>
     <string name="vps_percent">%1$d%</string>
+    <string name="security_check_stalled">The security check is not finishing. The site may be refusing in-app browsers; try your browser instead.</string>
+    <string name="network_check_post_failure_page">Error page</string>
+    <string name="webview_unreachable">The in-app browser can't reach NodeSeek. This network's DNS may be sending it to the wrong address. With encrypted DNS on, page loads use the app's route, but sign-in, replies and some third-party scripts still use the system network. Try Private DNS in system settings, another network, or an external browser.</string>
+    <string name="web_recovery_title">Load through the in-app browser during security checks</string>
+    <string name="web_recovery_hint">When the site runs its security check, the app opens the page in a hidden in-app browser, lets the site's own scripts pass the check, and takes the content from there. This is automation the site does not offer; if it is detected, your account or this network may be affected. Your call.</string>
+    <string name="network_web_compat_title">Web compatibility mode</string>
+    <string name="network_web_compat_hint">Every read goes through the in-app browser first, instead of only after being blocked. Slower than direct requests; falls back to them when the page cannot load.</string>
+    <string name="network_check_post_failure_recovery">Browser loading</string>
+    <string name="security_check_stale_banner">Security check in progress, showing cached content</string>
+    <string name="action_view_latest_in_web">Latest in browser</string>
 </resources>

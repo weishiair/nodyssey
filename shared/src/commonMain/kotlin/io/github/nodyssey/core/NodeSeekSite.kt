@@ -105,6 +105,7 @@ object NodeSeekSite {
                 rateLimit = Selectors.RATE_LIMIT_MARKERS,
                 siteSecurityCheck = Selectors.SITE_SECURITY_CHECK_MARKERS,
                 siteSecurityCheckGeneric = Selectors.SITE_SECURITY_CHECK_GENERIC_MARKERS,
+                siteSecurityCheckSummary = Selectors.SITE_SECURITY_CHECK_SUMMARIES,
             ),
         )
 

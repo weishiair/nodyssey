@@ -2,7 +2,13 @@ package io.github.nodyssey.ui.viewer
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
+import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.viewer_save_failed
+import io.github.nodyssey.ui.resources.viewer_save_no_permission
+import io.github.nodyssey.ui.resources.viewer_save_unsupported
+import io.github.nodyssey.ui.resources.viewer_saved
 import io.github.plaza.core.AppDispatchers
+import org.jetbrains.compose.resources.StringResource
 
 /** Why a save did not happen, so the screen can say something more useful than "失败". */
 enum class SaveOutcome {
@@ -22,6 +28,14 @@ enum class SaveOutcome {
     PERMISSION_DENIED,
     FAILED,
 }
+
+internal fun SaveOutcome.messageRes(): StringResource =
+    when (this) {
+        SaveOutcome.SAVED -> Res.string.viewer_saved
+        SaveOutcome.UNSUPPORTED_OS -> Res.string.viewer_save_unsupported
+        SaveOutcome.PERMISSION_DENIED -> Res.string.viewer_save_no_permission
+        SaveOutcome.FAILED -> Res.string.viewer_save_failed
+    }
 
 /**
  * Writes a viewed image into wherever this platform keeps pictures.

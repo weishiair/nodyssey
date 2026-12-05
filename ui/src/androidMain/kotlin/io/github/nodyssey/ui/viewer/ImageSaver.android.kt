@@ -16,6 +16,7 @@ import coil3.request.SuccessResult
 import coil3.toBitmap
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.runCatchingExceptCancellation
+import io.github.plaza.designsys.image.allowMeteredImage
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
 
@@ -89,7 +90,7 @@ private suspend fun saveImageToGallery(
                     true
                 }
             } else {
-                val request = ImageRequest.Builder(context).data(url).build()
+                val request = ImageRequest.Builder(context).data(url).allowMeteredImage(true).build()
                 val result = SingletonImageLoader.get(context).execute(request)
                 val bitmap =
                     (result as? SuccessResult)?.image?.toBitmap()
@@ -122,7 +123,7 @@ private suspend fun encodedBytes(context: Context, url: String): ByteArray? {
         }
 
     fromCache()?.let { return it }
-    val result = loader.execute(ImageRequest.Builder(context).data(url).build())
+    val result = loader.execute(ImageRequest.Builder(context).data(url).allowMeteredImage(true).build())
     if (result !is SuccessResult) return null
     return fromCache()
 }

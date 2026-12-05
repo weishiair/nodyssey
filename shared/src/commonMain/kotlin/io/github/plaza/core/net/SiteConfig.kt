@@ -165,6 +165,12 @@ data class PageMarkers(
      * challenge scripts; these never do.
      */
     val siteSecurityCheckGeneric: List<String> = emptyList(),
+    /**
+     * The site's check as captured in the field, in [pageSummary]'s shape — its title and visible
+     * text, joined by ` | ` — for the version of the page whose sentences its script draws. Compared
+     * whole and case-insensitively, against a small 403 only; see [isCapturedSecurityCheck].
+     */
+    val siteSecurityCheckSummary: List<String> = emptyList(),
 )
 
 /**

@@ -231,6 +231,7 @@ dependencies {
     implementation(libs.okhttp)
     // 加密 DNS: the `Dns` implementation behind `AppDns`. See `core/net/AppDns.kt`.
     implementation(libs.okhttp.dnsoverhttps)
+    implementation(libs.okhttp.brotli)
     // Standalone ECH for Android 8–16; Android 17 retains its native TLS implementation.
     implementation(libs.conscrypt.android)
     testImplementation(libs.conscrypt.openjdk)

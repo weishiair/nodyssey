@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.ui.common.describedAsLoading
@@ -46,8 +50,13 @@ import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_open_in_external_browser
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.proxy_webview_unavailable
+import io.github.nodyssey.ui.resources.security_check_stalled
 import io.github.nodyssey.ui.resources.webview_load_failed
+import io.github.nodyssey.ui.resources.webview_unreachable
 import io.github.plaza.core.net.UserAgent
+import io.github.plaza.core.net.WebViewRequestRoute
+import io.github.plaza.core.net.isGenericSiteSecurityCheck
+import io.github.plaza.core.net.isSiteSecurityCheck
 import io.github.plaza.core.net.resolveUserAgent
 import io.github.plaza.designsys.component.PlazaBackHandler
 import kotlinx.coroutines.delay
@@ -159,7 +168,8 @@ internal fun WebViewScreen(
     onGoalReached: (() -> Unit)? = null,
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
-    var popup by remember { mutableStateOf<WebView?>(null) }
+    var webViewSession by remember { mutableStateOf<WebViewRequestRoute.Session?>(null) }
+    var popup by remember { mutableStateOf<Pair<WebView, WebViewRequestRoute.Session>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadFailed by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -196,6 +206,51 @@ internal fun WebViewScreen(
                 val token = runCatching { Json.decodeFromString<String?>(result) }.getOrNull()
                 if (!token.isNullOrBlank()) current.onToken(token)
             }
+        }
+    }
+
+    // The site's own security check, met on a 管理 page: say so once it has stalled long enough to
+    // be the in-app-browser case the iOS page names. Once the check lets the page through the page
+    // stays — the reader opened it to read, and while the check stands the screen they came from
+    // would only be refused again — and only the notice goes.
+    var checkStalled by remember { mutableStateOf(false) }
+    LaunchedEffect(webView, canLeaveToBrowser) {
+        val view = webView ?: return@LaunchedEffect
+        if (!canLeaveToBrowser) return@LaunchedEffect
+        val markers = NodeSeekSite.CONFIG.markers
+        var checkSince: Long? = null
+        while (true) {
+            delay(SECURITY_CHECK_POLL_MILLIS)
+            val raw = view.evaluateResult(PAGE_READ_SCRIPT) ?: continue
+            val html = runCatching { Json.decodeFromString<String?>(raw) }.getOrNull().orEmpty()
+            val onCheck = isSiteSecurityCheck(html, markers) || isGenericSiteSecurityCheck(200, html, markers)
+            when {
+                onCheck -> {
+                    val since = checkSince ?: System.currentTimeMillis().also { checkSince = it }
+                    checkStalled = System.currentTimeMillis() - since > SECURITY_CHECK_STALL_MILLIS
+                }
+
+                checkSince != null && markers.usablePage.any(html::contains) -> {
+                    checkSince = null
+                    checkStalled = false
+                }
+            }
+        }
+    }
+
+    // A page that never drew anything: on a network whose DNS answers the site with an address that
+    // goes nowhere, the web view waits on the connection with nothing to show and no error to raise.
+    var unreachable by remember { mutableStateOf(false) }
+    LaunchedEffect(webView) {
+        val view = webView ?: return@LaunchedEffect
+        val since = System.currentTimeMillis()
+        while (true) {
+            delay(SECURITY_CHECK_POLL_MILLIS)
+            val raw = view.evaluateResult(PAGE_READ_SCRIPT) ?: continue
+            val html = runCatching { Json.decodeFromString<String?>(raw) }.getOrNull().orEmpty()
+            val drew = html.length > BLANK_PAGE_CHARS
+            unreachable = !drew && System.currentTimeMillis() - since > UNREACHABLE_STALL_MILLIS
+            if (drew) return@LaunchedEffect
         }
     }
 
@@ -259,11 +314,33 @@ internal fun WebViewScreen(
 
                 WebViewNetworkState.Ready -> Unit
             }
+            if (unreachable && !checkStalled) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f),
+                ) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(Res.string.webview_unreachable), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { openExternal(currentUrl) }) { Text(stringResource(Res.string.action_open_in_external_browser)) }
+                    }
+                }
+            }
+            if (checkStalled) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f),
+                ) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(Res.string.security_check_stalled), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { openExternal(currentUrl) }) { Text(stringResource(Res.string.action_open_in_external_browser)) }
+                    }
+                }
+            }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     WebView(context).apply {
-                        configureForNodeSeek(
+                        webViewSession = configureForNodeSeek(
                             userAgent = userAgent,
                             staysHere = { staysHere(it) },
                             openExternal = { openExternal(it) },
@@ -282,7 +359,10 @@ internal fun WebViewScreen(
                                 loading = false
                                 loadFailed = true
                             },
-                            onOpenPopup = { child -> popup = child },
+                            onOpenPopup = { child, childSession ->
+                                popup?.second?.release()
+                                popup = child to childSession
+                            },
                             onClosePopup = { popup = null },
                             onBlockedNavigation = { openExternal(it) },
                         )
@@ -293,6 +373,8 @@ internal fun WebViewScreen(
                 onRelease = { view ->
                     // Last chance to persist, and the only place the WebView gets torn down — one
                     // undestroyed WebView holds on to its whole rendering stack.
+                    webViewSession?.release()
+                    webViewSession = null
                     CookieManager.getInstance().flush()
                     webView = null
                     view.stopLoading()
@@ -304,11 +386,12 @@ internal fun WebViewScreen(
             // so a WebView that quietly turns that into a same-window navigation loses the opener and
             // the binding never lands. Drawn over the page it belongs to, and dismissed by the same
             // `window.close()` the widget already calls.
-            popup?.let { child ->
+            popup?.let { (child, childSession) ->
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { child },
                     onRelease = { view ->
+                        childSession.release()
                         CookieManager.getInstance().flush()
                         view.stopLoading()
                         view.destroy()
@@ -364,7 +447,7 @@ private fun WebView.configureForNodeSeek(
     onPageLoaded: (WebView) -> Unit,
     onPageLoadStarted: () -> Unit,
     onPageLoadFailed: () -> Unit,
-    onOpenPopup: (WebView) -> Unit,
+    onOpenPopup: (WebView, WebViewRequestRoute.Session) -> Unit,
     onClosePopup: () -> Unit,
     /**
      * What happens to a navigation that reached `onPageStarted` without passing [staysHere] — see
@@ -372,7 +455,7 @@ private fun WebView.configureForNodeSeek(
      * additionally closes itself, because a popup with nothing to show is not a screen to leave up.
      */
     onBlockedNavigation: (String) -> Unit,
-) {
+): WebViewRequestRoute.Session {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.allowFileAccess = false
@@ -403,7 +486,7 @@ private fun WebView.configureForNodeSeek(
             val host = view ?: return false
             val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
             val child = WebView(host.context)
-            child.configureForNodeSeek(
+            val childSession = child.configureForNodeSeek(
                 userAgent = userAgent,
                 staysHere = staysHere,
                 openExternal = openExternal,
@@ -420,7 +503,7 @@ private fun WebView.configureForNodeSeek(
                     openExternal(url)
                 },
             )
-            onOpenPopup(child)
+            onOpenPopup(child, childSession)
             transport.webView = child
             resultMsg.sendToTarget()
             return true
@@ -430,7 +513,13 @@ private fun WebView.configureForNodeSeek(
             onClosePopup()
         }
     }
+    WebViewRequestRoute.hookServiceWorkers()
+    val routeSession = WebViewRequestRoute.prepare(this)
     webViewClient = object : WebViewClient() {
+        // 加密 DNS and ECH for the site's own requests — see [WebViewRequestRoute].
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+            routeSession.intercept(request)
+
         override fun shouldOverrideUrlLoading(
             view: WebView?,
             request: WebResourceRequest?,
@@ -484,4 +573,18 @@ private fun WebView.configureForNodeSeek(
             if (request?.isForMainFrame == true) onPageLoadFailed()
         }
     }
+    return routeSession
 }
+
+private const val SECURITY_CHECK_POLL_MILLIS = 1_000L
+
+/** Long past a slow page's first paint, short of the minutes a dead route takes to time out. */
+private const val UNREACHABLE_STALL_MILLIS = 10_000L
+
+/** An empty document is `<html><head></head><body></body></html>`; anything drawn is longer. */
+private const val BLANK_PAGE_CHARS = 200
+
+/** Long enough for the check to finish on a WebView that can pass it, which takes a few seconds. */
+private const val SECURITY_CHECK_STALL_MILLIS = 12_000L
+
+private const val PAGE_READ_SCRIPT = "document.documentElement ? document.documentElement.outerHTML : ''"

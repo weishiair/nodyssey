@@ -57,6 +57,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,6 +124,7 @@ import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.composer.PostEditTarget
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
@@ -131,6 +133,7 @@ import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.BottomPullToRefreshBox
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
@@ -162,6 +165,7 @@ import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_refresh
 import io.github.nodyssey.ui.resources.action_share
+import io.github.nodyssey.ui.resources.action_view_latest_in_web
 import io.github.nodyssey.ui.resources.chicken_dialog_body
 import io.github.nodyssey.ui.resources.chicken_dialog_body_free
 import io.github.nodyssey.ui.resources.chicken_dialog_confirm
@@ -227,13 +231,16 @@ import io.github.nodyssey.ui.resources.post_unpin_action
 import io.github.nodyssey.ui.resources.post_unpin_body
 import io.github.nodyssey.ui.resources.post_unpin_success
 import io.github.nodyssey.ui.resources.post_untrack_thread
+import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.user_note_action
 import io.github.nodyssey.ui.richtext.PostRichContent
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.nodyssey.ui.sticker.ImageActionsFrom
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
 import io.github.nodyssey.ui.sticker.LocalImageActions
 import io.github.nodyssey.ui.sticker.rememberImageActionsState
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
@@ -248,6 +255,7 @@ import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
+import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
@@ -853,6 +861,19 @@ fun PostDetailScreen(
                 }
                 val error = state.error
                 val pressHaptics = rememberPlatformHaptics()
+                // A thread already on screen stays there through the site's check: one short strip
+                // says the page is the cached copy, and offers the web view for the latest.
+                val staleBanner = stringResource(Res.string.security_check_stale_banner)
+                val viewLatest = stringResource(Res.string.action_view_latest_in_web)
+                LaunchedEffect(error, state.hasContent) {
+                    if (!state.hasContent || error !is SiteError.SecurityCheck) return@LaunchedEffect
+                    val result = snackbarHostState.showSnackbar(
+                        message = staleBanner,
+                        actionLabel = viewLatest.takeIf { embeddedWebViewPassesSiteSecurityCheck },
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) onOpenBrowser(postUrl)
+                }
                 when {
                     /*
                      * Only where nothing told us anything about this thread — a notification, a deep
@@ -1240,14 +1261,16 @@ private fun ReplySurface(
         animationSpec = if (highlighted) motionScheme.fastEffectsSpec() else motionScheme.slowEffectsSpec(),
         label = "floorHighlightAccent",
     )
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val cardGutter = if (compact) LayerPageGutter else 12.dp
     val accentColor = scheme.primary
     Surface(
         modifier =
         Modifier
             .padding(
-                start = if (cards) 12.dp else 0.dp,
-                end = if (cards) 12.dp else 0.dp,
-                bottom = if (cards) 9.dp else 0.dp,
+                start = if (cards) cardGutter else 0.dp,
+                end = if (cards) cardGutter else 0.dp,
+                bottom = if (cards) (if (compact) LayerCardGap else 9.dp) else 0.dp,
             ).fillMaxWidth()
             .then(
                 if (!cards && accentAlpha > 0.01f) {
@@ -1580,6 +1603,7 @@ private fun ThreadList(
     bottomPadding: Dp,
 ) {
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     LazyColumn(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
@@ -1590,7 +1614,7 @@ private fun ThreadList(
             // The official page's own 8dp gutter; each floor adds its 10dp inset inside it.
             PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = topInset + Spacing.xs, bottom = bottomPadding)
         } else {
-            PaddingValues(top = topInset + Spacing.sm, bottom = bottomPadding)
+            PaddingValues(top = topInset + if (compact) Spacing.xs else Spacing.sm, bottom = bottomPadding)
         },
         modifier = modifier.fillMaxHeight(),
     ) {
@@ -1915,10 +1939,11 @@ private fun ThreadHeader(
     onOpenOriginalPost: (() -> Unit)? = null,
     onTitlePlaced: (LayoutCoordinates) -> Unit = {},
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     Column(
         modifier =
         modifier.then(if (onOpenOriginalPost != null) Modifier.clickable(onClick = onOpenOriginalPost) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else Spacing.sm),
     ) {
         val category = body?.categoryTitle ?: preview?.categoryTitle
         // The row that opened this thread names its own key namespace; see THREAD_ORIGIN_*.
@@ -1989,6 +2014,7 @@ private fun ThreadAuthorRow(
     authorName: String,
     modifier: Modifier = Modifier,
     avatarSize: Dp = ThreadAvatarSize,
+    gap: Dp = Spacing.md,
     /** 原版 keeps the site's squircle; the 1.3.4 layouts round the opening post's avatar. */
     avatarShape: Shape = CircleShape,
     /** Put on the avatar and the name only — the badges, note and time beside them are not a way in. */
@@ -2003,7 +2029,7 @@ private fun ThreadAuthorRow(
         // would tie where it lands to how tall that text measures — which changes the moment badges
         // arrive with the thread, under an avatar still settling out of its flight.
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         modifier = modifier,
     ) {
         UserAvatar(
@@ -2097,9 +2123,13 @@ private fun ThreadOpeningPost(
     // Read in the title's placement callback, never in composition; the opening item is placed first.
     val opening = remember { OpeningCoordinates() }
 
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
+    val cardGutter = if (compact) LayerPageGutter else 12.dp
+
     Column(
         modifier = Modifier
-            .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else 12.dp)
+            .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else cardGutter)
             .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
             .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
             .fillMaxWidth()
@@ -2120,13 +2150,13 @@ private fun ThreadOpeningPost(
                 }
             },
             modifier = Modifier
-                .padding(horizontal = ThreadContentInset, vertical = Spacing.lg)
+                .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else Spacing.lg)
                 .floorLongPress(longPress),
         )
         if (!showOpeningPost) return@Column
         Column(
-            modifier = Modifier.padding(start = ThreadContentInset, end = ThreadContentInset),
-            verticalArrangement = Arrangement.spacedBy(Spacing.lg),
+            modifier = Modifier.padding(start = contentInset, end = contentInset),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else Spacing.lg),
         ) opening@{
             if (body != null && blocked) {
                 BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
@@ -2145,6 +2175,8 @@ private fun ThreadOpeningPost(
                     avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
                     authorName = body?.authorName ?: preview?.authorName.orEmpty(),
                     modifier = Modifier.weight(1f),
+                    avatarSize = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
+                    gap = if (compact) 8.dp else Spacing.md,
                     identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
                     accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
                     badges = {
@@ -2207,7 +2239,10 @@ private fun ThreadOpeningPost(
                 onCollect = onCollect,
                 onReply = onReply,
                 onMore = onMore,
-                modifier = Modifier.floorLongPress(longPress),
+                compact = compact,
+                modifier = Modifier
+                    .padding(bottom = if (compact) Spacing.xs else 0.dp)
+                    .floorLongPress(longPress),
             )
         }
     }
@@ -2257,6 +2292,7 @@ private fun OriginalOpeningPost(
     val blocked = body != null && body.isBlocked && !showBlockedContent && !revealedHere
     val longPress = onMore.takeIf { showOpeningPost && !blocked }
     val opening = remember { OpeningCoordinates() }
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
 
     LayerCard(
         modifier = Modifier
@@ -2264,8 +2300,8 @@ private fun OriginalOpeningPost(
             .onPlaced { opening.coordinates = it }
             .floorLongPressSemantics(longPress),
         containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
-        contentPadding = OriginalOpeningPadding,
-        verticalArrangement = Arrangement.spacedBy(OriginalOpeningGap),
+        contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),
     ) {
         ThreadHeader(
             title = title,
@@ -2385,7 +2421,11 @@ internal fun replyBodyStyle(): TextStyle = MaterialTheme.typography.bodyMedium
 
 private val ThreadContentInset = Spacing.lg
 
+private val CompactThreadContentInset = 14.dp
+
 private val ThreadAvatarSize = 32.dp
+
+private val CompactThreadAvatarSize = 24.dp
 
 /**
  * The official build's reply size: `bodyMedium` stepped down to 14/22, one step under the opening
@@ -2405,6 +2445,8 @@ private val OriginalFloorInset = 10.dp
 
 private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
 
+private val CompactOriginalOpeningPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = 10.dp, bottom = 6.dp)
+
 private val OriginalOpeningGap = 8.dp
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2417,6 +2459,7 @@ private fun CommentsHeader(
     /** 原版 uses the upstream's 评论 · N header and its tighter floor inset. */
     original: Boolean = false,
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     FlowRow(
         modifier =
         Modifier
@@ -2424,7 +2467,7 @@ private fun CommentsHeader(
             .padding(
                 start = if (original) OriginalFloorInset else 16.dp,
                 end = if (original) OriginalFloorInset else 12.dp,
-                top = if (original) Spacing.xs else 6.dp,
+                top = if (compact || original) Spacing.xs else 6.dp,
                 bottom = if (original) 0.dp else 2.dp,
             ),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2545,24 +2588,29 @@ private fun CommentRow(
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     spreadActions: Boolean = false,
 ) {
-    FloorRow(modifier = Modifier.floorLongPressSemantics(onMore), bottomPadding = 0.dp, showDivider = showDivider) {
-        Row(
-            modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            UserAvatar(
-                url = comment.avatarUrl,
-                name = comment.authorName,
-                size = ThreadAvatarSize,
-                shape = CircleShape,
-                modifier = Modifier
-                    .authorClickable(comment.authorUid, onAuthorClick)
-                    // The name beside it is the same way in, and the one a screen reader is told about.
-                    .clearAndSetSemantics {},
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    FloorRow(
+        modifier = Modifier.floorLongPressSemantics(onMore),
+        bottomPadding = if (compact) Spacing.xs else 0.dp,
+        showDivider = showDivider,
+    ) {
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                UserAvatar(
+                    url = comment.avatarUrl,
+                    name = comment.authorName,
+                    size = CompactThreadAvatarSize,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .authorClickable(comment.authorUid, onAuthorClick)
+                        .clearAndSetSemantics {},
+                )
                 FlowRow(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
@@ -2577,10 +2625,47 @@ private fun CommentRow(
                     if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
                     FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
                     UserNoteTag(comment.authorUid)
+                    FloorTimeLine(comment)
                 }
-                FloorTimeLine(comment)
+                FloorLabel(comment)
             }
-            FloorLabel(comment)
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().floorLongPress(onMore),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                UserAvatar(
+                    url = comment.avatarUrl,
+                    name = comment.authorName,
+                    size = ThreadAvatarSize,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .authorClickable(comment.authorUid, onAuthorClick)
+                        // The name beside it is the same way in, and the one a screen reader is told about.
+                        .clearAndSetSemantics {},
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = comment.authorName,
+                            style = floorNameStyle(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.authorClickable(comment.authorUid, onAuthorClick),
+                        )
+                        if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
+                        FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
+                        UserNoteTag(comment.authorUid)
+                    }
+                    FloorTimeLine(comment)
+                }
+                FloorLabel(comment)
+            }
         }
         ReportOriginFloor(comment.floor) {
             ImageActionsFrom(comment.authorName, comment.floor) {
@@ -2610,6 +2695,7 @@ private fun CommentRow(
             onEdit = onEdit,
             onMore = onMore,
             spreadActions = spreadActions,
+            compact = compact,
             modifier = Modifier.floorLongPress(onMore),
         )
     }
@@ -2648,6 +2734,7 @@ private fun OriginalCommentRow(
     val scheme = MaterialTheme.colorScheme
     val darkTheme = LocalPlazaDarkTheme.current
     val einkMode = LocalEinkMode.current
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val motionScheme = MaterialTheme.motionScheme
     val tintAlpha by animateFloatAsState(
         targetValue = if (highlighted && !einkMode) floorHighlightTintFraction(darkTheme) else 0f,
@@ -2674,7 +2761,7 @@ private fun OriginalCommentRow(
                 .padding(
                     start = OriginalFloorInset,
                     end = OriginalFloorInset,
-                    top = 8.dp,
+                    top = if (compact) 6.dp else 8.dp,
                     bottom = 0.dp,
                 ).floorLongPressSemantics(onMore),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -2817,15 +2904,19 @@ private fun FloorRow(
     showDivider: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val inset = if (compact) CompactThreadContentInset else ThreadContentInset
+    val topPad = if (compact && verticalPadding > 0.dp) 10.dp else verticalPadding
+    val bottomPad = if (compact && bottomPadding >= 14.dp) 10.dp else bottomPadding
     Column(modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = ThreadContentInset, end = ThreadContentInset, top = verticalPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                .padding(start = inset, end = inset, top = topPad, bottom = bottomPad),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else Spacing.md),
             content = content,
         )
-        if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = ThreadContentInset))
+        if (showDivider) HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = inset))
     }
 }
 
@@ -2947,28 +3038,37 @@ private fun OpeningPostActions(
     onReply: (() -> Unit)?,
     onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
-            ReactionButton(action, reactions, pending, onReact, showZeroCount = true)
+    val row: @Composable () -> Unit = {
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(ReactionAction.Upvote, ReactionAction.ChickenLeg).forEach { action ->
+                ReactionButton(action, reactions, pending, onReact, showZeroCount = true, compact = compact)
+            }
+            if (collected != null) {
+                FloorActionButton(
+                    icon = if (collected) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
+                    label = if (collected) Res.string.post_collected_action else Res.string.post_collect_action,
+                    count = collectionCount?.toString().orEmpty(),
+                    selected = collected,
+                    pending = collectPending,
+                    onClick = onCollect.takeUnless { collectPending },
+                    compact = compact,
+                )
+            }
+            if (onReply != null) FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply, compact = compact)
+            if (onMore != null) FloorMoreButton(onMore, compact = compact)
         }
-        if (collected != null) {
-            FloorActionButton(
-                icon = if (collected) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
-                label = if (collected) Res.string.post_collected_action else Res.string.post_collect_action,
-                count = collectionCount?.toString().orEmpty(),
-                selected = collected,
-                pending = collectPending,
-                onClick = onCollect.takeUnless { collectPending },
-            )
-        }
-        if (onReply != null) FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply)
-        if (onMore != null) FloorMoreButton(onMore)
+    }
+    if (compact) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = row)
+    } else {
+        row()
     }
 }
 
@@ -3083,6 +3183,7 @@ private fun ReactionButton(
     pending: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     showZeroCount: Boolean = false,
+    compact: Boolean = false,
 ) {
     FloorActionButton(
         icon = action.icon(filled = reactions?.hasSpent(action) == true),
@@ -3091,6 +3192,7 @@ private fun ReactionButton(
         spent = reactions?.hasSpent(action) == true,
         pending = pending == action,
         onClick = if (reactions != null && pending == null) ({ onReact(action) }) else null,
+        compact = compact,
     )
 }
 
@@ -3111,27 +3213,35 @@ private fun CommentFoot(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
     spreadActions: Boolean = false,
+    compact: Boolean = false,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
-        horizontalArrangement =
-        if (spreadActions) {
-            Arrangement.spacedBy(Spacing.xs)
-        } else {
-            Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
-        },
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        ReactionButton(ReactionAction.Upvote, reactions, pending, onReact)
-        ReactionButton(ReactionAction.ChickenLeg, reactions, pending, onReact)
-        if (spreadActions) Spacer(Modifier.weight(1f))
-        when {
-            onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit)
-            onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply)
+    val row: @Composable () -> Unit = {
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            // Keep default actions physically right-aligned even in RTL so the lower-left scroll path stays clear.
+            horizontalArrangement =
+            if (spreadActions) {
+                Arrangement.spacedBy(Spacing.xs)
+            } else {
+                Arrangement.Absolute.spacedBy(Spacing.xs, AbsoluteAlignment.Right)
+            },
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReactionButton(ReactionAction.Upvote, reactions, pending, onReact, compact = compact)
+            ReactionButton(ReactionAction.ChickenLeg, reactions, pending, onReact, compact = compact)
+            if (spreadActions) Spacer(Modifier.weight(1f))
+            when {
+                onEdit != null -> FloorActionButton(Icons.Default.Edit, Res.string.post_edit_action, onClick = onEdit, compact = compact)
+                onReply != null -> FloorActionButton(PlazaIcons.Reply, Res.string.post_reply_action, onClick = onReply, compact = compact)
+            }
+            FloorMoreButton(onMore, compact = compact)
         }
-        FloorMoreButton(onMore)
+    }
+    if (compact) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = row)
+    } else {
+        row()
     }
 }
 

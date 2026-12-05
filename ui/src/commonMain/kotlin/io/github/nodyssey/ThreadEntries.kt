@@ -46,7 +46,8 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
         val saver = rememberImageGallerySaver(container.dispatchers)
         val viewModel: ImageViewerViewModel =
             viewModel(factory = ImageViewerViewModel.factory(saver))
-        val saveOutcome by viewModel.saveOutcome.collectAsStateWithLifecycle()
+        val savingUrls by viewModel.savingUrls.collectAsStateWithLifecycle()
+        val saveEvents by viewModel.saveEvents.collectAsStateWithLifecycle()
         ImageViewerScreen(
             urls = key.urls,
             initialIndex = key.index,
@@ -55,7 +56,9 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             // reaching for downloading and sharing, which is the browser's job and not
             // something the session's web view does better.
             onOpenBrowser = openExternalUrl,
-            saveOutcome = saveOutcome,
+            savingUrls = savingUrls,
+            saveEvents = saveEvents,
+            onSaveEventShown = viewModel::consumeSaveEvent,
             onSave = viewModel::save,
         )
     }
