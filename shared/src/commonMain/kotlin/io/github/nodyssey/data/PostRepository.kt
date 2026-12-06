@@ -1,5 +1,6 @@
 package io.github.nodyssey.data
 
+import androidx.compose.runtime.Immutable
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -43,8 +45,11 @@ import kotlinx.coroutines.flow.onStart
  * One row as the list renders it: the post, plus what the user has already seen of it.
  *
  * Read state is joined in at the data layer rather than looked up per row by the UI. A composable
- * that queries while it draws is how a scroll turns janky.
+ * that queries while it draws is how a scroll turns janky. `@Immutable` for the reason given on
+ * [PostSummary]: opening a thread marks it read, the feed reloads, and every row arrives as a new
+ * object even though only one of them changed.
  */
+@Immutable
 data class FeedPost(
     val summary: PostSummary,
     val isRead: Boolean,
@@ -548,7 +553,8 @@ class OfflineFirstPostRepository(
         database.collectedPostMetaDao().clearAll()
     }
 
-    override fun thread(postId: Long): Flow<ThreadSnapshot?> = database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }
+    override fun thread(postId: Long): Flow<ThreadSnapshot?> =
+        database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }.keepingUnchangedFloors()
 
     override suspend fun threadReplyCount(postId: Long): Int? {
         val thread = thread(postId).first() ?: return null
@@ -934,6 +940,37 @@ private fun FeedPostRow.toFeedPost(): FeedPost {
         // coerceAtLeast because a deleted comment can push the current count below the seen one.
         newCommentCount = if (seen == null) 0 else ((post.commentCount ?: 0) - seen).coerceAtLeast(0),
         page = feedPage,
+    )
+}
+
+/**
+ * Hands each emission back with the floors that did not change as the objects the last one held.
+ *
+ * Room answers any write to a thread — a page appended, one reaction landed — by decoding the whole
+ * thread again, so every floor arrives as a new object when only one of them changed. The screen
+ * compares floors by instance, and a new instance of an unchanged floor redraws it all the same.
+ * Comparing by value in the UI instead is what Compose advises against for a model carrying a tree
+ * this size, which is why the instances are kept here, once per emission, rather than compared on
+ * every recomposition there.
+ *
+ * Matched by comment id and kept only when equal, so an edited floor or a new tally always arrives
+ * as the new value. A floor with no id is never matched; it is simply taken as it came.
+ */
+private fun Flow<ThreadSnapshot?>.keepingUnchangedFloors(): Flow<ThreadSnapshot?> =
+    flow {
+        var previous: ThreadSnapshot? = null
+        collect { snapshot ->
+            val kept = previous?.let { earlier -> snapshot?.keepingFloorsOf(earlier) } ?: snapshot
+            previous = kept
+            emit(kept)
+        }
+    }
+
+private fun ThreadSnapshot.keepingFloorsOf(earlier: ThreadSnapshot): ThreadSnapshot {
+    val byId = earlier.comments.filter { it.commentId != null }.associateBy { it.commentId }
+    return copy(
+        body = earlier.body?.takeIf { it == body } ?: body,
+        comments = comments.map { floor -> byId[floor.commentId]?.takeIf { it == floor } ?: floor },
     )
 }
 
