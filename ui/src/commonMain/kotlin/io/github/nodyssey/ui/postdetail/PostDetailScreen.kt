@@ -1632,7 +1632,7 @@ private fun ThreadList(
          * Keep this lazy item intact: reading-position and floor-jump helpers use one header item
          * for both the title and the opening floor.
          */
-        item(key = "body") {
+        item(key = "body", contentType = "body") {
             val body = state.body
             val showOpeningPost = state.firstLoadedPage == 1 && !state.onlyAuthor
             // The opening post is always on page 1, wherever the reader currently is.
@@ -1729,7 +1729,7 @@ private fun ThreadList(
         }
 
         if (state.hasContent) {
-            item(key = "comments-header") {
+            item(key = "comments-header", contentType = "comments-header") {
                 CommentsHeader(
                     state = state,
                     onLoadPrevious = onLoadPrevious,
@@ -1740,12 +1740,16 @@ private fun ThreadList(
             }
         } else {
             // "共 0 条回复" would be a claim, and nobody has counted yet.
-            item(key = "comments-skeleton") { CommentSkeletons() }
+            item(key = "comments-skeleton", contentType = "comments-skeleton") { CommentSkeletons() }
         }
 
         itemsIndexed(
             items = state.comments,
             key = { index, _ -> state.commentKey(index) },
+            // A type of its own, apart from the opening post above: the list averages how long an
+            // item takes per type to decide whether a prefetch fits the frame, and a long first
+            // floor counted as a reply would make every reply look too slow to prefetch.
+            contentType = { _, _ -> "comment" },
         ) { index, comment ->
             // The site page this floor came from, which is the only page whose `__config__` carries
             // its Markdown. Read from the index rather than derived from the floor number: the list
@@ -1823,9 +1827,9 @@ private fun ThreadList(
         }
 
         if (state.isAppending) {
-            item(key = "appending") { AppendSpinner() }
+            item(key = "appending", contentType = "appending") { AppendSpinner() }
         } else if (state.showReadingEnd) {
-            item(key = "thread-end") {
+            item(key = "thread-end", contentType = "thread-end") {
                 Text(
                     stringResource(Res.string.post_reading_end),
                     Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
