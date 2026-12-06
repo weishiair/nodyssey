@@ -10,6 +10,7 @@ import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 
 /**
  * Walks the journey `app/src/main/baseline-prof.txt` is a record of.
@@ -48,9 +49,14 @@ class StartupProfileGenerator {
         baselineProfileRule.collect(packageName = APP) {
             pressHome()
             startActivityAndWait()
+            // A fresh install opens on the welcome pages instead, and the generator always runs on
+            // a fresh install: waiting for the feed alone would time out on every iteration and
+            // record nothing past them. Skipping is remembered, so only the first iteration skips.
+            device.wait(Until.hasObject(By.pkg(APP).text(Pattern.compile("$FEED_TAB|$SKIP_ONBOARDING"))), LAUNCH_TIMEOUT_MS)
+            device.findObject(By.pkg(APP).text(SKIP_ONBOARDING))?.click()
             // The feed has drawn once its tab label is on screen; scrolling from there exercises
             // the row composables and the paging window the way a reader's first minute does.
-            device.wait(Until.hasObject(By.pkg(APP).text("首页")), LAUNCH_TIMEOUT_MS)
+            device.wait(Until.hasObject(By.pkg(APP).text(FEED_TAB)), LAUNCH_TIMEOUT_MS)
             val list = device.findObject(By.pkg(APP).scrollable(true)) ?: return@collect
             repeat(3) {
                 list.fling(Direction.DOWN)
@@ -89,6 +95,8 @@ class StartupProfileGenerator {
         const val APP = "io.github.nodyssey"
         const val LAUNCH_TIMEOUT_MS = 30_000L
         const val CONTENT_TIMEOUT_MS = 10_000L
+        const val FEED_TAB = "首页"
+        const val SKIP_ONBOARDING = "跳过"
         const val BACK = "返回"
         const val THREAD_HEADER = "评论 · "
     }
