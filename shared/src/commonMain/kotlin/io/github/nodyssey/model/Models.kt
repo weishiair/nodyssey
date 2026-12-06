@@ -1,10 +1,18 @@
 package io.github.nodyssey.model
 
+import androidx.compose.runtime.Immutable
 import io.github.plaza.core.richtext.RichNode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** One row in a topic list. */
+/**
+ * One row in a topic list.
+ *
+ * `@Immutable` because every refresh of a list — and every read mark, which invalidates the feed —
+ * decodes these afresh from Room. Unannotated, a row from this module is compared by instance, so an
+ * unchanged row still redrew; the class is flat, so comparing by value costs next to nothing.
+ */
+@Immutable
 data class PostSummary(
     val postId: Long,
     val title: String,
