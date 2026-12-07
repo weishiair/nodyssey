@@ -56,19 +56,21 @@ class NotificationsViewModel(
     private var rawConversationsVersion = 0L
     private var interactionMutationVersion = 0L
     private var allInteractionsReadVersion = 0L
+    private var confirmedAllInteractionsReadVersion = 0L
     private val openedInteractionVersions = mutableMapOf<String, Long>()
 
     init {
-        var activeFingerprint: Int? = null
+        var activeAccountFingerprint: Int? = null
         session.state
             .distinctUntilChangedBy { it.generation }
             .onEach { value ->
-                val switchedAccount = activeFingerprint != null && value.fingerprint != activeFingerprint
-                activeFingerprint = if (value.isSignedIn) value.fingerprint else null
+                val switchedAccount =
+                    activeAccountFingerprint != null && value.accountFingerprint != activeAccountFingerprint
+                activeAccountFingerprint = if (value.isSignedIn) value.accountFingerprint else null
                 // Signing out or switching directly to another account must empty badges and
                 // conversation read watermarks at the repository too, while keeping them intact
                 // across same-account cookie updates such as `cf_clearance`.
-                repository.reconcileSession(value.isSignedIn, value.fingerprint)
+                repository.reconcileSession(value.isSignedIn, value.accountFingerprint)
                 if (!value.isSignedIn || switchedAccount) {
                     loadJob?.cancel()
                     pickerJob?.cancel()
@@ -78,6 +80,7 @@ class NotificationsViewModel(
                     rawConversationsVersion = 0L
                     interactionMutationVersion = 0L
                     allInteractionsReadVersion = 0L
+                    confirmedAllInteractionsReadVersion = 0L
                     openedInteractionVersions.clear()
                     _uiState.update {
                         if (value.isSignedIn) {
@@ -162,7 +165,7 @@ class NotificationsViewModel(
                 counts.await()
                 val loadedItems = interactions.await()
                 val loadedConversations = conversations.await()
-                if (!session.state.value.isSignedIn || session.state.value.fingerprint != account.fingerprint) return@launch
+                if (!session.state.value.isSignedIn || session.state.value.accountFingerprint != account.accountFingerprint) return@launch
                 loadedItems.getOrNull()?.let { freshItems ->
                     rawItems = freshItems
                     rawItemsVersion = startInteractionVersion
@@ -232,6 +235,7 @@ class NotificationsViewModel(
         loadJob?.cancel()
         // Only the groups the button belongs to. Zeroing the whole `NotificationCounts` used to wipe
         // every badge, so 全部已读 on 通知 also claimed the unread 私信 had been read.
+        var pendingInteractionsReadVersion = 0L
         if (tab == NotificationTab.MESSAGES) {
             repository.beginMarkAllMessagesRead()
             _uiState.update {
@@ -244,7 +248,8 @@ class NotificationsViewModel(
             }
         } else {
             interactionMutationVersion++
-            allInteractionsReadVersion = interactionMutationVersion
+            pendingInteractionsReadVersion = interactionMutationVersion
+            allInteractionsReadVersion = pendingInteractionsReadVersion
             tab.categories.forEach { category ->
                 repository.noteRead(category = category, count = state.counts.forCategory(category))
             }
@@ -259,7 +264,7 @@ class NotificationsViewModel(
         viewModelScope.launch {
             if (tab == NotificationTab.MESSAGES) {
                 val writeResult = runCatchingExceptCancellation { messages.markAllRead() }
-                if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
+                if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
                     writeResult
                         .onSuccess {
                             repository.confirmMarkAllMessagesRead()
@@ -276,9 +281,17 @@ class NotificationsViewModel(
                 // the two of them.
                 runCatchingExceptCancellation {
                     tab.categories.forEach { repository.markAllRead(it) }
+                }.onSuccess {
+                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                        confirmedAllInteractionsReadVersion =
+                            maxOf(confirmedAllInteractionsReadVersion, pendingInteractionsReadVersion)
+                    }
                 }.onFailure {
-                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
-                        allInteractionsReadVersion = 0L
+                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                        if (allInteractionsReadVersion == pendingInteractionsReadVersion) {
+                            allInteractionsReadVersion = confirmedAllInteractionsReadVersion
+                        }
+                        _uiState.update { it.copy(items = reconcileInteractions(rawItems, rawItemsVersion)) }
                         refresh()
                     }
                 }
@@ -308,7 +321,7 @@ class NotificationsViewModel(
             // folded row is two unread rows on the server.
             runCatchingExceptCancellation { repository.markViewed(item.sources) }
                 .onFailure {
-                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
+                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
                         if (openedInteractionVersions[id] == openedVersion) {
                             openedInteractionVersions.remove(id)
                         }

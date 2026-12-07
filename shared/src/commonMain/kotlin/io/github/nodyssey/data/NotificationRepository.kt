@@ -242,12 +242,23 @@ class ConversationReadSnapshot internal constructor(
     }
 }
 
+/**
+ * Deduplicated batch claimed by [NotificationRepository.beginConversationMarkRead] for a single
+ * `POST markViewed` call.
+ */
+data class ConversationMarkReadClaim(
+    val callId: Long,
+    val messageIds: List<Long>,
+)
+
 internal data class PendingMarkCall(
     val id: Long,
-    val count: Int,
+    val messageIds: Set<Long>,
     val lastMessageId: Long?,
     val lastTimestampMillis: Long?,
-)
+) {
+    val count: Int get() = messageIds.size
+}
 
 internal data class ConversationReadMark(
     val version: Long,
@@ -290,8 +301,8 @@ class NotificationRepository(
     private data class RepoState(
         /** Server/confirmed baseline before subtracting active in-flight private-message reads. */
         val baseCounts: NotificationCounts = NotificationCounts(),
-        /** Session fingerprint bound to this state; null before first sign-in or after sign-out. */
-        val sessionFingerprint: Int? = null,
+        /** Account-scoped session identity bound to this state; null before first sign-in or after sign-out. */
+        val sessionAccountFingerprint: Int? = null,
         /** Bumped on interaction reads/clears; kept apart from messages so reading DMs never drops overlap. */
         val interactionsMutationVersion: Long = 0L,
         /** Bumped on private-message reads/clears; rejects pre-read `unread-count` message totals. */
@@ -301,8 +312,15 @@ class NotificationRepository(
         val appliedInteractionsRefreshId: Long = 0L,
         val appliedMessagesRefreshId: Long = 0L,
         val nextMarkCallId: Long = 0L,
+        /** Highest confirmed `allMessagesReadVersion`, restored if a later mark-all fails. */
+        val confirmedAllMessagesReadVersion: Long = 0L,
+        /** Message ids already confirmed read server-side in this session, preventing stale re-deductions. */
+        val confirmedMessageIdsByUid: Map<Long, Set<Long>> = emptyMap(),
         val readSnapshot: ConversationReadSnapshot = ConversationReadSnapshot(),
     ) {
+        val hasInFlightMessageReads: Boolean
+            get() = readSnapshot.markAllMessagesInFlight || readSnapshot.marks.values.any(ConversationReadMark::isInFlight)
+
         /** Effective counts shown by the app after applying active in-flight private-message deductions. */
         val counts: NotificationCounts
             get() {
@@ -370,8 +388,12 @@ class NotificationRepository(
             val applyInteractions =
                 current.interactionsMutationVersion == startInteractionsVersion &&
                     requestId >= current.appliedInteractionsRefreshId
+            // While a private-message read or mark-all is in flight, `unread-count` cannot tell us
+            // whether the server already applied that write; overwriting `baseCounts.messages` here
+            // would cause the in-flight deduction and later confirmation to subtract the same read twice.
             val applyMessages =
-                current.messagesMutationVersion == startMessagesVersion &&
+                !current.hasInFlightMessageReads &&
+                    current.messagesMutationVersion == startMessagesVersion &&
                     requestId >= current.appliedMessagesRefreshId
             if (!applyInteractions && !applyMessages) {
                 applied = current.counts
@@ -408,9 +430,11 @@ class NotificationRepository(
             val nextReadVersion = current.readSnapshot.version + 1
             current.copy(
                 baseCounts = NotificationCounts(),
-                sessionFingerprint = null,
+                sessionAccountFingerprint = null,
                 interactionsMutationVersion = current.interactionsMutationVersion + 1,
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                confirmedAllMessagesReadVersion = 0L,
+                confirmedMessageIdsByUid = emptyMap(),
                 readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
             )
         }
@@ -422,7 +446,7 @@ class NotificationRepository(
      */
     fun reconcileSession(
         isSignedIn: Boolean,
-        fingerprint: Int,
+        accountFingerprint: Int,
     ) {
         updateState { current ->
             when {
@@ -430,25 +454,29 @@ class NotificationRepository(
                     val nextReadVersion = current.readSnapshot.version + 1
                     current.copy(
                         baseCounts = NotificationCounts(),
-                        sessionFingerprint = null,
+                        sessionAccountFingerprint = null,
                         interactionsMutationVersion = current.interactionsMutationVersion + 1,
                         messagesMutationVersion = current.messagesMutationVersion + 1,
+                        confirmedAllMessagesReadVersion = 0L,
+                        confirmedMessageIdsByUid = emptyMap(),
                         readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
                     )
                 }
 
-                current.sessionFingerprint != null && current.sessionFingerprint != fingerprint -> {
+                current.sessionAccountFingerprint != null && current.sessionAccountFingerprint != accountFingerprint -> {
                     val nextReadVersion = current.readSnapshot.version + 1
                     current.copy(
                         baseCounts = NotificationCounts(),
-                        sessionFingerprint = fingerprint,
+                        sessionAccountFingerprint = accountFingerprint,
                         interactionsMutationVersion = current.interactionsMutationVersion + 1,
                         messagesMutationVersion = current.messagesMutationVersion + 1,
+                        confirmedAllMessagesReadVersion = 0L,
+                        confirmedMessageIdsByUid = emptyMap(),
                         readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
                     )
                 }
 
-                current.sessionFingerprint == null -> current.copy(sessionFingerprint = fingerprint)
+                current.sessionAccountFingerprint == null -> current.copy(sessionAccountFingerprint = accountFingerprint)
 
                 else -> current
             }
@@ -562,32 +590,70 @@ class NotificationRepository(
     }
 
     /**
-     * Records that the thread screen loaded [unreadCount] unread messages and is posting
-     * `markViewed`.
+     * Claims the subset of [messageIds] that is neither already in flight nor already confirmed
+     * read server-side for [uid], and hands off any optimistic list open into a tracked
+     * [PendingMarkCall].
      *
-     * Hands off any optimistic list open into a tracked [PendingMarkCall] so opening a conversation
-     * never subtracts the same message twice from the badge, and so concurrent batches for the same
-     * conversation keep separate watermarks. Returns the call id for [confirmConversationRead] or
-     * [failConversationRead].
+     * Deduplicating here instead of inside a ViewModel guarantees that backing out and immediately
+     * reopening the same conversation never sends a duplicate `POST markViewed` or subtracts the
+     * same message twice from the badge. Returns null when nothing new remains to post.
      */
     fun beginConversationMarkRead(
         uid: Long,
-        unreadCount: Int,
+        messageIds: List<Long>,
         lastMessageId: Long? = null,
         lastTimestampMillis: Long? = null,
-    ): Long {
-        if (unreadCount <= 0) return 0L
-        var callId = 0L
+        messageTimestamps: Map<Long, Long> = emptyMap(),
+    ): ConversationMarkReadClaim? {
+        val requestedIds = messageIds.distinct()
+        if (requestedIds.isEmpty()) return null
+        var claim: ConversationMarkReadClaim? = null
         updateState { current ->
             val existing = current.readSnapshot.marks[uid]
-            callId = current.nextMarkCallId + 1
+            val inFlightIds = existing?.pendingCalls?.flatMapTo(mutableSetOf()) { it.messageIds }.orEmpty()
+            val confirmedIds = current.confirmedMessageIdsByUid[uid].orEmpty()
+            val filtered = requestedIds.filter { it !in inFlightIds && it !in confirmedIds }
+            if (filtered.isEmpty()) {
+                claim = null
+                if (existing == null || existing.openedCount <= 0 || existing.pendingCalls.isNotEmpty()) {
+                    return@updateState current
+                }
+                val nextReadVersion = current.readSnapshot.version + 1
+                val nextMarks =
+                    if (existing.confirmedMessageId != null || existing.confirmedTimestampMillis != null) {
+                        current.readSnapshot.marks + (
+                            uid to ConversationReadMark(
+                                version = nextReadVersion,
+                                confirmedMessageId = existing.confirmedMessageId,
+                                confirmedTimestampMillis = existing.confirmedTimestampMillis,
+                            )
+                            )
+                    } else {
+                        current.readSnapshot.marks - uid
+                    }
+                return@updateState current.copy(
+                    messagesMutationVersion = current.messagesMutationVersion + 1,
+                    readSnapshot =
+                    ConversationReadSnapshot(
+                        version = nextReadVersion,
+                        allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                        markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                        marks = nextMarks,
+                    ),
+                )
+            }
+            val callId = current.nextMarkCallId + 1
             val nextReadVersion = current.readSnapshot.version + 1
+            val callLastMessageId = filtered.maxOrNull() ?: lastMessageId
+            val callLastTimestampMillis =
+                filtered.mapNotNull(messageTimestamps::get).maxOrNull() ?: lastTimestampMillis
+            claim = ConversationMarkReadClaim(callId = callId, messageIds = filtered)
             val nextCall =
                 PendingMarkCall(
                     id = callId,
-                    count = unreadCount,
-                    lastMessageId = lastMessageId,
-                    lastTimestampMillis = lastTimestampMillis,
+                    messageIds = filtered.toSet(),
+                    lastMessageId = callLastMessageId,
+                    lastTimestampMillis = callLastTimestampMillis,
                 )
             val nextMark =
                 ConversationReadMark(
@@ -612,7 +678,7 @@ class NotificationRepository(
                 ),
             )
         }
-        return callId
+        return claim
     }
 
     /**
@@ -637,6 +703,7 @@ class NotificationRepository(
                 val remainingCalls = existing.pendingCalls.filterNot { it.id == callId }
                 val nextReadVersion = current.readSnapshot.version + 1
                 val nextBaseMessages = (current.baseCounts.messages - finished.count).coerceAtLeast(0)
+                val nextConfirmedIds = current.confirmedMessageIdsByUid[uid].orEmpty() + finished.messageIds
                 val nextMarks =
                     if (remainingCalls.isEmpty() && existing.hasFailedAttempt) {
                         current.readSnapshot.marks - uid
@@ -644,7 +711,14 @@ class NotificationRepository(
                         val mergedMessageId =
                             maxOfNullable(
                                 existing.confirmedMessageId,
-                                lastMessageId ?: finished.lastMessageId,
+                                maxOfNullable(
+                                    lastMessageId ?: finished.lastMessageId,
+                                    if (remainingCalls.isEmpty() && !existing.hasFailedAttempt) {
+                                        nextConfirmedIds.maxOrNull()
+                                    } else {
+                                        null
+                                    },
+                                ),
                             )
                         val mergedTimestamp =
                             maxOfNullable(
@@ -666,6 +740,7 @@ class NotificationRepository(
                 current.copy(
                     baseCounts = current.baseCounts.copy(messages = nextBaseMessages),
                     messagesMutationVersion = current.messagesMutationVersion + 1,
+                    confirmedMessageIdsByUid = current.confirmedMessageIdsByUid + (uid to nextConfirmedIds),
                     readSnapshot =
                     ConversationReadSnapshot(
                         version = nextReadVersion,
@@ -777,6 +852,7 @@ class NotificationRepository(
             current.copy(
                 baseCounts = current.baseCounts.copy(messages = 0),
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                confirmedAllMessagesReadVersion = nextReadVersion,
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,
@@ -797,7 +873,7 @@ class NotificationRepository(
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,
-                    allMessagesReadVersion = 0L,
+                    allMessagesReadVersion = current.confirmedAllMessagesReadVersion,
                     markAllMessagesInFlight = false,
                     marks = current.readSnapshot.marks,
                 ),

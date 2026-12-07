@@ -424,6 +424,86 @@ class NotificationsViewModelTest {
             assertFalse(viewModel.uiState.value.hasUnread)
         }
 
+    @Test
+    fun `renewing cf_clearance for the same account preserves conversation read marks`() =
+        runTest(dispatcher) {
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v1")
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Renewing cf_clearance changes fingerprint and generation, but the signed-in account
+            // is unchanged so its confirmed read watermark must survive.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v2")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Switching to a different account afterwards must still clear the previous account's mark.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `a second failed markAllRead on messages does not undo the first confirmed markAllRead`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // First mark-all succeeds and clears the loaded snapshot.
+            api.counts = """{"message":0}"""
+            viewModel.markAllRead()
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // A later count poll reports a new unread message while the conversation list has not
+            // reloaded yet; the second mark-all fails, and the follow-up refresh also fails.
+            api.counts = """{"message":1}"""
+            repository.refreshCounts()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            messages.markAllError = SiteException(SiteError.Network)
+            messages.fails = true
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            // The conversation row from before the first confirmed mark-all must remain read.
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
@@ -444,12 +524,13 @@ class NotificationsViewModelTest {
 
 /** A conversation list that answers, or refuses to. */
 private class FakeMessages(
-    private val fails: Boolean = false,
+    var fails: Boolean = false,
     private val unreadCount: Int = 0,
     var latestMessageId: Long? = null,
     var updatedAtMillis: Long = 1_785_000_000_000L,
 ) : MessageRepository by NoMessages {
     var conversationsGate: CompletableDeferred<Unit>? = null
+    var markAllError: Throwable? = null
 
     override suspend fun conversations(): List<MessageConversation> {
         conversationsGate?.await()
@@ -468,6 +549,10 @@ private class FakeMessages(
                 latestMessageId = latestMessageId,
             ),
         )
+    }
+
+    override suspend fun markAllRead() {
+        markAllError?.let { throw it }
     }
 }
 
