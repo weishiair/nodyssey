@@ -3,8 +3,8 @@
   搜索 / 发帖 / 通知 / 随机签到 / 固定签到 on the launcher icon's long press, read by MainActivity's `requestOf`.
 
   `targetPackage` has to be a literal — manifest placeholders do not reach resource files — so the
-  debug build, whose applicationId carries `.debug`, has its own copy of this file under
-  `src/debug/res/xml`. Change one, change both. The extras' names and values are
+  development builds, whose applicationId carries `.dev`, have their own copy of this file under
+  `src/devIdentity/res/xml`. Change one, change both. The extras' names and values are
   `MainActivity.EXTRA_SHORTCUT` / `EXTRA_OPEN_TAB` and their constants, spelled out again here.
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">

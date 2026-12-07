@@ -91,6 +91,7 @@ That is `RobolectricApp.beforeTest` in `:ui` and `:app`, and `DesignsysTestApp` 
 The project requires JDK 21 and Android SDK 37. Use the checked-in Gradle wrapper:
 
 - `./gradlew :app:assembleDebug` builds the debug APK.
+- `./gradlew :app:installDebug` and `./gradlew :app:installDevRelease` put a development build on a connected phone as `io.github.nodyssey.dev` ("Nodyssey Dev"): beside the installed fork build rather than over it, with data of its own. `devRelease` is the release build — R8, resource shrinking, the two phone ABIs, not debuggable — signed with the debug key; use it whenever feel or performance is the question, which `debug` cannot answer. The two share a key, replace each other in place, and neither takes a version bump.
 - `./gradlew testDebugUnitTest testAndroidHostTest jvmTest` runs JVM, Robolectric, Room, Paging, and Compose tests. Unqualified on purpose — `:app:testDebugUnitTest` compiles the library modules but runs none of their tests. The second name is the KMP modules': they have no build types, so `testDebugUnitTest` does not exist there and their tests would be silently skipped. The third is a different platform rather than another name for the same one — it runs the common tests again on the desktop JVM, and it is what executes `:gallery`.
 - `./gradlew :gallery:run` opens the design system in a desktop window. Not a gate; it is how a change to `:designsys` gets looked at without an emulator.
 - `./gradlew :ui:testAndroidHostTest -PrenderUi --tests '*XxxScreenRenderTest'` renders a screen to `ui/build/outputs/renders/*.png` for a pull request to carry. Off by default — the render classes skip themselves — and nothing is committed; see `ui/src/androidHostTest/kotlin/io/github/nodyssey/render/ScreenRender.kt`.
@@ -123,6 +124,9 @@ Before submitting, run the same gates as `.github/workflows/ci.yml`. After build
   `-Pnodyssey.echRelease=true`, and its existing signing key. Do not silently replace either with
   a temporary package ID or another certificate. If the matching key is unavailable, explain that
   limitation; an unsigned APK is not an installable deliverable.
+- Iterating on your own phone is what `devRelease` is for, not a test version. A `-test.N` build is
+  one handed to somebody else, so it is the only kind that takes a new `versionCode`, a tag and a
+  prerelease.
 - On the configured Windows machine, keep the signing files outside the checkout under
   `%USERPROFILE%\.nodyssey\signing`. The four signing variables are saved in the Windows user's
   environment. If an already running terminal or agent has not inherited them, dot-source
