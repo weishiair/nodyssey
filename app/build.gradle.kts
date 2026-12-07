@@ -34,12 +34,51 @@ val echRelease = providers.gradleProperty("nodyssey.echRelease").orNull == "true
  *
  * `.debug` would be the obvious suffix and is taken — `echRelease` above ships the fork under it, so
  * a debug build there collided with the very install it was meant to sit beside. Safe to suffix
- * because almost nothing pins the package name: the manifest authorities are `${applicationId}`,
- * `buildConfig` is off, and AGP derives the instrumentation test id from this value. The exception is
- * the static shortcuts, whose `targetPackage` is a literal; their copy for this identity, and the
- * launcher label that tells the two apart on the home screen, are in `src/devIdentity/res`.
+ * because nothing pins the package name: the manifest authorities are `${applicationId}`,
+ * `buildConfig` is off, AGP derives the instrumentation test id from this value, and the static
+ * shortcuts are generated per variant (`GenerateShortcuts` below). The launcher label that tells the
+ * two apart on the home screen is in `src/devIdentity/res`.
  */
 val devApplicationIdSuffix = ".dev"
+
+/*
+ * Writes one variant's `res/xml/shortcuts.xml` from `src/main/res/xml/shortcuts.xml`, with
+ * `${applicationId}` replaced by that variant's applicationId. The generated directory takes
+ * precedence over `src/main/res`, whose copy stays a resource so that lint still sees the icons and
+ * labels the shortcuts name.
+ *
+ * A static shortcut's `targetPackage` has to be a literal — manifest placeholders do not reach
+ * resource files — and the app installs under three ids: `io.github.nodyssey`, the fork's
+ * `io.github.nodyssey.debug` (`echRelease`) and the development `.dev`. Hand-kept copies per build type
+ * covered only the build types, and `echRelease` is a property, so every published fork build shipped
+ * shortcuts naming a package that was not its own: the launcher answered that the app is not
+ * installed, or opened the official one where it sat beside it. Taking the id from AGP per variant
+ * means no build can name another package, and a template that writes one literally fails the build.
+ */
+abstract class GenerateShortcuts : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val template: RegularFileProperty
+
+    @get:Input
+    abstract val applicationId: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val placeholder = "\${applicationId}"
+        val text = template.get().asFile.readText()
+        val packages = Regex("""android:targetPackage="([^"]*)"""").findAll(text).map { it.groupValues[1] }.toList()
+        check(packages.isNotEmpty() && packages.all { it == placeholder }) {
+            "Every android:targetPackage in ${template.get().asFile} must be $placeholder, found $packages"
+        }
+        val output = outputDirectory.get().asFile.resolve("xml/shortcuts.xml")
+        output.parentFile.mkdirs()
+        output.writeText(text.replace(placeholder, applicationId.get()))
+    }
+}
 
 // Local JVM tests need the desktop JNI binary, not the Android AAR's copy of the same classes.
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
@@ -159,6 +198,17 @@ android {
     sourceSets["test"].kotlin.directories.add(
         project(":shared").projectDir.resolve("src/androidHostTest/kotlin/io/github/nodyssey/data/doubles").path,
     )
+}
+
+androidComponents {
+    onVariants { variant ->
+        val generateShortcuts =
+            tasks.register<GenerateShortcuts>("generate${variant.name.replaceFirstChar(Char::uppercaseChar)}Shortcuts") {
+                template.set(layout.projectDirectory.file("src/main/res/xml/shortcuts.xml"))
+                applicationId.set(variant.applicationId)
+            }
+        variant.sources.res?.addGeneratedSourceDirectory(generateShortcuts, GenerateShortcuts::outputDirectory)
+    }
 }
 
 dependencies {
