@@ -170,6 +170,10 @@ class ConversationReadSnapshot internal constructor(
     internal val markAllMessagesInFlight: Boolean = false,
     internal val marks: Map<Long, ConversationReadMark> = emptyMap(),
 ) {
+    /** True when a `message/list` snapshot from [fetchStartVersion] is still suppressed by mark-all. */
+    fun isSuppressedByMarkAll(fetchStartVersion: Long): Boolean =
+        markAllMessagesInFlight || fetchStartVersion < allMessagesReadVersion
+
     /**
      * Reconciles a `message/list` snapshot fetched starting at [fetchStartVersion] against newer
      * local opens, in-flight `markViewed` calls, and confirmed reads.
@@ -178,7 +182,7 @@ class ConversationReadSnapshot internal constructor(
         conversations: List<MessageConversation>,
         fetchStartVersion: Long,
     ): List<MessageConversation> {
-        if (marks.isEmpty() && !markAllMessagesInFlight && fetchStartVersion >= allMessagesReadVersion) {
+        if (marks.isEmpty() && !isSuppressedByMarkAll(fetchStartVersion)) {
             return conversations
         }
         return conversations.map { conversation ->
@@ -196,7 +200,7 @@ class ConversationReadSnapshot internal constructor(
         conversation: MessageConversation,
         fetchStartVersion: Long,
     ): Boolean {
-        if (markAllMessagesInFlight || fetchStartVersion < allMessagesReadVersion) return true
+        if (isSuppressedByMarkAll(fetchStartVersion)) return true
         val mark = marks[conversation.uid] ?: return false
         val markMessageId = mark.effectiveMessageId
         val markTimestamp = mark.effectiveTimestampMillis

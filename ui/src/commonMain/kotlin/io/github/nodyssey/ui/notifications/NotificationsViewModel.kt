@@ -53,8 +53,12 @@ class NotificationsViewModel(
     private var pickerJob: Job? = null
     private var rawItems: List<ForumNotification> = emptyList()
     private var rawItemsVersion = 0L
+    private var nextItemsRequestId = 0L
+    private var appliedItemsRequestId = 0L
     private var rawConversations: List<MessageConversation> = emptyList()
     private var rawConversationsVersion = 0L
+    private var nextConversationsRequestId = 0L
+    private var appliedConversationsRequestId = 0L
     private var interactionMutationVersion = 0L
     private var allInteractionsReadVersion = 0L
     private var confirmedAllInteractionsReadVersion = 0L
@@ -77,8 +81,10 @@ class NotificationsViewModel(
                     pickerJob?.cancel()
                     rawItems = emptyList()
                     rawItemsVersion = 0L
+                    appliedItemsRequestId = nextItemsRequestId
                     rawConversations = emptyList()
                     rawConversationsVersion = 0L
+                    appliedConversationsRequestId = nextConversationsRequestId
                     interactionMutationVersion = 0L
                     allInteractionsReadVersion = 0L
                     confirmedAllInteractionsReadVersion = 0L
@@ -157,6 +163,8 @@ class NotificationsViewModel(
                 _uiState.update { it.copy(isLoading = true, errors = emptyMap()) }
                 val startReadVersion = repository.conversationReads.value.version
                 val startInteractionVersion = interactionMutationVersion
+                val itemsRequestId = ++nextItemsRequestId
+                val conversationsRequestId = ++nextConversationsRequestId
                 // The counts land on screen through the repository's own flow, which is also what
                 // the merged load corrects a moment later — copying the returned value into the
                 // state here would race that correction and sometimes win.
@@ -168,12 +176,18 @@ class NotificationsViewModel(
                 val loadedConversations = conversations.await()
                 if (!session.state.value.isSignedIn || session.state.value.accountFingerprint != account.accountFingerprint) return@launch
                 loadedItems.getOrNull()?.let { freshItems ->
-                    rawItems = freshItems
-                    rawItemsVersion = startInteractionVersion
+                    if (itemsRequestId >= appliedItemsRequestId && startInteractionVersion >= rawItemsVersion) {
+                        appliedItemsRequestId = itemsRequestId
+                        rawItems = freshItems
+                        rawItemsVersion = startInteractionVersion
+                    }
                 }
                 loadedConversations.getOrNull()?.let { freshConversations ->
-                    rawConversations = freshConversations
-                    rawConversationsVersion = startReadVersion
+                    if (conversationsRequestId >= appliedConversationsRequestId && startReadVersion >= rawConversationsVersion) {
+                        appliedConversationsRequestId = conversationsRequestId
+                        rawConversations = freshConversations
+                        rawConversationsVersion = startReadVersion
+                    }
                 }
                 val reconciledItems = reconcileInteractions(rawItems, rawItemsVersion)
                 val reconciledConversations =
@@ -217,7 +231,11 @@ class NotificationsViewModel(
      */
     fun refreshIfStale() {
         if (loadJob?.isActive == true) return
-        if (clock.nowMillis() - _uiState.value.nowMillis < REFRESH_THROTTLE_MILLIS) return
+        val state = _uiState.value
+        val staleAfterMarkAll =
+            (state.counts.messages > 0 && repository.conversationReads.value.isSuppressedByMarkAll(rawConversationsVersion)) ||
+                (state.counts.interactions > 0 && rawItemsVersion < allInteractionsReadVersion)
+        if (!staleAfterMarkAll && clock.nowMillis() - state.nowMillis < REFRESH_THROTTLE_MILLIS) return
         refresh()
     }
 
@@ -277,7 +295,41 @@ class NotificationsViewModel(
                                     repository.confirmMarkAllMessagesRead(pendingMarkAllCallId)
                                     // A failing follow-up count read must not roll back a write that
                                     // already succeeded server-side.
-                                    runCatchingExceptCancellation { repository.refreshCounts() }
+                                    val freshCounts = runCatchingExceptCancellation { repository.refreshCounts() }.getOrNull()
+                                    if (
+                                        freshCounts != null &&
+                                        freshCounts.messages > 0 &&
+                                        session.state.value.isSignedIn &&
+                                        session.state.value.accountFingerprint == account.accountFingerprint
+                                    ) {
+                                        val startReadVersion = repository.conversationReads.value.version
+                                        val conversationsRequestId = ++nextConversationsRequestId
+                                        runCatchingExceptCancellation { messages.conversations() }
+                                            .onSuccess { freshConversations ->
+                                                if (
+                                                    session.state.value.isSignedIn &&
+                                                    session.state.value.accountFingerprint == account.accountFingerprint &&
+                                                    conversationsRequestId >= appliedConversationsRequestId &&
+                                                    startReadVersion >= rawConversationsVersion
+                                                ) {
+                                                    appliedConversationsRequestId = conversationsRequestId
+                                                    rawConversations = freshConversations
+                                                    rawConversationsVersion = startReadVersion
+                                                    _uiState.update { current ->
+                                                        current.copy(
+                                                            conversations =
+                                                            repository.conversationReads.value.reconcile(
+                                                                rawConversations,
+                                                                rawConversationsVersion,
+                                                            ),
+                                                            errors = current.errors - NotificationTab.MESSAGES,
+                                                        )
+                                                    }
+                                                }
+                                            }.onFailure {
+                                                _uiState.update { current -> current.copy(nowMillis = 0L) }
+                                            }
+                                    }
                                 }.onFailure {
                                     repository.failMarkAllMessagesRead(pendingMarkAllCallId)
                                     refresh()
@@ -301,6 +353,31 @@ class NotificationsViewModel(
                             if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
                                 confirmedAllInteractionsReadVersion =
                                     maxOf(confirmedAllInteractionsReadVersion, pendingInteractionsReadVersion)
+                                if (repository.counts.value.interactions > 0) {
+                                    val startInteractionVersion = interactionMutationVersion
+                                    val itemsRequestId = ++nextItemsRequestId
+                                    runCatchingExceptCancellation { repository.interactions() }
+                                        .onSuccess { freshItems ->
+                                            if (
+                                                session.state.value.isSignedIn &&
+                                                session.state.value.accountFingerprint == account.accountFingerprint &&
+                                                itemsRequestId >= appliedItemsRequestId &&
+                                                startInteractionVersion >= rawItemsVersion
+                                            ) {
+                                                appliedItemsRequestId = itemsRequestId
+                                                rawItems = freshItems
+                                                rawItemsVersion = startInteractionVersion
+                                                _uiState.update { current ->
+                                                    current.copy(
+                                                        items = reconcileInteractions(rawItems, rawItemsVersion),
+                                                        errors = current.errors - NotificationTab.INTERACTIONS,
+                                                    )
+                                                }
+                                            }
+                                        }.onFailure {
+                                            _uiState.update { current -> current.copy(nowMillis = 0L) }
+                                        }
+                                }
                             }
                         }.onFailure {
                             settled = true

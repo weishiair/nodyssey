@@ -582,6 +582,86 @@ class NotificationsViewModelTest {
             assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
         }
 
+    @Test
+    fun `a new message arriving as markAllRead confirms surfaces both the total badge and the row red dot`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            var now = 1_785_000_000_000L
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { now },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(100L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Pause markAllRead on the wire: a brand-new message (101) arrives right after the
+            // server clears 100, and a stale pre-confirm refresh also starts before markAllRead acks.
+            val markAllGate = CompletableDeferred<Unit>()
+            messages.markAllGate = markAllGate
+            viewModel.markAllRead()
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            val staleRefreshGate = CompletableDeferred<Unit>()
+            messages.conversationsGate = staleRefreshGate
+            viewModel.refresh()
+            runCurrent()
+
+            // Server now holds the new message (101) after markAllRead succeeded.
+            messages.conversationsGate = null
+            messages.latestMessageId = 101L
+            messages.updatedAtMillis = now + 60_000L
+            api.counts = """{"message":1}"""
+            markAllGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            // Even if the older pre-confirm refresh finishes afterwards, it must not revert the
+            // conversation snapshot back under allMessagesReadVersion and hide the new red dot.
+            staleRefreshGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Clean second mark-all (counts drops to 0), then a later background count poll reports
+            // message 102 within the 30s throttle: returning via refreshIfStale must reload rows.
+            messages.markAllGate = null
+            api.counts = """{"message":0}"""
+            viewModel.markAllRead()
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            now += 5_000L
+            messages.latestMessageId = 102L
+            messages.updatedAtMillis = now
+            api.counts = """{"message":1}"""
+            repository.refreshCounts()
+            runCurrent()
+            viewModel.refreshIfStale()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(102L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
