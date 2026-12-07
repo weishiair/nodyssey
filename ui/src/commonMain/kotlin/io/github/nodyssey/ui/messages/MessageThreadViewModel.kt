@@ -20,7 +20,6 @@ import io.github.nodyssey.data.MessageFailure
 import io.github.nodyssey.data.MessageRecovery
 import io.github.nodyssey.data.MessageRepository
 import io.github.nodyssey.data.MessageThread
-import io.github.nodyssey.data.NotificationCategory
 import io.github.nodyssey.data.NotificationRepository
 import io.github.nodyssey.data.ProfileRepository
 import io.github.nodyssey.data.composer.ImageAttachment
@@ -125,6 +124,8 @@ class MessageThreadViewModel(
     private val sendJobs = mutableMapOf<String, Job>()
     private var draftHandle: MessageDraftHandle? = null
     private var activeFingerprint = session.state.value.fingerprint
+    private var hasLoadedHistory = false
+    private val inFlightReadIds = mutableSetOf<Long>()
 
     init {
         refresh()
@@ -160,6 +161,8 @@ class MessageThreadViewModel(
                     val resumePolling = pollJob?.isActive == true
                     stopPolling()
                     activeFingerprint = account.fingerprint
+                    hasLoadedHistory = false
+                    inFlightReadIds.clear()
                     historyRevision++
                     loadJob?.cancel()
                     sendJobs.values.toList().forEach { it.cancel() }
@@ -392,7 +395,14 @@ class MessageThreadViewModel(
             }
         }
 
+    override fun onCleared() {
+        if (!hasLoadedHistory) {
+            notifications.abandonConversationRead(_uiState.value.uid)
+        }
+    }
+
     private fun applyHistory(thread: MessageThread): String {
+        hasLoadedHistory = true
         val now = clock.nowMillis()
         val resolvedName = thread.userName.ifBlank { _uiState.value.userName }
         _uiState.update { state ->
@@ -415,7 +425,7 @@ class MessageThreadViewModel(
                 nowMillis = now,
             )
         }
-        markRead(thread.unreadIds)
+        markRead(thread)
         return resolvedName
     }
 
@@ -423,15 +433,59 @@ class MessageThreadViewModel(
      * Tells the server the conversation has been read, then re-reads the badge.
      *
      * Fetching the history is not what clears it — the site posts the ids back and only then does
-     * `unread-count` drop, which is why the 私信 badge used to outlive reading the message.
+     * `unread-count` drop, which is why the 私信 badge used to outlive reading the message. The
+     * write runs under [NonCancellable] so backing out immediately after reading a short message
+     * does not abort `markViewed` mid-flight.
      */
-    private fun markRead(ids: List<Long>) {
-        if (ids.isEmpty()) return
-        notifications.noteRead(NotificationCategory.MESSAGES, ids.size)
-        viewModelScope.launch {
-            runCatchingExceptCancellation {
-                repository.markRead(ids)
-                notifications.refreshCounts()
+    private fun markRead(thread: MessageThread) {
+        val uid = _uiState.value.uid
+        val latestMessageId = thread.latestMessageId()
+        val latestTimestampMillis = thread.latestTimestampMillis()
+        val toMark = thread.unreadIds.filter { it !in inFlightReadIds }
+        if (toMark.isEmpty()) {
+            if (inFlightReadIds.isEmpty()) {
+                notifications.confirmConversationRead(
+                    uid = uid,
+                    lastMessageId = latestMessageId,
+                    lastTimestampMillis = latestTimestampMillis,
+                )
+            }
+            return
+        }
+        val sessionAtStart = session.state.value
+        if (!sessionAtStart.isSignedIn) return
+        inFlightReadIds += toMark
+        val deducted =
+            notifications.beginConversationMarkRead(
+                uid = uid,
+                unreadCount = toMark.size,
+                lastMessageId = latestMessageId,
+                lastTimestampMillis = latestTimestampMillis,
+            )
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                try {
+                    runCatchingExceptCancellation {
+                        repository.markRead(toMark)
+                    }.onSuccess {
+                        if (session.state.value.isSignedIn && session.state.value.fingerprint == sessionAtStart.fingerprint) {
+                            notifications.confirmConversationRead(
+                                uid = uid,
+                                lastMessageId = latestMessageId,
+                                lastTimestampMillis = latestTimestampMillis,
+                                fromPendingCall = true,
+                                deducted = deducted,
+                            )
+                            runCatchingExceptCancellation { notifications.refreshCounts() }
+                        }
+                    }.onFailure {
+                        if (session.state.value.isSignedIn && session.state.value.fingerprint == sessionAtStart.fingerprint) {
+                            notifications.failConversationRead(uid, deducted)
+                        }
+                    }
+                } finally {
+                    inFlightReadIds -= toMark.toSet()
+                }
             }
         }
     }
@@ -630,6 +684,12 @@ internal fun messageFailure(throwable: Throwable, nowMillis: Long): MessageFailu
         else -> MessageFailure(MessageRecovery.RETRY, detail)
     }
 }
+
+private fun MessageThread.latestMessageId(): Long? =
+    (messages.mapNotNull { it.id.toLongOrNull() } + unreadIds).maxOrNull()
+
+private fun MessageThread.latestTimestampMillis(): Long? =
+    messages.mapNotNull { it.sentAtMillis }.maxOrNull()
 
 private fun MessageBubble.toDraftBubble() = MessageDraftBubble(
     id = id,

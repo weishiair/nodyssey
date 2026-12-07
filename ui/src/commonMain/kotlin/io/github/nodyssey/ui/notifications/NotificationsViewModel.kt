@@ -10,7 +10,6 @@ import io.github.nodyssey.data.MessageConversation
 import io.github.nodyssey.data.MessageDraft
 import io.github.nodyssey.data.MessageDraftStore
 import io.github.nodyssey.data.MessageRepository
-import io.github.nodyssey.data.NotificationCategory
 import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationRepository
 import io.github.nodyssey.data.NotificationTab
@@ -51,6 +50,13 @@ class NotificationsViewModel(
     val uiState: StateFlow<NotificationsUiState> = _uiState.asStateFlow()
     private var loadJob: Job? = null
     private var pickerJob: Job? = null
+    private var rawItems: List<ForumNotification> = emptyList()
+    private var rawItemsVersion = 0L
+    private var rawConversations: List<MessageConversation> = emptyList()
+    private var rawConversationsVersion = 0L
+    private var interactionMutationVersion = 0L
+    private var allInteractionsReadVersion = 0L
+    private val openedInteractionVersions = mutableMapOf<String, Long>()
 
     init {
         session.state
@@ -60,6 +66,13 @@ class NotificationsViewModel(
                     loadJob?.cancel()
                     pickerJob?.cancel()
                 }
+                rawItems = emptyList()
+                rawItemsVersion = 0L
+                rawConversations = emptyList()
+                rawConversationsVersion = 0L
+                interactionMutationVersion = 0L
+                allInteractionsReadVersion = 0L
+                openedInteractionVersions.clear()
                 _uiState.update {
                     if (value.isSignedIn) it.copy(isSignedIn = true) else NotificationsUiState()
                 }
@@ -72,6 +85,12 @@ class NotificationsViewModel(
         repository.counts
             .onEach { counts -> _uiState.update { it.copy(counts = counts) } }
             .launchIn(viewModelScope)
+        repository.conversationReads
+            .onEach { reads ->
+                _uiState.update { state ->
+                    state.copy(conversations = reads.reconcile(rawConversations, rawConversationsVersion))
+                }
+            }.launchIn(viewModelScope)
         if (drafts != null) {
             viewModelScope.launch {
                 session.state.distinctUntilChangedBy { it.isSignedIn to it.fingerprint }.collectLatest { account ->
@@ -121,6 +140,8 @@ class NotificationsViewModel(
         loadJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoading = true, errors = emptyMap()) }
+                val startReadVersion = repository.conversationReads.value.version
+                val startInteractionVersion = interactionMutationVersion
                 // The counts land on screen through the repository's own flow, which is also what
                 // the merged load corrects a moment later — copying the returned value into the
                 // state here would race that correction and sometimes win.
@@ -131,10 +152,21 @@ class NotificationsViewModel(
                 val loadedItems = interactions.await()
                 val loadedConversations = conversations.await()
                 if (!session.state.value.isSignedIn || session.state.value.fingerprint != account.fingerprint) return@launch
+                loadedItems.getOrNull()?.let { freshItems ->
+                    rawItems = freshItems
+                    rawItemsVersion = startInteractionVersion
+                }
+                loadedConversations.getOrNull()?.let { freshConversations ->
+                    rawConversations = freshConversations
+                    rawConversationsVersion = startReadVersion
+                }
+                val reconciledItems = reconcileInteractions(rawItems, rawItemsVersion)
+                val reconciledConversations =
+                    repository.conversationReads.value.reconcile(rawConversations, rawConversationsVersion)
                 _uiState.update { state ->
                     state.copy(
-                        items = loadedItems.getOrElse { state.items },
-                        conversations = loadedConversations.getOrElse { state.conversations },
+                        items = reconciledItems,
+                        conversations = reconciledConversations,
                         isLoading = false,
                         errors =
                         buildMap {
@@ -185,28 +217,57 @@ class NotificationsViewModel(
         val tab = _uiState.value.selectedTab
         val state = _uiState.value
         if (!state.hasUnread) return
+        val account = session.state.value
+        loadJob?.cancel()
         // Only the groups the button belongs to. Zeroing the whole `NotificationCounts` used to wipe
         // every badge, so 全部已读 on 通知 also claimed the unread 私信 had been read.
-        tab.categories.forEach { category ->
-            repository.noteRead(category = category, count = state.counts.forCategory(category))
-        }
-        _uiState.update {
-            it.copy(
-                items = if (tab == NotificationTab.INTERACTIONS) it.items.map(ForumNotification::read) else it.items,
-                conversations = if (tab == NotificationTab.MESSAGES) it.conversations.map { row -> row.copy(unreadCount = 0) } else it.conversations,
-            )
+        if (tab == NotificationTab.MESSAGES) {
+            repository.beginMarkAllMessagesRead()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    counts = repository.counts.value,
+                    conversations =
+                    repository.conversationReads.value.reconcile(rawConversations, rawConversationsVersion),
+                )
+            }
+        } else {
+            interactionMutationVersion++
+            allInteractionsReadVersion = interactionMutationVersion
+            tab.categories.forEach { category ->
+                repository.noteRead(category = category, count = state.counts.forCategory(category))
+            }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    counts = repository.counts.value,
+                    items = reconcileInteractions(rawItems, rawItemsVersion),
+                )
+            }
         }
         viewModelScope.launch {
             runCatchingExceptCancellation {
                 if (tab == NotificationTab.MESSAGES) {
                     messages.markAllRead()
-                    repository.refreshCounts()
+                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
+                        repository.confirmMarkAllMessagesRead()
+                        repository.refreshCounts()
+                    }
                 } else {
                     // Both endpoints: the site has no "all groups" call, and the list on screen is
                     // the two of them.
                     tab.categories.forEach { repository.markAllRead(it) }
                 }
-            }.onFailure { refresh() }
+            }.onFailure {
+                if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
+                    if (tab == NotificationTab.MESSAGES) {
+                        repository.failMarkAllMessagesRead()
+                    } else {
+                        allInteractionsReadVersion = 0L
+                    }
+                    refresh()
+                }
+            }
         }
     }
 
@@ -219,14 +280,25 @@ class NotificationsViewModel(
      */
     fun markOpened(id: String) {
         val item = _uiState.value.items.firstOrNull { it.id == id } ?: return
-        _uiState.update { state ->
-            state.copy(items = state.items.map { if (it.id == id) it.read() else it })
-        }
         if (!item.isUnread) return
+        interactionMutationVersion++
+        openedInteractionVersions[id] = interactionMutationVersion
+        _uiState.update { state ->
+            state.copy(items = reconcileInteractions(rawItems, rawItemsVersion))
+        }
+        val account = session.state.value
+        val openedVersion = interactionMutationVersion
         viewModelScope.launch {
             // Every group the row arrived in, not just the one whose sentence it is showing: a
             // folded row is two unread rows on the server.
             runCatchingExceptCancellation { repository.markViewed(item.sources) }
+                .onFailure {
+                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
+                        if (openedInteractionVersions[id] == openedVersion) {
+                            openedInteractionVersions.remove(id)
+                        }
+                    }
+                }
         }
     }
 
@@ -239,12 +311,33 @@ class NotificationsViewModel(
      */
     fun markConversationOpened(uid: Long) {
         val conversation = _uiState.value.conversations.firstOrNull { it.uid == uid } ?: return
-        repository.noteRead(NotificationCategory.MESSAGES, conversation.unreadCount)
+        if (conversation.unreadCount <= 0) return
+        repository.beginConversationRead(
+            uid = uid,
+            optimisticCount = conversation.unreadCount,
+            lastMessageId = conversation.latestMessageId,
+            lastTimestampMillis = conversation.updatedAtMillis,
+        )
         _uiState.update { state ->
             state.copy(
+                counts = repository.counts.value,
                 conversations =
-                state.conversations.map { if (it.uid == uid) it.copy(unreadCount = 0) else it },
+                repository.conversationReads.value.reconcile(rawConversations, rawConversationsVersion),
             )
+        }
+    }
+
+    private fun reconcileInteractions(
+        items: List<ForumNotification>,
+        fetchStartVersion: Long,
+    ): List<ForumNotification> {
+        if (fetchStartVersion < allInteractionsReadVersion) {
+            return items.map(ForumNotification::read)
+        }
+        if (openedInteractionVersions.isEmpty()) return items
+        return items.map { item ->
+            val openedVersion = openedInteractionVersions[item.id]
+            if (openedVersion != null && fetchStartVersion < openedVersion) item.read() else item
         }
     }
 

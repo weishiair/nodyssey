@@ -9,7 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -155,10 +155,128 @@ data class ForumNotification(
     private fun hasCategory(category: NotificationCategory) = sources.any { it.category == category }
 }
 
+/**
+ * Session-scoped record of private-message conversations opened or marked read locally.
+ *
+ * Shared through [NotificationRepository] so board 7f (`MessageThreadViewModel`) and board 7e
+ * (`NotificationsViewModel`) stay in step: opening or reading a thread from any entry point clears
+ * its conversation row immediately, and a stale `message/list` response that started before the
+ * read cannot restore the red badge — while a genuinely newer message still appears.
+ */
+class ConversationReadSnapshot internal constructor(
+    val version: Long = 0L,
+    internal val allMessagesReadVersion: Long = 0L,
+    internal val markAllMessagesInFlight: Boolean = false,
+    internal val marks: Map<Long, ConversationReadMark> = emptyMap(),
+) {
+    /**
+     * Reconciles a `message/list` snapshot fetched starting at [fetchStartVersion] against newer
+     * local opens, in-flight `markViewed` calls, and confirmed reads.
+     */
+    fun reconcile(
+        conversations: List<MessageConversation>,
+        fetchStartVersion: Long,
+    ): List<MessageConversation> {
+        if (marks.isEmpty() && !markAllMessagesInFlight && fetchStartVersion >= allMessagesReadVersion) {
+            return conversations
+        }
+        return conversations.map { conversation ->
+            if (conversation.unreadCount <= 0) {
+                conversation
+            } else if (isSuppressed(conversation, fetchStartVersion)) {
+                conversation.copy(unreadCount = 0)
+            } else {
+                conversation
+            }
+        }
+    }
+
+    private fun isSuppressed(
+        conversation: MessageConversation,
+        fetchStartVersion: Long,
+    ): Boolean {
+        if (markAllMessagesInFlight || fetchStartVersion < allMessagesReadVersion) return true
+        val mark = marks[conversation.uid] ?: return false
+        val newerById =
+            conversation.latestMessageId != null &&
+                mark.lastMessageId != null &&
+                conversation.latestMessageId > mark.lastMessageId
+        val newerByTime =
+            (conversation.latestMessageId == null || mark.lastMessageId == null) &&
+                conversation.updatedAtMillis != null &&
+                mark.lastTimestampMillis != null &&
+                conversation.updatedAtMillis > mark.lastTimestampMillis
+        if (newerById || newerByTime) return false
+        if (fetchStartVersion < mark.version || mark.phase != ConversationReadPhase.CONFIRMED) return true
+        val sameOrOlderById =
+            conversation.latestMessageId != null &&
+                mark.lastMessageId != null &&
+                conversation.latestMessageId <= mark.lastMessageId
+        val sameOrOlderByTime =
+            (conversation.latestMessageId == null || mark.lastMessageId == null) &&
+                conversation.updatedAtMillis != null &&
+                mark.lastTimestampMillis != null &&
+                conversation.updatedAtMillis <= mark.lastTimestampMillis
+        return sameOrOlderById || sameOrOlderByTime
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is ConversationReadSnapshot &&
+                    version == other.version &&
+                    allMessagesReadVersion == other.allMessagesReadVersion &&
+                    markAllMessagesInFlight == other.markAllMessagesInFlight &&
+                    marks == other.marks
+                )
+
+    override fun hashCode(): Int {
+        var result = version.hashCode()
+        result = 31 * result + allMessagesReadVersion.hashCode()
+        result = 31 * result + markAllMessagesInFlight.hashCode()
+        result = 31 * result + marks.hashCode()
+        return result
+    }
+}
+
+internal enum class ConversationReadPhase {
+    /** Tapped in the conversation list; the thread history has not landed yet. */
+    OPENED,
+
+    /** Thread history landed and at least one `markViewed` request is currently in flight. */
+    MARKING,
+
+    /** Thread loaded with nothing left unread, or all `markViewed` requests succeeded. */
+    CONFIRMED,
+}
+
+internal data class ConversationReadMark(
+    val version: Long,
+    val phase: ConversationReadPhase,
+    val optimisticCount: Int = 0,
+    val pendingCalls: Int = 0,
+    val pendingDeducted: Int = 0,
+    val lastMessageId: Long? = null,
+    val lastTimestampMillis: Long? = null,
+)
+
 class NotificationRepository(
     private val jsonSource: JsonApi,
 ) {
+    private data class RepoState(
+        val counts: NotificationCounts = NotificationCounts(),
+        /** Bumped on every count mutation or completed write; rejects older count fetches. */
+        val mutationVersion: Long = 0L,
+        /** Monotonic id per `refreshCounts()` start; stops an earlier fetch overwriting a later one. */
+        val nextRefreshId: Long = 0L,
+        val appliedRefreshId: Long = 0L,
+        /** Amount deducted by an in-flight `beginMarkAllMessagesRead`, for rollback on failure. */
+        val markAllMessagesDeducted: Int = 0,
+        val readSnapshot: ConversationReadSnapshot = ConversationReadSnapshot(),
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
+    private val state = MutableStateFlow(RepoState())
 
     /**
      * The unread badges, as one value the whole app reads.
@@ -172,22 +290,68 @@ class NotificationRepository(
     private val _counts = MutableStateFlow(NotificationCounts())
     val counts: StateFlow<NotificationCounts> = _counts.asStateFlow()
 
+    /**
+     * Session-scoped conversation read state, observed by the conversation list so reads completed
+     * in the thread screen clear row badges immediately and out-of-order refreshes cannot revert
+     * them.
+     */
+    private val _conversationReads = MutableStateFlow(ConversationReadSnapshot())
+    val conversationReads: StateFlow<ConversationReadSnapshot> = _conversationReads.asStateFlow()
+
+    private fun updateState(transform: (RepoState) -> RepoState): RepoState {
+        val updated = state.updateAndGet(transform)
+        // Re-read the committed state until both derived flows match it so an older thread resuming
+        // late can never publish a superseded snapshot over a newer one.
+        while (true) {
+            val snapshot = state.value
+            _counts.value = snapshot.counts
+            _conversationReads.value = snapshot.readSnapshot
+            if (state.value === snapshot) break
+        }
+        return updated
+    }
+
     suspend fun refreshCounts(): NotificationCounts {
+        val started = state.updateAndGet { it.copy(nextRefreshId = it.nextRefreshId + 1) }
+        val startMutationVersion = started.mutationVersion
+        val requestId = started.nextRefreshId
         val root = json.parseToJsonElement(jsonSource.getJson(NodeSeekJsonClient.PATH_UNREAD_COUNT))
-        return NotificationCounts(
-            replies = root.count("reply", "replyCount"),
-            mentions = root.count("atMe", "at_me", "mention"),
-            messages = root.count("message", "messages", "msg"),
-            // Carried, not re-read: `unread-count` answers per group and knows nothing about which
-            // of them are the same comment. Only a merged load discovers that, and dropping the
-            // number here would make the badge jump every time anything asked for the counts.
-            overlap = _counts.value.overlap,
-        ).also { _counts.value = it }
+        val fetched =
+            NotificationCounts(
+                replies = root.count("reply", "replyCount"),
+                mentions = root.count("atMe", "at_me", "mention"),
+                messages = root.count("message", "messages", "msg"),
+            )
+        var applied = fetched
+        updateState { current ->
+            if (current.mutationVersion != startMutationVersion || requestId < current.appliedRefreshId) {
+                applied = current.counts
+                current
+            } else {
+                // Carried, not re-read: `unread-count` answers per group and knows nothing about
+                // which of them are the same comment. Only a merged load discovers that, and
+                // dropping the number here would make the badge jump every time anything asked for
+                // the counts.
+                val next = fetched.copy(overlap = current.counts.overlap)
+                applied = next
+                current.copy(counts = next, appliedRefreshId = requestId)
+            }
+        }
+        return applied
     }
 
     /** Signing out: the next account's badge must not start at the last one's. */
     fun clearCounts() {
-        _counts.value = NotificationCounts()
+        updateState { current ->
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            current.copy(
+                counts = NotificationCounts(),
+                mutationVersion = nextMutationVersion,
+                markAllMessagesDeducted = 0,
+                readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
+            )
+        }
     }
 
     /**
@@ -202,17 +366,292 @@ class NotificationRepository(
         count: Int = 1,
     ) {
         if (count <= 0) return
-        _counts.update { current ->
-            when (category) {
-                NotificationCategory.MENTIONS ->
-                    current.copy(mentions = (current.mentions - count).coerceAtLeast(0))
+        updateState { current ->
+            current.copy(
+                counts = current.counts.minus(category, count),
+                mutationVersion = current.mutationVersion + 1,
+            )
+        }
+    }
 
-                NotificationCategory.REPLIES ->
-                    current.copy(replies = (current.replies - count).coerceAtLeast(0))
+    /**
+     * Records an optimistic open from the conversation list before the thread history has loaded.
+     *
+     * Idempotent while an open or `markViewed` is already in flight for [uid], so rapid double taps
+     * never deduct the badge twice.
+     */
+    fun beginConversationRead(
+        uid: Long,
+        optimisticCount: Int,
+        lastMessageId: Long? = null,
+        lastTimestampMillis: Long? = null,
+    ) {
+        if (optimisticCount <= 0) return
+        updateState { current ->
+            val existing = current.readSnapshot.marks[uid]
+            if (existing != null && existing.phase != ConversationReadPhase.CONFIRMED) return@updateState current
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            val before = current.counts.messages
+            val after = (before - optimisticCount).coerceAtLeast(0)
+            val deducted = before - after
+            val nextMark =
+                ConversationReadMark(
+                    version = nextReadVersion,
+                    phase = ConversationReadPhase.OPENED,
+                    optimisticCount = deducted,
+                    lastMessageId = maxOfNullable(existing?.lastMessageId, lastMessageId),
+                    lastTimestampMillis = maxOfNullable(existing?.lastTimestampMillis, lastTimestampMillis),
+                )
+            current.copy(
+                counts = current.counts.copy(messages = after),
+                mutationVersion = nextMutationVersion,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                    markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                    marks = current.readSnapshot.marks + (uid to nextMark),
+                ),
+            )
+        }
+    }
 
-                NotificationCategory.MESSAGES ->
-                    current.copy(messages = (current.messages - count).coerceAtLeast(0))
+    /**
+     * Releases an unconfirmed optimistic list open if the reader backed out before the thread even
+     * finished loading. Confirmed or in-flight `markViewed` calls are left untouched.
+     */
+    fun abandonConversationRead(uid: Long) {
+        updateState { current ->
+            val existing = current.readSnapshot.marks[uid]
+            if (existing == null || existing.phase != ConversationReadPhase.OPENED) return@updateState current
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            current.copy(
+                counts = current.counts.copy(messages = current.counts.messages + existing.optimisticCount),
+                mutationVersion = nextMutationVersion,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                    markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                    marks = current.readSnapshot.marks - uid,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Records that the thread screen loaded [unreadCount] unread messages and is posting
+     * `markViewed`.
+     *
+     * Consumes any optimistic deduction already made by [beginConversationRead] so opening a
+     * conversation never subtracts the same message twice from the badge. Returns the total count
+     * attributed to this call so [confirmConversationRead] or [failConversationRead] can settle it.
+     */
+    fun beginConversationMarkRead(
+        uid: Long,
+        unreadCount: Int,
+        lastMessageId: Long? = null,
+        lastTimestampMillis: Long? = null,
+    ): Int {
+        if (unreadCount <= 0) return 0
+        var deductedForCall = 0
+        updateState { current ->
+            val existing = current.readSnapshot.marks[uid]
+            val inherited =
+                if (existing?.phase == ConversationReadPhase.OPENED) existing.optimisticCount else 0
+            val additional = (unreadCount - inherited).coerceAtLeast(0)
+            val before = current.counts.messages
+            val after = (before - additional).coerceAtLeast(0)
+            val actualAdditional = before - after
+            deductedForCall = inherited + actualAdditional
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            val nextMark =
+                ConversationReadMark(
+                    version = nextReadVersion,
+                    phase = ConversationReadPhase.MARKING,
+                    optimisticCount = 0,
+                    pendingCalls = (existing?.pendingCalls ?: 0) + 1,
+                    pendingDeducted = (existing?.pendingDeducted ?: 0) + deductedForCall,
+                    lastMessageId = maxOfNullable(existing?.lastMessageId, lastMessageId),
+                    lastTimestampMillis = maxOfNullable(existing?.lastTimestampMillis, lastTimestampMillis),
+                )
+            current.copy(
+                counts = current.counts.copy(messages = after),
+                mutationVersion = nextMutationVersion,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                    markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                    marks = current.readSnapshot.marks + (uid to nextMark),
+                ),
+            )
+        }
+        return deductedForCall
+    }
+
+    /**
+     * Marks [uid] confirmed read up to [lastMessageId] / [lastTimestampMillis].
+     *
+     * Called both after `POST markViewed` succeeds (with [fromPendingCall] = true) and when a
+     * thread loads with zero unread messages left server-side.
+     */
+    fun confirmConversationRead(
+        uid: Long,
+        lastMessageId: Long? = null,
+        lastTimestampMillis: Long? = null,
+        fromPendingCall: Boolean = false,
+        deducted: Int = 0,
+    ) {
+        updateState { current ->
+            val existing = current.readSnapshot.marks[uid]
+            val mergedMessageId = maxOfNullable(existing?.lastMessageId, lastMessageId)
+            val mergedTimestamp = maxOfNullable(existing?.lastTimestampMillis, lastTimestampMillis)
+            if (!fromPendingCall) {
+                if (existing?.phase == ConversationReadPhase.MARKING) return@updateState current
+                if (
+                    existing?.phase == ConversationReadPhase.CONFIRMED &&
+                    existing.lastMessageId == mergedMessageId &&
+                    existing.lastTimestampMillis == mergedTimestamp
+                ) {
+                    return@updateState current
+                }
             }
+            val remainingCalls =
+                if (fromPendingCall) ((existing?.pendingCalls ?: 1) - 1).coerceAtLeast(0) else 0
+            val remainingDeducted =
+                if (fromPendingCall) ((existing?.pendingDeducted ?: 0) - deducted).coerceAtLeast(0) else 0
+            val nextMutationVersion =
+                if (fromPendingCall) current.mutationVersion + 1 else current.mutationVersion
+            val nextReadVersion = current.readSnapshot.version + 1
+            val nextMark =
+                ConversationReadMark(
+                    version = nextReadVersion,
+                    phase =
+                    if (remainingCalls > 0) {
+                        ConversationReadPhase.MARKING
+                    } else {
+                        ConversationReadPhase.CONFIRMED
+                    },
+                    optimisticCount = 0,
+                    pendingCalls = remainingCalls,
+                    pendingDeducted = remainingDeducted,
+                    lastMessageId = mergedMessageId,
+                    lastTimestampMillis = mergedTimestamp,
+                )
+            current.copy(
+                mutationVersion = nextMutationVersion,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                    markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                    marks = current.readSnapshot.marks + (uid to nextMark),
+                ),
+            )
+        }
+    }
+
+    /** Rolls back a failed `markViewed` attempt so the unread badge returns honestly. */
+    fun failConversationRead(
+        uid: Long,
+        deducted: Int,
+    ) {
+        updateState { current ->
+            val existing = current.readSnapshot.marks[uid]
+            if (existing == null || existing.phase != ConversationReadPhase.MARKING) {
+                return@updateState current
+            }
+            val remainingCalls = (existing.pendingCalls - 1).coerceAtLeast(0)
+            val restored = deducted.coerceIn(0, existing.pendingDeducted)
+            val remainingDeducted = (existing.pendingDeducted - restored).coerceAtLeast(0)
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            val nextMarks =
+                if (remainingCalls > 0) {
+                    current.readSnapshot.marks + (
+                        uid to existing.copy(
+                            version = nextReadVersion,
+                            pendingCalls = remainingCalls,
+                            pendingDeducted = remainingDeducted,
+                        )
+                        )
+                } else {
+                    current.readSnapshot.marks - uid
+                }
+            current.copy(
+                counts = current.counts.copy(messages = current.counts.messages + restored),
+                mutationVersion = nextMutationVersion,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = current.readSnapshot.allMessagesReadVersion,
+                    markAllMessagesInFlight = current.readSnapshot.markAllMessagesInFlight,
+                    marks = nextMarks,
+                ),
+            )
+        }
+    }
+
+    /** Optimistically clears every private-message badge while `message/markViewed?all=true` runs. */
+    fun beginMarkAllMessagesRead() {
+        updateState { current ->
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            current.copy(
+                counts = current.counts.copy(messages = 0),
+                mutationVersion = nextMutationVersion,
+                markAllMessagesDeducted = current.markAllMessagesDeducted + current.counts.messages,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = nextReadVersion,
+                    markAllMessagesInFlight = true,
+                    marks = current.readSnapshot.marks,
+                ),
+            )
+        }
+    }
+
+    /** Settles a completed `message/markViewed?all=true` so only fetches started after it can raise badges again. */
+    fun confirmMarkAllMessagesRead() {
+        updateState { current ->
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            current.copy(
+                mutationVersion = nextMutationVersion,
+                markAllMessagesDeducted = 0,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = nextReadVersion,
+                    markAllMessagesInFlight = false,
+                    marks = emptyMap(),
+                ),
+            )
+        }
+    }
+
+    /** Releases the optimistic mark-all suppression when `message/markViewed?all=true` fails. */
+    fun failMarkAllMessagesRead() {
+        updateState { current ->
+            val nextMutationVersion = current.mutationVersion + 1
+            val nextReadVersion = current.readSnapshot.version + 1
+            current.copy(
+                counts = current.counts.copy(messages = current.counts.messages + current.markAllMessagesDeducted),
+                mutationVersion = nextMutationVersion,
+                markAllMessagesDeducted = 0,
+                readSnapshot =
+                ConversationReadSnapshot(
+                    version = nextReadVersion,
+                    allMessagesReadVersion = 0L,
+                    markAllMessagesInFlight = false,
+                    marks = current.readSnapshot.marks,
+                ),
+            )
         }
     }
 
@@ -243,11 +682,18 @@ class NotificationRepository(
     suspend fun markViewed(sources: List<NotificationSource>) {
         val pending = sources.filter { it.isUnread && it.viewedId != null }
         if (pending.isEmpty()) return
-        _counts.update { current ->
-            current.copy(overlap = (current.overlap - (pending.size - 1)).coerceAtLeast(0))
+        val grouped = pending.groupBy({ it.category }, { requireNotNull(it.viewedId) })
+        updateState { current ->
+            var updated =
+                current.counts.copy(
+                    overlap = (current.counts.overlap - (pending.size - 1)).coerceAtLeast(0),
+                )
+            grouped.forEach { (category, ids) ->
+                updated = updated.minus(category, ids.size)
+            }
+            current.copy(counts = updated, mutationVersion = current.mutationVersion + 1)
         }
-        pending.groupBy({ it.category }, { requireNotNull(it.viewedId) }).forEach { (category, ids) ->
-            noteRead(category, ids.size)
+        grouped.forEach { (category, ids) ->
             postViewed(category, ids)
         }
         refreshCounts()
@@ -261,6 +707,12 @@ class NotificationRepository(
      */
     suspend fun markAllRead(category: NotificationCategory) {
         val endpoint = category.endpoint ?: return
+        updateState { current ->
+            current.copy(
+                counts = current.counts.zero(category),
+                mutationVersion = current.mutationVersion + 1,
+            )
+        }
         jsonSource.postJson(
             path = NodeSeekJsonClient.markAllViewedPath(endpoint),
             body = "",
@@ -294,15 +746,49 @@ class NotificationRepository(
      */
     suspend fun interactions(): List<ForumNotification> =
         coroutineScope {
+            val startMutationVersion = state.value.mutationVersion
             val replies = async { notifications(NotificationCategory.REPLIES) }
             val mentions = async { notifications(NotificationCategory.MENTIONS) }
             mergeInteractions(replies.await(), mentions.await()).also { merged ->
                 val overlap =
                     merged.sumOf { row -> (row.sources.count(NotificationSource::isUnread) - 1).coerceAtLeast(0) }
-                _counts.update { it.copy(overlap = overlap) }
+                updateState { current ->
+                    if (current.mutationVersion != startMutationVersion) {
+                        current
+                    } else {
+                        current.copy(counts = current.counts.copy(overlap = overlap))
+                    }
+                }
             }
         }
 }
+
+private fun NotificationCounts.minus(
+    category: NotificationCategory,
+    count: Int,
+): NotificationCounts =
+    when (category) {
+        NotificationCategory.MENTIONS -> copy(mentions = (mentions - count).coerceAtLeast(0))
+        NotificationCategory.REPLIES -> copy(replies = (replies - count).coerceAtLeast(0))
+        NotificationCategory.MESSAGES -> copy(messages = (messages - count).coerceAtLeast(0))
+    }
+
+private fun NotificationCounts.zero(category: NotificationCategory): NotificationCounts =
+    when (category) {
+        NotificationCategory.MENTIONS -> copy(mentions = 0, overlap = 0)
+        NotificationCategory.REPLIES -> copy(replies = 0, overlap = 0)
+        NotificationCategory.MESSAGES -> copy(messages = 0)
+    }
+
+private fun maxOfNullable(
+    a: Long?,
+    b: Long?,
+): Long? =
+    when {
+        a == null -> b
+        b == null -> a
+        else -> maxOf(a, b)
+    }
 
 /**
  * Folds the two groups into one list, newest first.

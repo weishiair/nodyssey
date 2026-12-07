@@ -16,11 +16,13 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -220,6 +222,123 @@ class NotificationsViewModelTest {
         assertFalse(viewModel.uiState.value.hasUnread)
     }
 
+    /**
+     * Regression for needing two visits to clear a private-message red badge: switching from the
+     * default 互动 tab to 私信 starts a refresh whose pre-read response used to overwrite the row
+     * and counts after the user had already opened the conversation, and the 30s throttle then kept
+     * that stale badge on screen when backing out.
+     */
+    @Test
+    fun `opening a conversation while tab-switch refresh is in flight keeps the red badge cleared`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, messages = messages)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            val countsGate = CompletableDeferred<Unit>()
+            val listGate = CompletableDeferred<Unit>()
+            api.countsGate = countsGate
+            messages.conversationsGate = listGate
+
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            runCurrent()
+
+            // Reader taps the already-rendered unread conversation before the tab-switch refresh returns.
+            viewModel.markConversationOpened(7L)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            // The pre-read refresh lands afterwards with the old unread snapshot.
+            countsGate.complete(Unit)
+            listGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertFalse(viewModel.uiState.value.hasUnread)
+        }
+
+    @Test
+    fun `confirming a conversation read from outside the list clears its row badge immediately`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = FakeMessages(unreadCount = 1, latestMessageId = 100L),
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Simulates opening the thread via deep link or user space without tapping the list row.
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `a newer message in a previously read conversation raises its unread badge again`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // A newer message arrives from the same peer.
+            messages.latestMessageId = 101L
+            messages.updatedAtMillis = 1_785_000_060_000L
+            api.counts = """{"message":1}"""
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `an in-flight refresh cannot revert an interaction row just marked opened`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val viewModel = viewModel(api)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+
+            val listGate = CompletableDeferred<Unit>()
+            api.interactionsGate = listGate
+            viewModel.refresh()
+            runCurrent()
+
+            api.counts = """{"atMe":0}"""
+            viewModel.markOpened("42")
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+
+            listGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
@@ -239,8 +358,16 @@ class NotificationsViewModelTest {
 }
 
 /** A conversation list that answers, or refuses to. */
-private class FakeMessages(private val fails: Boolean = false, private val unreadCount: Int = 0) : MessageRepository by NoMessages {
+private class FakeMessages(
+    private val fails: Boolean = false,
+    private val unreadCount: Int = 0,
+    var latestMessageId: Long? = null,
+    var updatedAtMillis: Long = 1_785_000_000_000L,
+) : MessageRepository by NoMessages {
+    var conversationsGate: CompletableDeferred<Unit>? = null
+
     override suspend fun conversations(): List<MessageConversation> {
+        conversationsGate?.await()
         if (fails) throw SiteException(SiteError.Network)
         return listOf(
             MessageConversation(
@@ -249,10 +376,11 @@ private class FakeMessages(private val fails: Boolean = false, private val unrea
                 avatarUrl = null,
                 snippet = contentPreview("在的"),
                 isSnippetMine = false,
-                updatedAtMillis = 1_785_000_000_000L,
+                updatedAtMillis = updatedAtMillis,
                 updatedAtText = null,
                 unreadCount = unreadCount,
                 isSystem = false,
+                latestMessageId = latestMessageId,
             ),
         )
     }
@@ -292,18 +420,28 @@ private class FakeApi(
     private val replies: String = """{"replyList":[]}""",
 ) : JsonApi {
     var mentionUnread = true
+    var countsGate: CompletableDeferred<Unit>? = null
+    var interactionsGate: CompletableDeferred<Unit>? = null
     val postedPaths = mutableListOf<String>()
     val postedBodies = mutableListOf<String>()
 
     override suspend fun getJson(path: String, referer: String): String =
         when {
-            path.startsWith("/api/notification/unread-count") -> counts
+            path.startsWith("/api/notification/unread-count") -> {
+                countsGate?.await()
+                counts
+            }
 
-            path.startsWith("/api/notification/reply-to-me") -> replies
+            path.startsWith("/api/notification/reply-to-me") -> {
+                interactionsGate?.await()
+                replies
+            }
 
-            else ->
+            else -> {
+                interactionsGate?.await()
                 """{"atList":[{"id":1,"comment_id":42,"post_id":703863,"member_id":12,"username":"nssk",
                    "post_title":"求教如何改用户名","viewed":${if (mentionUnread) 0 else 1}}]}"""
+            }
         }
 
     override suspend fun postJson(path: String, body: String, referer: String): String {

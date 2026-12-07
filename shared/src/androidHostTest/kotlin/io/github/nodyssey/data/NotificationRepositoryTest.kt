@@ -1,12 +1,17 @@
 package io.github.nodyssey.data
 
 import io.github.nodyssey.core.net.JsonApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NotificationRepositoryTest {
     @Test
     fun `parses unread counts`() =
@@ -238,6 +243,147 @@ class NotificationRepositoryTest {
 
             assertFalse(item.isUnread)
         }
+
+    @Test
+    fun `a stale refreshCounts started before a conversation read cannot restore the badge`() =
+        runTest {
+            val staleGate = CompletableDeferred<Unit>()
+            var calls = 0
+            val source =
+                object : JsonApi {
+                    override suspend fun getJson(path: String, referer: String): String {
+                        calls++
+                        return when (calls) {
+                            1 -> """{"message":1}"""
+
+                            2 -> {
+                                staleGate.await()
+                                """{"message":1}"""
+                            }
+
+                            else -> """{"message":0}"""
+                        }
+                    }
+
+                    override suspend fun postJson(path: String, body: String, referer: String): String =
+                        """{"success":true}"""
+                }
+            val repository = NotificationRepository(source)
+            repository.refreshCounts()
+            assertEquals(1, repository.counts.value.messages)
+
+            val stale = async { repository.refreshCounts() }
+            runCurrent()
+            repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 100L)
+            assertEquals(0, repository.counts.value.messages)
+
+            staleGate.complete(Unit)
+            stale.await()
+            assertEquals(0, repository.counts.value.messages)
+
+            repository.refreshCounts()
+            assertEquals(0, repository.counts.value.messages)
+        }
+
+    @Test
+    fun `an earlier refreshCounts finishing after a newer one cannot roll counts back`() =
+        runTest {
+            val firstGate = CompletableDeferred<Unit>()
+            val secondGate = CompletableDeferred<Unit>()
+            var calls = 0
+            val source =
+                object : JsonApi {
+                    override suspend fun getJson(path: String, referer: String): String {
+                        calls++
+                        return if (calls == 1) {
+                            firstGate.await()
+                            """{"message":2}"""
+                        } else {
+                            secondGate.await()
+                            """{"message":0}"""
+                        }
+                    }
+
+                    override suspend fun postJson(path: String, body: String, referer: String): String =
+                        """{"success":true}"""
+                }
+            val repository = NotificationRepository(source)
+            val first = async { repository.refreshCounts() }
+            runCurrent()
+            val second = async { repository.refreshCounts() }
+            runCurrent()
+
+            secondGate.complete(Unit)
+            second.await()
+            assertEquals(0, repository.counts.value.messages)
+
+            firstGate.complete(Unit)
+            first.await()
+            assertEquals(0, repository.counts.value.messages)
+        }
+
+    @Test
+    fun `opening from the list and then marking the thread read deducts the badge once`() =
+        runTest {
+            val source = FakeJsonSource(mapOf(UNREAD_COUNT to """{"message":2}"""))
+            val repository = NotificationRepository(source)
+            repository.refreshCounts()
+
+            repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 10L)
+            // Rapid duplicate open must not deduct a second time.
+            repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 10L)
+            assertEquals(1, repository.counts.value.messages)
+
+            val deducted = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 10L)
+            assertEquals(1, deducted)
+            // One other conversation is still unread, so the badge must stay at 1.
+            assertEquals(1, repository.counts.value.messages)
+
+            // Failing the server write restores the deducted count.
+            repository.failConversationRead(uid = 5230L, deducted = deducted)
+            assertEquals(2, repository.counts.value.messages)
+
+            // A single conversation with multiple unread messages deducts only the remaining delta.
+            repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 20L)
+            assertEquals(1, repository.counts.value.messages)
+            val multiDeducted = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 2, lastMessageId = 20L)
+            assertEquals(2, multiDeducted)
+            assertEquals(0, repository.counts.value.messages)
+        }
+
+    @Test
+    fun `reconciling conversations suppresses stale reads while still surfacing newer messages`() {
+        val repository = NotificationRepository(FakeJsonSource(emptyMap()))
+        val row =
+            MessageConversation(
+                uid = 5230L,
+                userName = "nssk",
+                avatarUrl = null,
+                snippet = emptyList(),
+                isSnippetMine = false,
+                updatedAtMillis = 1_000L,
+                updatedAtText = null,
+                unreadCount = 1,
+                isSystem = false,
+                latestMessageId = 100L,
+            )
+        val startVersion = repository.conversationReads.value.version
+
+        repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 100L, lastTimestampMillis = 1_000L)
+        assertEquals(0, repository.conversationReads.value.reconcile(listOf(row), startVersion).single().unreadCount)
+
+        // Abandoning before the thread loaded restores the unread row.
+        repository.abandonConversationRead(5230L)
+        assertEquals(1, repository.conversationReads.value.reconcile(listOf(row), startVersion).single().unreadCount)
+
+        repository.confirmConversationRead(uid = 5230L, lastMessageId = 100L, lastTimestampMillis = 1_000L)
+        val postConfirmVersion = repository.conversationReads.value.version
+        // Same message id still suppressed even if a server read replica lags.
+        assertEquals(0, repository.conversationReads.value.reconcile(listOf(row), postConfirmVersion).single().unreadCount)
+        // A genuinely newer message id must raise the unread badge again.
+        val newer = row.copy(latestMessageId = 101L, updatedAtMillis = 2_000L)
+        assertEquals(1, repository.conversationReads.value.reconcile(listOf(newer), postConfirmVersion).single().unreadCount)
+    }
 }
 
 private const val UNREAD_COUNT = "/api/notification/unread-count"
