@@ -24,10 +24,12 @@ import io.github.nodyssey.ui.resources.status_not_wired_title
 import io.github.nodyssey.ui.resources.status_private_post_title
 import io.github.nodyssey.ui.resources.status_query_too_short_title
 import io.github.nodyssey.ui.resources.status_rate_limited_title
+import io.github.nodyssey.ui.resources.status_security_check_title
 import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.status_sign_in_title
 import io.github.nodyssey.ui.resources.status_unknown_title
 import io.github.nodyssey.ui.resources.status_unparsable_title
+import io.github.nodyssey.ui.settings.embeddedWebViewPassesSiteSecurityCheck
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.TonalTagShape
@@ -83,17 +85,30 @@ internal fun AccountMessageSnackbar(
     onSignIn: (() -> Unit)? = null,
     onVerify: ((String) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
+    onOpenExternalBrowser: ((String) -> Unit)? = null,
+    embeddedWebViewSupportsSecurityCheck: Boolean = embeddedWebViewPassesSiteSecurityCheck,
 ) {
     val text = message?.let { accountMessageText(it) }
     val error = (message as? AccountMessage.Failure)?.error
-    val action = error?.let { siteErrorRecovery(it, onVerify = onVerify, onSignIn = onSignIn, onRetry = onRetry) }
+    val action = error?.let {
+        siteErrorRecovery(
+            it,
+            onVerify = onVerify,
+            onSignIn = onSignIn,
+            onRetry = onRetry,
+            onOpenBrowser = onOpenBrowser,
+            onOpenExternalBrowser = onOpenExternalBrowser,
+            embeddedWebViewSupportsSecurityCheck = embeddedWebViewSupportsSecurityCheck,
+        )
+    }
     LaunchedEffect(message, text) {
         if (text == null) return@LaunchedEffect
         val result =
             snackbarHostState.showSnackbar(
                 message = text,
                 actionLabel = action?.label,
-                duration = error?.let { snackbarDuration(it) } ?: SnackbarDuration.Short,
+                duration = error?.let { snackbarDuration(it, hasAction = action != null) } ?: SnackbarDuration.Short,
             )
         onShown()
         if (result == SnackbarResult.ActionPerformed) action?.onClick?.invoke()
@@ -125,6 +140,8 @@ private fun SiteError.messageRes(): StringResource =
 
         // Nothing on this screen searches; the branch exists because the `when` is exhaustive.
         SiteError.QueryTooShort -> Res.string.status_query_too_short_title
+
+        is SiteError.SecurityCheck -> Res.string.status_security_check_title
 
         is SiteError.Http, SiteError.Unknown -> Res.string.status_unknown_title
     }

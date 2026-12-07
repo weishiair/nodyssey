@@ -64,6 +64,7 @@ class AssetsScreenRenderTest {
             onChickenLedger = {},
             onStardust = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -76,6 +77,7 @@ class AssetsScreenRenderTest {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -92,8 +94,8 @@ class AssetsScreenRenderTest {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
-            onSignIn = {},
             onVerify = {},
+            onSignIn = {},
             onOpenTransfer = {},
             onDismissTransfer = {},
             onRequestConfirm = {},
@@ -146,6 +148,7 @@ class AssetsScreenRenderTest {
                 onChickenLedger = {},
                 onStardust = {},
                 onOpenBrowser = {},
+                onVerify = {},
                 onSignIn = {},
             )
         }

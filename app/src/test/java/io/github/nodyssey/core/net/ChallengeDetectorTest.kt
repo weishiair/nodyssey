@@ -210,4 +210,180 @@ class ChallengeDetectorTest {
             """.trimIndent()
         assertNull(detector.detect(html, 200, emptyMap(), URL))
     }
+
+    /**
+     * The site's own security check, Chinese variant — the edge serves it as a bare 403 with no
+     * `cf-mitigated` and nothing of Cloudflare's challenge markup in it.
+     */
+    @Test
+    fun `the site's chinese security check page is its own state`() {
+        val html =
+            """
+            <html><head><title>安全检查</title></head>
+            <body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p>
+            <p>不支持iOS的应用内嵌浏览器</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.SecurityCheck(URL),
+            detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL),
+        )
+    }
+
+    /** The English duck variant — "Security Check / Please wait a moment...". */
+    @Test
+    fun `the site's english security check page is its own state`() {
+        val html =
+            """
+            <html><head><title>Security Check</title></head>
+            <body><h1>Security Check</h1><p>Please wait a moment...</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.SecurityCheck(URL),
+            detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL),
+        )
+    }
+
+    /**
+     * Real content wins even when it quotes the check page's title — the same rule the Cloudflare
+     * markers already live by.
+     */
+    @Test
+    fun `a real page discussing the security check is not one`() {
+        val html =
+            """
+            <html><body><div id="nsk-body"><div class="post-content">
+            今天遇到了 Security Check 页面
+            </div></div></body></html>
+            """.trimIndent()
+        assertNull(detector.detect(html, 200, emptyMap(), URL))
+    }
+
+    /** Cloudflare's own interstitial still classifies as Cloudflare, not the site's check. */
+    @Test
+    fun `cloudflare's just a moment page is still a cloudflare challenge`() {
+        val html =
+            """
+            <html><head><title>Just a moment...</title></head>
+            <body><div class="cf-browser-verification"></div>
+            <script src="/cdn-cgi/challenge-platform/h/orchestrate.js"></script></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    /** The generic wording means nothing once the edge's own markers are present. */
+    @Test
+    fun `a security check body carrying cloudflare's challenge markers is cloudflare's`() {
+        val html =
+            """
+            <html><head><title>Security Check</title></head>
+            <body>Security Check<input type="hidden" name="_cf_chl_opt" value="x"></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    /** Same test, stronger signal: the `cf-mitigated` header outranks every sentence. */
+    @Test
+    fun `please wait a moment under the challenge header is cloudflare's`() {
+        val html =
+            """
+            <html><body><h1>Security Check</h1><p>Please wait a moment...</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.Cloudflare(URL),
+            detector.detect(html, 403, mapOf("cf-mitigated" to "challenge"), URL),
+        )
+    }
+
+    /** The site's own Chinese sentences win even over an embedded challenge script. */
+    @Test
+    fun `the chinese security check carrying a challenge script is still the site's`() {
+        val html =
+            """
+            <html><body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p>
+            <script src="/cdn-cgi/challenge-platform/h/orchestrate.js"></script></body></html>
+            """.trimIndent()
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    /** But not over the header — the edge's own word is the strongest signal there is. */
+    @Test
+    fun `the chinese security check under the challenge header is cloudflare's`() {
+        val html =
+            """
+            <html><body><h1>正在进行安全检查</h1>
+            <p>请稍候，我们正在验证您的浏览器请求是否合法。</p></body></html>
+            """.trimIndent()
+        assertEquals(
+            SiteError.Cloudflare(URL),
+            detector.detect(html, 403, mapOf("cf-mitigated" to "challenge"), URL),
+        )
+    }
+
+    /** A throttle wearing the waiting room's wording is still the throttle. */
+    @Test
+    fun `a 429 carrying please wait a moment is rate limited`() {
+        val html = "<html><body>Please wait a moment...</body></html>"
+        assertEquals(SiteError.RateLimited, detector.detect(html, 429, emptyMap(), URL))
+    }
+
+    /** The site's own throttle sentence outranks the generic wording whatever the status. */
+    @Test
+    fun `a rate-limit sentence carrying security check wording is rate limited`() {
+        val html = "<html><body>每隔2秒可以操作一次 Security Check</body></html>"
+        assertEquals(SiteError.RateLimited, detector.detect(html, 200, emptyMap(), URL))
+    }
+
+    /** The block page is Cloudflare's even when it quotes the waiting room. */
+    @Test
+    fun `a block page carrying security check wording is cloudflare's`() {
+        val html = "<html><body>Sorry, you have been blocked Security Check</body></html>"
+        assertEquals(SiteError.Cloudflare(URL), detector.detect(html, 403, emptyMap(), URL))
+    }
+
+    @Test
+    fun `a small edge 403 with none of the check's sentences is still the site's check`() {
+        // The 2026-12-04 shape: ~1.6 KB, no cf-mitigated, words drawn by script rather than HTML.
+        val html = "<!DOCTYPE html><html><head><script src=\"/sw-install.js\"></script></head><body><div id=\"app\"></div></body></html>"
+        val edge = mapOf("Server" to "cloudflare", "Server-Timing" to "cfEdge;dur=372,cfOrigin;dur=0")
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(html, 403, edge, URL))
+    }
+
+    @Test
+    fun `a short 403 the origin sent through the edge stays an http error`() {
+        val html = "<!DOCTYPE html><html><body><div id=\"app\"></div></body></html>"
+        val origin = mapOf("Server" to "cloudflare", "Server-Timing" to "cfEdge;dur=12,cfOrigin;dur=148")
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, origin, URL))
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, mapOf("Server" to "cloudflare"), URL))
+    }
+
+    @Test
+    fun `a 403 from somewhere other than the edge stays an http error`() {
+        val html = "<html><body><div id=\"app\"></div></body></html>"
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, mapOf("Server" to "nginx"), URL))
+    }
+
+    @Test
+    fun `a large edge 403 is not taken for the check`() {
+        val html = "<html><body>" + "x".repeat(8_000) + "</body></html>"
+        val edge = mapOf("Server" to "cloudflare", "Server-Timing" to "cfOrigin;dur=0")
+        assertEquals(SiteError.Http(403), detector.detect(html, 403, edge, URL))
+    }
+
+    @Test
+    fun `the captured check page is recognised without any server timing`() {
+        val split = "<!DOCTYPE html><html><head><title>NodeSeek</title><script>x()</script></head><body><p>security check</p></body></html>"
+        val whole = "<!DOCTYPE html><html><head><title>NodeSeek | security check</title></head><body></body></html>"
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(split, 403, mapOf("Server" to "cloudflare"), URL))
+        assertEquals(SiteError.SecurityCheck(URL), detector.detect(whole, 403, emptyMap(), URL))
+    }
+
+    @Test
+    fun `the captured words on anything but a small 403 are not the check`() {
+        val split = "<!DOCTYPE html><html><head><title>NodeSeek</title></head><body><p>security check</p></body></html>"
+        assertEquals(SiteError.Http(404), detector.detect(split, 404, emptyMap(), URL))
+        val long = split.replace("</body>", "<p>${"x ".repeat(3_000)}</p></body>")
+        assertEquals(SiteError.Http(403), detector.detect(long, 403, emptyMap(), URL))
+    }
 }

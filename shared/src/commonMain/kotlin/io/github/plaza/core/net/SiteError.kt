@@ -25,6 +25,20 @@ sealed interface SiteError {
      */
     data class Cloudflare(val url: String) : SiteError
 
+    /**
+     * The site's *own* security check is on, edge-served as a bare 403 — see
+     * [PageMarkers.siteSecurityCheck].
+     *
+     * Apart from [Cloudflare] because the verify-and-return recovery does not apply: opening the
+     * page in the app's web view does not close it again the way a `cf_clearance` arrival does —
+     * and whether passing it there leaves anything the native stack can carry is the question this
+     * error exists to help answer, not a fact to assume. It is deliberately not in
+     * [isRecoverableInBrowser] for exactly that reason: a web view that sits open after the page
+     * turns is no recovery at all. [url] is the refused address, carried for the same reason as
+     * [Cloudflare]'s — the screen offers it as a page to read in a browser while the check runs.
+     */
+    data class SecurityCheck(val url: String) : SiteError
+
     /** The board or post requires a signed-in account. */
     data object LoginRequired : SiteError
 

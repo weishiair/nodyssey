@@ -1,0 +1,18 @@
+[
+  {
+    "timestamp": 1799996400000,
+    "cpu": 12.5,
+    "ram_used": 512.0,
+    "disk_used": 10240.0,
+    "net_in_speed": 4096,
+    "net_out_speed": 1024
+  },
+  {
+    "timestamp": 1800000000000,
+    "cpu": 24.0,
+    "ram_used": 768.0,
+    "disk_used": 10240.0,
+    "net_in_speed": 8192,
+    "net_out_speed": 2048
+  }
+]

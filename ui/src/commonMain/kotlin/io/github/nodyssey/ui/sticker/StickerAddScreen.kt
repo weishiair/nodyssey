@@ -68,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import io.github.nodyssey.data.imagehost.HostedImage
@@ -160,6 +159,7 @@ import io.github.plaza.designsys.component.SectionNote
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
@@ -442,7 +442,7 @@ internal fun StickerThumbnail(
     if (failed) {
         ImageFallback(modifier = modifier)
     } else {
-        AsyncImage(
+        AnimatedAsyncImage(
             model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,

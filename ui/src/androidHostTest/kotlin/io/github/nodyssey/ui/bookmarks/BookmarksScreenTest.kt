@@ -1,11 +1,15 @@
 package io.github.nodyssey.ui.bookmarks
 
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import io.github.nodyssey.data.OfflineFailure
 import io.github.nodyssey.data.OfflineState
 import io.github.nodyssey.data.OfflineUsage
@@ -68,18 +72,24 @@ class BookmarksScreenTest {
         onPostClick: (Long) -> Unit = {},
         onToggleSelection: (Long) -> Unit = {},
         onClearOffline: () -> Unit = {},
-    ) {
+        onLoadMore: () -> Unit = {},
+        onOpenBrowser: (String) -> Unit = {},
+        onVerify: (String) -> Unit = {},
+        webPageUrl: String = "",
+    ): MutableState<BookmarksUiState> {
+        val current = mutableStateOf(state)
         composeRule.setContent {
             PlazaTheme {
                 BookmarksScreen(
-                    state = state,
+                    state = current.value,
                     onBack = {},
                     onPostClick = onPostClick,
-                    onOpenBrowser = {},
+                    onOpenBrowser = onOpenBrowser,
+                    webPageUrl = webPageUrl,
                     onRetry = {},
-                    onLoadMore = {},
+                    onLoadMore = onLoadMore,
                     onSignIn = {},
-                    onVerify = {},
+                    onVerify = onVerify,
                     onFilter = {},
                     onSort = {},
                     onSearching = {},
@@ -99,6 +109,51 @@ class BookmarksScreenTest {
                 )
             }
         }
+        return current
+    }
+
+    @Test
+    fun `scrolling to the end loads one page and an append failure waits for a retry`() {
+        val rows = (1L..18L).map { entry(it, "Post $it") }
+        var requests = 0
+        val screen = setScreen(
+            state = BookmarksUiState(entries = rows, isSyncing = false, hasMore = true),
+            onLoadMore = { requests++ },
+        )
+        composeRule.runOnIdle { assertEquals(0, requests) }
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(rows.lastIndex)
+        composeRule.runOnIdle {
+            assertEquals(1, requests)
+            screen.value = screen.value.copy(appendError = SiteError.Network)
+        }
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.runOnIdle { assertEquals(2, requests) }
+        composeRule.onNodeWithText("Post 18").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a first page that fits in the viewport waits for the reader to request more`() {
+        var requests = 0
+        setScreen(
+            state = BookmarksUiState(entries = listOf(entry(1, "Post")), isSyncing = false, hasMore = true),
+            onLoadMore = { requests++ },
+        )
+        composeRule.runOnIdle { assertEquals(0, requests) }
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test
+    fun `a fresh first page surfaces new bookmarks above the old cached head`() {
+        val rows = (1L..18L).map { entry(it, "Post $it") }
+        val screen = setScreen(BookmarksUiState(entries = rows, isSyncing = true))
+        composeRule.onNodeWithText("Post 1").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            screen.value = screen.value.copy(entries = listOf(entry(19, "Newest")) + rows, isSyncing = false)
+        }
+        composeRule.onNodeWithText("Newest").assertIsDisplayed()
     }
 
     @Test
@@ -147,5 +202,24 @@ class BookmarksScreenTest {
 
         assertEquals(null, opened)
         assertEquals(3L, toggled)
+    }
+
+    /** A security check is read, not verified: the button carries this screen's own web page. */
+    @Test
+    fun `a security check opens the collections page rather than the verification`() {
+        val page = "https://www.nodeseek.com/space/7#/collections"
+        var opened: String? = null
+        var verified: String? = null
+        setScreen(
+            state = BookmarksUiState(entries = emptyList(), isSyncing = false, error = SiteError.SecurityCheck("https://www.nodeseek.com/api/x")),
+            onOpenBrowser = { opened = it },
+            onVerify = { verified = it },
+            webPageUrl = page,
+        )
+
+        composeRule.onNodeWithText("在网页中打开").performClick()
+
+        assertEquals(page, opened)
+        assertEquals(null, verified)
     }
 }

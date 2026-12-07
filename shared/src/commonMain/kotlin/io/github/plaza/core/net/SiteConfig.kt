@@ -142,6 +142,35 @@ data class PageMarkers(
      * that one is the site's throttle to wait out, not a page to open. See [isEdgeBlock].
      */
     val edgeBlock: List<String> = CLOUDFLARE_BLOCK_MARKERS,
+    /**
+     * The site's *own* browser check — not Cloudflare's, though the edge serves it.
+     *
+     * Apart from [challenge] and [edgeBlock] because it is the origin's decision rather than a
+     * managed rule: NodeSeek occasionally switches on a verification page of its own, which the
+     * Cloudflare edge then serves as a bare 403 — `Server: cloudflare`, `cfOrigin=0`, no
+     * `cf-mitigated` — carrying none of the interstitial's markup. It is recognised by its own
+     * sentences, checked before the generic challenge markers because the page can embed Turnstile
+     * scripts of its own, and the recovery is different from a Cloudflare wall's: whether passing
+     * it in a web view leaves anything the native stack can carry is unproven — what is certain is
+     * that the app's web view does not close itself on it, so the honest offers are a wait out or
+     * a browser to read in.
+     */
+    val siteSecurityCheck: List<String> = emptyList(),
+    /**
+     * The generic English wording of the same check — "Security Check", "Please wait a moment...".
+     *
+     * Apart from [siteSecurityCheck] because these sentences are not the site's own: a waiting page
+     * can be anybody's, so they only classify as the site's check when no Cloudflare signal is
+     * present at all. The Chinese markers above are unambiguous and win even over embedded
+     * challenge scripts; these never do.
+     */
+    val siteSecurityCheckGeneric: List<String> = emptyList(),
+    /**
+     * The site's check as captured in the field, in [pageSummary]'s shape — its title and visible
+     * text, joined by ` | ` — for the version of the page whose sentences its script draws. Compared
+     * whole and case-insensitively, against a small 403 only; see [isCapturedSecurityCheck].
+     */
+    val siteSecurityCheckSummary: List<String> = emptyList(),
 )
 
 /**

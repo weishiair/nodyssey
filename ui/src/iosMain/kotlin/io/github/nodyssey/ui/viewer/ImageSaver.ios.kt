@@ -12,6 +12,7 @@ import coil3.request.SuccessResult
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.runCatchingExceptCancellation
 import io.github.plaza.core.toNSData
+import io.github.plaza.designsys.image.allowMeteredImage
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
@@ -107,7 +108,7 @@ private suspend fun encodedBytes(context: PlatformContext, url: String): ByteArr
         }
 
     fromCache()?.let { return it }
-    val result = loader.execute(ImageRequest.Builder(context).data(url).build())
+    val result = loader.execute(ImageRequest.Builder(context).data(url).allowMeteredImage(true).build())
     if (result !is SuccessResult) return null
     return fromCache()
 }

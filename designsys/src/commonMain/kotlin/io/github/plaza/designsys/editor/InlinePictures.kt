@@ -106,6 +106,7 @@ internal fun BoxScope.InlinePictureLayer(
             if (at >= result.layoutInput.text.length) return@forEachIndexed
             val box = result.getBoundingBox(at)
             val side = min(box.width, box.height)
+            if (side <= 0f) return@forEachIndexed
             val left = box.left + (box.width - side) / 2
             val top = box.top + (box.height - side) / 2
             key(index, picture.url) {

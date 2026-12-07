@@ -25,6 +25,7 @@ import io.github.nodyssey.data.FollowUser
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabPager
 import io.github.nodyssey.ui.common.rememberTabPagerState
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.follow_empty_followers_body
 import io.github.nodyssey.ui.resources.follow_empty_followers_title
@@ -62,6 +63,8 @@ fun FollowRoute(
     onBack: () -> Unit,
     onUserClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -73,6 +76,7 @@ fun FollowRoute(
         onUserClick = onUserClick,
         onRetry = viewModel::retry,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -87,6 +91,7 @@ fun FollowScreen(
     onUserClick: (Long) -> Unit,
     onRetry: (FollowTab) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -135,6 +140,7 @@ fun FollowScreen(
                     onUserClick = onUserClick,
                     onRetry = onRetry,
                     onOpenBrowser = onOpenBrowser,
+                    onVerify = onVerify,
                     onSignIn = onSignIn,
                 )
             }
@@ -149,27 +155,27 @@ private fun FollowPage(
     onUserClick: (Long) -> Unit,
     onRetry: (FollowTab) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
 ) {
     when {
         // `!loaded` as well: a neighbour dragged into view before its first load is not empty.
         (list.isLoading || !list.loaded) && list.error == null && list.items.isEmpty() -> LoadingState()
 
-        list.error != null && list.items.isEmpty() ->
+        list.error != null && list.items.isEmpty() -> {
+            val followUrl = NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS)
             SiteErrorState(
                 error = list.error,
                 onRetry = { onRetry(tab) },
-                // Named rather than reached by [SiteErrorState]'s fallback: the two are the
-                // same closure here, and a challenge arriving at a web view by fallback is how
-                // this stopped being a challenge web view on other screens.
-                onOpenBrowser = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
-                onVerify = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
+                // Reading and verifying are not the same errand: a security check is read in the
+                // plain reading view, a challenge is solved in the verifying one — the fans page
+                // is this tab's own web page either way.
+                onOpenBrowser = { onOpenBrowser(list.error.webViewUrl(followUrl)) },
+                onVerify = { onVerify(list.error.webViewUrl(followUrl)) },
                 onSignIn = onSignIn,
+                readablePageUrl = followUrl,
             )
+        }
 
         list.items.isEmpty() -> FollowEmptyState(tab)
 
@@ -308,6 +314,7 @@ private fun FollowListPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -328,6 +335,7 @@ private fun FollowEmptyPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -349,6 +357,7 @@ private fun FollowNotWiredPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

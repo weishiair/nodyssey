@@ -43,6 +43,8 @@ class DohSupport(
     val capabilities: DohCapabilities,
     /** Runtime suspension, separate from the saved preference so disconnecting restores it. */
     val pausedForProxy: Flow<Boolean> = flowOf(false),
+    /** 代为加载 and 网页兼容模式, where the platform's web view can answer the forum's reads; null hides them. */
+    val webAssist: WebAssistSettings? = null,
 )
 
 /**

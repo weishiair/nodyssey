@@ -111,6 +111,7 @@ class SettingsRepository(
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
                     ?: PostReplyStyle.CARDS,
+                replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
                     ?.let { runCatching { AccountBadgeStyle.valueOf(it) }.getOrNull() },
@@ -119,6 +120,9 @@ class SettingsRepository(
                 padLayoutMode = preferences[KEY_PAD_LAYOUT_MODE]
                     ?.let { runCatching { PadLayoutMode.valueOf(it) }.getOrNull() }
                     ?: PadLayoutMode.SPLIT,
+                displayDensity = preferences[KEY_DISPLAY_DENSITY]
+                    ?.let { runCatching { DisplayDensity.valueOf(it) }.getOrNull() }
+                    ?: DisplayDensity.STANDARD,
                 stickerUniformSize = preferences[KEY_STICKER_UNIFORM_SIZE] ?: true,
                 stickerSize = (preferences[KEY_STICKER_SIZE] ?: DEFAULT_STICKER_SIZE_SP)
                     .coerceIn(MIN_STICKER_SIZE_SP, MAX_STICKER_SIZE_SP),
@@ -308,6 +312,9 @@ class SettingsRepository(
     /** 平板布局; see [UserSettings.padLayoutMode] for dual-pane vs full-page opening on wide screens. */
     suspend fun setPadLayoutMode(mode: PadLayoutMode) = edit { it[KEY_PAD_LAYOUT_MODE] = mode.name }
 
+    /** 界面密度; see [UserSettings.displayDensity] for standard vs compact cards and floor spacing. */
+    suspend fun setDisplayDensity(density: DisplayDensity) = edit { it[KEY_DISPLAY_DENSITY] = density.name }
+
     /**
      * 表情统一缩限. On — the default, and what every build before this one did — every inline sticker
      * is drawn in the same [stickerSize] square. Off, each is drawn at its own natural size, the way
@@ -447,6 +454,9 @@ class SettingsRepository(
     suspend fun setPredictiveBack(enabled: Boolean) = edit { it[KEY_PREDICTIVE_BACK] = enabled }
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
+
+    /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
+    suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
 
     suspend fun setShowAuthorAccountInfo(enabled: Boolean) = edit { it[KEY_SHOW_AUTHOR_ACCOUNT_INFO] = enabled }
 
@@ -760,10 +770,12 @@ class SettingsRepository(
         private val KEY_BOTTOM_BAR_POSITION = stringPreferencesKey("bottom_bar_position")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
+        private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
         private val KEY_PAD_LAYOUT_MODE = stringPreferencesKey("pad_layout_mode")
+        private val KEY_DISPLAY_DENSITY = stringPreferencesKey("display_density")
 
         /** Zero releases the window's refresh-rate preference to the OS. */
         val DISPLAY_REFRESH_RATE_CHOICES = listOf(0, 60, 90, 120, 144, 165)
@@ -993,6 +1005,13 @@ data class UserSettings(
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    /**
+     * 回复操作栏两端铺开 — whether reply floor actions place reactions at the leading edge and
+     * reply/more at the trailing edge instead of right-aligning every action like the opening post.
+     *
+     * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
+     */
+    val replyActionsSpread: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
     val showAuthorAccountInfo: Boolean = true,
     /**
@@ -1010,6 +1029,14 @@ data class UserSettings(
      * Exposed only on tablets/iPads; phones never enter a two-pane scene regardless of this value.
      */
     val padLayoutMode: PadLayoutMode = PadLayoutMode.SPLIT,
+    /**
+     * 界面密度 — shared layout density across the feed, 推荐阅读 and thread floors.
+     *
+     * [DisplayDensity.STANDARD] keeps the default three-line feed cards and airy thread floors;
+     * [DisplayDensity.COMPACT] tightens feed rows into two-line light cards with full-width titles
+     * and trims vertical chrome around thread floors while leaving prose typography untouched.
+     */
+    val displayDensity: DisplayDensity = DisplayDensity.STANDARD,
     /**
      * 表情统一缩限. True — the default — draws every inline sticker in the same [stickerSize] square,
      * which at its smallest is the 20sp box that keeps a sticker inside a line of body text. False
@@ -1177,6 +1204,15 @@ enum class BottomBarPosition { LOW, MEDIUM, HIGH }
  * (side-by-side list and detail), and [SINGLE] pushes every destination full-window instead.
  */
 enum class PadLayoutMode { SPLIT, SINGLE }
+
+/**
+ * Overall layout density for feed cards and thread floors.
+ *
+ * Stored by name on disk, so a constant may be added but never renamed. [STANDARD] stays the
+ * default; [COMPACT] switches feed rows to two-line light cards and tightens floor spacing inside
+ * threads without altering body text size or line height.
+ */
+enum class DisplayDensity { STANDARD, COMPACT }
 
 /**
  * How a thread's replies are drawn — see `PostDetailScreen`.

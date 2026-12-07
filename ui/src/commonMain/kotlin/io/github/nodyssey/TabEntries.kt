@@ -74,6 +74,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = {
                     backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNavigationBarHiddenChanged = { hidden ->
                     if (!isListDetailExpanded()) onTabBarHiddenByScroll(hidden)
                 },
@@ -92,7 +93,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 backStack.openFromList(key, PostDetailKey(post.summary.postId, preview = post.threadPreview(searchOrigin(key.query))), isListDetailExpanded())
             },
             onOpenPostLink = { post ->
-                val detail = PostDetailKey(post.postId, page = post.page)
+                val detail = PostDetailKey(post.postId, floor = post.floor, page = post.page)
                 if (backStack.lastOrNull() != detail) {
                     // The feed can already have opened this link before search was pushed on a wide window.
                     backStack.remove(detail)
@@ -104,6 +105,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             onUserClick = openSpace,
             onBack = { backStack.closeList(key) },
             onSignIn = { backStack.add(SignInKey) },
+            onOpenBrowser = openWebUrl,
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
             // No `onNavigationBarHiddenChanged`: 搜索 is not a tab root any more, so on a phone the
             // bar is already gone while it is open and there is nothing for the scroll to hide.
@@ -132,6 +134,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 onVerify = { url ->
                     backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
                 },
+                onOpenBrowser = openWebUrl,
                 onNotificationClick = { notification ->
                     notification.postId?.let {
                         backStack.openFromList(key, PostDetailKey(it, notification.floor), isListDetailExpanded())
@@ -223,8 +226,10 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 friends = { openWebUrl(NodeSeekSite.BASE_URL + NodeSeekSite.FRIENDS_PATH) },
                 blockList = { backStack.add(AccountBlockListKey()) },
                 mail = { backStack.add(MailInboxKey) },
+                imageHost = { backStack.add(ImageHostKey) },
                 aboutCommunity = { backStack.add(AboutCommunityKey) },
                 vpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
+                serverProbe = if (container.probeRepository != null) ({ backStack.add(ServerProbeKey) }) else null,
                 accountSettings = { backStack.add(AccountSettingsKey) },
                 notificationSettings = { backStack.add(NotificationSettingsKey) },
                 themeSettings = { backStack.add(ThemeSettingsKey) },

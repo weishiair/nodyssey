@@ -1,6 +1,8 @@
 package io.github.nodyssey.render
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -10,14 +12,17 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.ReadingPosition
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.postdetail.CommentPinConfirmation
 import io.github.nodyssey.ui.postdetail.PostDetailScreen
 import io.github.nodyssey.ui.postdetail.PostDetailUiState
@@ -58,18 +63,21 @@ class PostDetailScreenRenderTest {
         pureWhite: Boolean = false,
         softPalette: PlazaSoftPalette? = null,
         frostedGlass: Boolean = false,
+        density: DisplayDensity = DisplayDensity.STANDARD,
     ) {
         PlazaTheme(darkTheme = darkTheme, fontScale = fontScale, pureWhite = pureWhite, softPalette = softPalette, frostedGlass = frostedGlass) {
-            PostDetailScreen(
-                state = state,
-                postUrl = "https://www.nodeseek.com/post-100-1",
-                onBack = {},
-                onOpenBrowser = {},
-                onImageClick = {},
-                onRetry = {},
-                onLoadMore = {},
-                onVerify = {},
-            )
+            CompositionLocalProvider(LocalDisplayDensity provides density) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-100-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                )
+            }
         }
     }
 
@@ -78,6 +86,36 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = false) }
 
         composeRule.onRoot().captureRender("post-detail-light")
+    }
+
+    @Test
+    fun `compact thread in light`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT) }
+
+        composeRule.onRoot().captureRender("post-detail-compact-light")
+    }
+
+    @Test
+    fun `compact thread in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, density = DisplayDensity.COMPACT) }
+
+        composeRule.onRoot().captureRender("post-detail-compact-dark")
+    }
+
+    @Test
+    fun `compact replies in light`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+
+        composeRule.onRoot().captureRender("post-detail-compact-replies-light")
+    }
+
+    @Test
+    fun `compact replies at the largest reading size`() {
+        composeRule.setContent { Screen(darkTheme = false, density = DisplayDensity.COMPACT, fontScale = 1.5f) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+
+        composeRule.onRoot().captureRender("post-detail-compact-replies-large-text")
     }
 
     @Test
@@ -301,6 +339,24 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = false, state = SHORT_STATE) }
 
         composeRule.onRoot().captureRender("post-detail-short-light")
+    }
+
+    @Test
+    fun `a short thread in light with spread reply actions`() {
+        composeRule.setContent { Screen(darkTheme = false, state = SHORT_STATE.copy(replyActionsSpread = true)) }
+
+        composeRule.onRoot().captureRender("post-detail-short-light-spread-actions")
+    }
+
+    @Test
+    fun `a short thread in rtl keeps default reply actions on the right`() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Screen(darkTheme = false, state = SHORT_STATE)
+            }
+        }
+
+        composeRule.onRoot().captureRender("post-detail-short-light-rtl")
     }
 
     @Test

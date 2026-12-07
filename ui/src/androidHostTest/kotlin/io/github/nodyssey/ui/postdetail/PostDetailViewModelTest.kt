@@ -17,6 +17,7 @@ import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.ReactionAction
 import io.github.plaza.core.AppClock
@@ -199,11 +200,11 @@ class PostDetailViewModelTest {
 
     @Test
     fun `hot floors keep site order and later pages retain their original rows`() = runTest(dispatcher) {
-        val laterReply = FakePostRemoteDataSource.content("original reply").copy(commentId = 12, floor = "#12")
+        val laterReply = FakePostRemoteDataSource.content("original reply").copy(commentId = 12, floor = "12")
         val thirdReply = FakePostRemoteDataSource.content("third reply").copy(commentId = 3, floor = "#3", isHot = true)
         val firstReply = FakePostRemoteDataSource.content("first reply").copy(commentId = 1, floor = "#1", isHot = true)
         val regularReply = FakePostRemoteDataSource.content("ordinary reply").copy(commentId = 2, floor = "#2")
-        val featured = laterReply.copy(isHot = true)
+        val featured = laterReply.copy(floor = "#12", isHot = true)
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
                 comments = if (page == 1) listOf(regularReply, featured, thirdReply, firstReply) else listOf(laterReply),
@@ -221,6 +222,7 @@ class PostDetailViewModelTest {
         val state = vm.uiState.value
         assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        assertEquals(listOf(laterReply), state.comments.filterIndexed { index, _ -> state.matchesFloor(index, 12) })
         assertEquals(listOf(1, 1, 1, 1, 2), state.commentPages)
         assertEquals(state.comments.size, state.comments.indices.map(state::commentKey).toSet().size)
     }
@@ -1283,6 +1285,52 @@ class PostDetailViewModelTest {
             assertEquals(PendingScroll(page = 30), vm.uiState.value.pendingScroll)
         }
 
+    @Test
+    fun `a same-thread comment link scrolls to its floor even when the page is already loaded`() = runTest(dispatcher) {
+        val reply = FakePostRemoteDataSource.content("target reply").copy(floor = "#24")
+        remote.detailResult = { postId, page ->
+            val detail = FakePostRemoteDataSource.detail(postId, page, totalPages = 3)
+            if (page == 3) detail.copy(comments = listOf(reply)) else detail
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        repeat(2) {
+            assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+            advanceUntilIdle()
+            assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
+            assertEquals(listOf(reply), vm.uiState.value.comments)
+            vm.onScrollHandled()
+        }
+        assertEquals(listOf(1, 3), remote.detailRequests.map { it.second })
+    }
+
+    @Test
+    fun `a same-thread link to a new reply refreshes only its loaded page before scrolling`() = runTest(dispatcher) {
+        val earlierReply = FakePostRemoteDataSource.content("earlier reply").copy(floor = "#12")
+        val cachedReply = FakePostRemoteDataSource.content("cached reply").copy(floor = "#23")
+        val linkedReply = FakePostRemoteDataSource.content("new reply").copy(floor = "#24")
+        var lastPageReplies = listOf(cachedReply)
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(
+                comments = if (page == 3) lastPageReplies else listOf(earlierReply),
+            )
+        }
+        val vm = viewModel(initialPage = 2)
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(earlierReply, cachedReply), vm.uiState.value.comments)
+        lastPageReplies = listOf(cachedReply, linkedReply)
+
+        assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(2, 3, 3), remote.detailRequests.map { it.second })
+        assertEquals(listOf(earlierReply, cachedReply, linkedReply), vm.uiState.value.comments)
+        assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
+    }
+
     /**
      * Regression: the page control sits in the bar at the foot of the list, which is exactly where
      * auto-append runs — so a jump taken from it landed on an in-flight append more often than not,
@@ -1853,6 +1901,38 @@ class PostDetailViewModelTest {
         assertEquals(2, attempts)
         assertTrue(vm.uiState.value.loadingAuthorUids.isEmpty())
         assertEquals(4, vm.uiState.value.replyAuthors[5]?.level)
+    }
+
+    @Test
+    fun `changing reply layout settings updates state without re-triggering author profile lookups`() = runTest(dispatcher) {
+        givenReplyAuthors()
+        val settings = MutableStateFlow(UserSettings(showAuthorAccountInfo = true))
+        val calls = mutableListOf<Long>()
+        val vm = viewModel(
+            settings = settings,
+            profiles = accountProfiles { uid ->
+                calls += uid
+                throw SiteException(SiteError.Http(429))
+            },
+        )
+        advanceUntilIdle()
+        vm.loadVisibleAuthors(setOf(5))
+        advanceUntilIdle()
+        assertEquals(listOf(7L, 5L), calls)
+        assertFalse(vm.uiState.value.replyActionsSpread)
+
+        // Advance past the failed reply cooldown so a spurious lookup would actually fire.
+        clock.advanceBy(60_000)
+        settings.value = settings.value.copy(replyActionsSpread = true, postReplyStyle = PostReplyStyle.ORIGINAL)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.replyActionsSpread)
+        assertEquals(PostReplyStyle.ORIGINAL, vm.uiState.value.postReplyStyle)
+        assertEquals(listOf(7L, 5L), calls)
+
+        settings.value = settings.value.copy(replyActionsSpread = false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.replyActionsSpread)
+        assertEquals(listOf(7L, 5L), calls)
     }
 
     private fun givenReplyAuthors() {

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -107,11 +108,12 @@ class PostDetailViewModel(
         )
     private val _uiState = MutableStateFlow(sourceState.value)
     val uiState: StateFlow<PostDetailUiState> = _uiState.asStateFlow()
+    private val readingViews = ReadingViewCache()
 
     /** Publish the filtered projection in the same turn as flags, without another content store. */
     private inline fun updateState(transform: (PostDetailUiState) -> PostDetailUiState) {
         sourceState.update(transform)
-        _uiState.value = sourceState.value.readingView()
+        _uiState.value = readingViews.viewOf(sourceState.value)
     }
 
     private var loadJob: Job? = null
@@ -132,11 +134,23 @@ class PostDetailViewModel(
 
     init {
         settings
-            .distinctUntilChangedBy { it.postReplyStyle to it.showAuthorAccountInfo }
-            .onEach { values ->
-                updateState { it.copy(postReplyStyle = values.postReplyStyle, showAuthorAccountInfo = values.showAuthorAccountInfo) }
+            .map { it.postReplyStyle to it.replyActionsSpread }
+            .distinctUntilChanged()
+            .onEach { (replyStyle, replyActionsSpread) ->
+                updateState {
+                    it.copy(
+                        postReplyStyle = replyStyle,
+                        replyActionsSpread = replyActionsSpread,
+                    )
+                }
+            }.launchIn(viewModelScope)
+        settings
+            .map { it.showAuthorAccountInfo }
+            .distinctUntilChanged()
+            .onEach { showAuthorAccountInfo ->
+                updateState { it.copy(showAuthorAccountInfo = showAuthorAccountInfo) }
                 accountSettingsReady.complete(Unit)
-                if (values.showAuthorAccountInfo) {
+                if (showAuthorAccountInfo) {
                     loadAuthorProfileIfNeeded(sourceState.value.body?.authorUid)
                     loadVisibleAuthors(visibleAuthorUids)
                 } else {
@@ -594,14 +608,19 @@ class PostDetailViewModel(
      * A link back to the thread being read — most often the author's signature pointing at their own
      * post — used to push a second copy of this destination onto the stack. The copy looked exactly
      * like the screen under it, so the tap seemed to do nothing, and Back then took one press per
-     * tap before anything changed. Answered here instead as the jump the link asks for: the page it
+     * tap before anything changed. Answered here instead as the jump the link asks for: the floor or page it
      * names, which for a bare `/post-<id>-1` is the top of the thread.
      */
     fun openLinkInPlace(url: String): Boolean {
         val route = NodeSeekSite.parseInternalRoute(url) as? NodeSeekSite.InternalRoute.Post ?: return false
         if (route.postId != postId) return false
-        if (sourceState.value.onlyAuthor) leaveAuthorFilter()
-        loadPage(route.page)
+        val floor = route.floor
+        if (floor != null) {
+            jumpToFloor(floor)
+        } else {
+            if (sourceState.value.onlyAuthor) leaveAuthorFilter()
+            loadPage(route.page)
+        }
         return true
     }
 
@@ -632,7 +651,16 @@ class PostDetailViewModel(
     fun jumpToFloor(floor: String) {
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         if (sourceState.value.onlyAuthor) leaveAuthorFilter()
-        bringIntoView(NodeSeekSite.pageOfFloor(number), floor = floor)
+        val page = NodeSeekSite.pageOfFloor(number)
+        val state = sourceState.value
+        if (page in state.firstLoadedPage..state.lastLoadedPage) {
+            val hasFloor = if (number == 0) state.body != null else state.comments.indices.any { state.matchesFloor(it, number) }
+            if (!hasFloor) {
+                load(page, replacesWindow = false, scrollTo = PendingScroll(page, floor), tail = page == state.lastLoadedPage)
+                return
+            }
+        }
+        bringIntoView(page, floor = floor)
     }
 
     /**
@@ -1104,6 +1132,7 @@ data class PostDetailUiState(
     val loadingAuthorUids: Set<Long> = emptySet(),
     val showAuthorAccountInfo: Boolean = true,
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    val replyActionsSpread: Boolean = false,
     val replyCount: Int? = null,
     /** Original thread floor extent, retained when only-author replaces the reply count. */
     val lastFloor: Int? = null,
@@ -1152,6 +1181,10 @@ internal fun PostDetailUiState.isCrossPageHotCopy(index: Int): Boolean {
         (NodeSeekSite.parseFloorNumber(comment.floor) ?: 0) > NodeSeekSite.COMMENTS_PER_PAGE
 }
 
+/** Scrolling and highlighting both target the original row of a numbered floor. */
+internal fun PostDetailUiState.matchesFloor(index: Int, number: Int): Boolean =
+    NodeSeekSite.parseFloorNumber(comments[index].floor) == number && !isCrossPageHotCopy(index)
+
 /** Ordinary rows retain their keys when the original page joins the reading window. */
 internal fun PostDetailUiState.commentKey(index: Int): Any {
     val comment = comments[index]
@@ -1196,6 +1229,71 @@ internal fun PostDetailUiState.readingView(): PostDetailUiState {
         lastFloor = copy(onlyAuthor = false).readerLastFloor(),
     )
 }
+
+/**
+ * [readingView], kept across the updates that leave what it reads alone.
+ *
+ * Nearly every update flips a flag — a reaction in flight, one author's level arriving — and leaves
+ * the floors where they were, yet each one used to sort the whole loaded thread again on the main
+ * thread and hand the screen a new copy of a list that had not changed. [ReadingViewInputs] names
+ * every field [readingView] reads and [withReadingFieldsOf] every field it writes: a change to that
+ * function has to change both, or a flag update would carry an order from before it.
+ */
+internal class ReadingViewCache {
+    private var inputs: ReadingViewInputs? = null
+    private var view: PostDetailUiState? = null
+
+    fun viewOf(source: PostDetailUiState): PostDetailUiState {
+        val key = ReadingViewInputs(source)
+        val cached = view
+        if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
+        return source.readingView().also {
+            inputs = key
+            view = it
+        }
+    }
+}
+
+private data class ReadingViewInputs(
+    val comments: List<PostContent>,
+    val commentPages: List<Int>,
+    val commentSourcePages: List<Int>,
+    val firstLoadedPage: Int,
+    val lastLoadedPage: Int,
+    val totalPages: Int,
+    val hasNextPage: Boolean,
+    val replyCount: Int?,
+    val lastFloor: Int?,
+    val onlyAuthor: Boolean,
+    val authorUid: Long?,
+) {
+    constructor(state: PostDetailUiState) : this(
+        comments = state.comments,
+        commentPages = state.commentPages,
+        commentSourcePages = state.commentSourcePages,
+        firstLoadedPage = state.firstLoadedPage,
+        lastLoadedPage = state.lastLoadedPage,
+        totalPages = state.totalPages,
+        hasNextPage = state.hasNextPage,
+        replyCount = state.replyCount,
+        lastFloor = state.lastFloor,
+        onlyAuthor = state.onlyAuthor,
+        authorUid = state.body?.authorUid,
+    )
+}
+
+private fun PostDetailUiState.withReadingFieldsOf(view: PostDetailUiState): PostDetailUiState =
+    copy(
+        comments = view.comments,
+        commentPages = view.commentPages,
+        commentSourcePages = view.commentSourcePages,
+        firstLoadedPage = view.firstLoadedPage,
+        lastLoadedPage = view.lastLoadedPage,
+        totalPages = view.totalPages,
+        hasNextPage = view.hasNextPage,
+        replyCount = view.replyCount,
+        lastFloor = view.lastFloor,
+    )
 
 enum class TrackMessage { TRACKED, FULL }
 

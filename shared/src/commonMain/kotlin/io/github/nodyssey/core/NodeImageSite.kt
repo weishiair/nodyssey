@@ -20,10 +20,26 @@ package io.github.nodyssey.core
 object NodeImageSite {
 
     /** Where the API lives. Note the `api.` host — the site itself is on `www.`. */
-    const val API_BASE_URL = "https://api.nodeimage.com"
+    const val API_HOST = "api.nodeimage.com"
+    const val API_BASE_URL = "https://$API_HOST"
 
-    /** The human site, for the "open in browser" entry that hands out the key. */
-    const val SITE_URL = "https://www.nodeimage.com"
+    /** The human site, for the "open in browser" entry that hands out the key and Origin checks. */
+    const val SITE_HOST = "www.nodeimage.com"
+    const val SITE_URL = "https://$SITE_HOST"
+
+    /**
+     * NodeSeek's cAuth grant for NodeImage.
+     *
+     * Always on `www.nodeseek.com` regardless of [ActiveSite]: NodeImage verifies the signed grant
+     * against NodeSeek's own public key, not DeepFlood's.
+     */
+    const val NODESEEK_CONNECT_URL = "https://www.nodeseek.com/connect?target=NodeImage"
+    const val NODESEEK_AUTHORIZATION_CHALLENGE = "https://www.nodeseek.com/api/cAuth?target=NodeImage"
+
+    const val AUTH_VERIFY_PATH = "/api/auth/verify"
+    const val USER_STATUS_PATH = "/api/user/status"
+    const val USER_API_KEY_PATH = "/api/user/api-key"
+    const val USER_REGENERATE_API_KEY_PATH = "/api/user/regenerate-api-key"
 
     const val UPLOAD_PATH = "/api/upload"
 

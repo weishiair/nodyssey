@@ -146,6 +146,8 @@ private val EVERY_KEY: List<NavKey> =
         AboutAppKey,
         AboutCommunityKey,
         VpsCalculatorKey,
+        ServerProbeKey,
+        ServerProbeNodeKey("panel-1", "node-7"),
         PrivacyKey,
         ChangelogKey,
         HelpKey,

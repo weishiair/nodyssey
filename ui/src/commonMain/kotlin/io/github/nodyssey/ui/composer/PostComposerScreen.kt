@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,10 +61,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,15 +133,17 @@ import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.editor.ComposerEditorBar
 import io.github.plaza.designsys.editor.EditorAction
+import io.github.plaza.designsys.editor.EmojiPanelHandoff
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.editor.MarkdownEditorState
 import io.github.plaza.designsys.editor.ToolbarCustomizeSheet
+import io.github.plaza.designsys.editor.rememberEmojiPanelHandoff
 import io.github.plaza.designsys.editor.rememberMarkdownEditorState
 import io.github.plaza.designsys.theme.CommentBody
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.nativeControls
-import io.github.plaza.designsys.theme.paddingWithKeyboard
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -303,6 +309,8 @@ fun PostComposerScreen(
     payeeUid: () -> Long? = { null },
     onInsertReceiveCode: (Int, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
 ) {
+    val editorState = rememberMarkdownEditorState()
+    val handoff = rememberEmojiPanelHandoff(editorState, rememberReplyKeyboardInsetDp())
     // While a publish is in flight the request may already have created the topic; leaving now would
     // cancel the ViewModel, keep the draft, and set up a duplicate post on the next attempt. Preview
     // reuses the same handler so system back mirrors the top bar's arrow instead of closing.
@@ -329,8 +337,14 @@ fun PostComposerScreen(
                     state.savedAtMillis?.let { stringResource(Res.string.composer_draft_saved, formatTime(it)) }
                         ?: stringResource(Res.string.composer_draft_saving)
                 },
-                onClose = onClose,
-                onViewModeChange = onViewModeChange,
+                onClose = {
+                    handoff.closePanels()
+                    onClose()
+                },
+                onViewModeChange = { mode ->
+                    handoff.closePanels()
+                    onViewModeChange(mode)
+                },
                 onPublish = onPublish,
             )
         },
@@ -346,18 +360,26 @@ fun PostComposerScreen(
                 PlazaSpinner(Modifier.describedAsLoading())
             }
         } else if (loadError != null) {
+            // The thread being edited when there is one, the new-discussion page otherwise.
+            val pageUrl = state.edit?.let { NodeSeekSite.BASE_URL + NodeSeekSite.postPath(it.postId, it.page) }
+                ?: (NodeSeekSite.BASE_URL + NodeSeekSite.NEW_DISCUSSION_PATH)
             SiteErrorState(
                 error = loadError,
                 onRetry = onRetryLoad,
-                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(pageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = pageUrl,
                 modifier = Modifier.padding(padding),
             )
         } else if (state.viewMode == ComposerViewMode.PREVIEW) {
             PreviewContent(state = state, modifier = Modifier.padding(padding))
         } else {
+            val direction = LocalLayoutDirection.current
             EditorContent(
+                editorState = editorState,
+                handoff = handoff,
+                baseBottomInset = padding.calculateBottomPadding(),
                 state = state,
                 titleState = titleState,
                 bodyState = bodyState,
@@ -372,7 +394,11 @@ fun PostComposerScreen(
                 onDismissVoteCreation = onDismissVoteCreation,
                 payeeUid = payeeUid,
                 onInsertReceiveCode = onInsertReceiveCode,
-                modifier = Modifier.paddingWithKeyboard(padding),
+                modifier = Modifier.padding(
+                    start = padding.calculateStartPadding(direction),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(direction),
+                ),
             )
         }
     }
@@ -597,6 +623,9 @@ private fun PublishButton(
 
 @Composable
 private fun EditorContent(
+    editorState: MarkdownEditorState,
+    handoff: EmojiPanelHandoff,
+    baseBottomInset: Dp,
     state: PostComposerUiState,
     titleState: TextFieldState,
     bodyState: TextFieldState,
@@ -613,15 +642,12 @@ private fun EditorContent(
     onInsertReceiveCode: (Int, Long, String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val editorState = rememberMarkdownEditorState()
     val focusRequester = remember { FocusRequester() }
     var customizing by rememberSaveable { mutableStateOf(false) }
     var composingVote by rememberSaveable { mutableStateOf(false) }
     var composingReceiveCode by rememberSaveable { mutableStateOf(false) }
     var pickingHosted by rememberSaveable { mutableStateOf(false) }
 
-    // The keyboard padding is the caller's — [paddingWithKeyboard] has to sit next to the Scaffold
-    // padding it consumes, and applying `imePadding` again here would put the gap right back.
     Column(modifier = modifier.fillMaxSize()) {
         ComposerOptions(state = state, onBoardSelect = onBoardSelect, onPermissionSelect = onPermissionSelect)
         // A reply has no title and no 阅读权限 of its own, so editing one shows neither — the same
@@ -631,7 +657,7 @@ private fun EditorContent(
                 titleState = titleState,
                 length = state.title.length,
                 onNext = { focusRequester.requestFocus() },
-                onFocused = { editorState.closePanels() },
+                onFocused = handoff::onFieldFocused,
             )
         }
         // One value for the field and the panel's backspace, so the two agree on what a sticker is.
@@ -641,7 +667,7 @@ private fun EditorContent(
             bodyState = bodyState,
             stickerPictures = stickerPictures,
             focusRequester = focusRequester,
-            onFieldFocused = { editorState.closePanels() },
+            onFieldFocused = handoff::onFieldFocused,
             modifier = Modifier.weight(1f),
         )
         AttachmentTray(
@@ -653,6 +679,8 @@ private fun EditorContent(
             actions = state.toolbar.enabled,
             bodyState = bodyState,
             editorState = editorState,
+            handoff = handoff,
+            baseBottomInset = baseBottomInset,
             // The column the title and the body are in, so on a tablet the eight format keys are not
             // stretched across the window into bars a few hundred dp wide each. The bar only: the
             // emoji panel under it stands in for the keyboard, and spans the window as one does.

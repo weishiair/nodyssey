@@ -3,7 +3,9 @@ package io.github.nodyssey.render
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import io.github.nodyssey.data.mail.MailAttachment
 import io.github.nodyssey.data.mail.MailAuthMode
 import io.github.nodyssey.data.mail.MailMessage
@@ -43,6 +45,67 @@ class MailScreenRenderTest {
             }
         }
         composeRule.onRoot().captureRender("mail-connect")
+    }
+
+    @Test
+    fun `mail connection with api key guide`() {
+        composeRule.setContent {
+            PlazaTheme(pureWhite = true, frostedGlass = true, oneHandMode = false) {
+                Inbox(MailInboxUiState(initializing = false))
+            }
+        }
+        composeRule.onNodeWithText("使用 API Key 连接").performClick()
+        composeRule.onRoot().captureRender("mail-connect-api-key")
+    }
+
+    @Test
+    fun `mail inbox web session locked`() {
+        val examples = listOf(
+            OTP.copy(receivedAt = "2026-11-25T14:48:00Z"),
+            MAIL.copy(receivedAt = "2026-11-25T10:20:00Z"),
+            MAILS.first().copy(receivedAt = "2026-11-24T03:30:00Z"),
+        )
+        composeRule.setContent {
+            PlazaTheme(darkTheme = false, pureWhite = true, frostedGlass = true, oneHandMode = false) {
+                Inbox(
+                    MailInboxUiState(
+                        initializing = false,
+                        connected = true,
+                        authMode = MailAuthMode.WEB_SESSION,
+                        mailboxes = listOf(Mailbox(7, "reader@nodeseek.org"), Mailbox(9, "alerts@nodeseek.org")),
+                        messages = examples,
+                        nowMillis = 1795618800000,
+                        previews = examples.associate { it.id to MailPreview.from(it) },
+                    ),
+                )
+            }
+        }
+        composeRule.onRoot().captureRender("mail-inbox-web-session")
+    }
+
+    @Test
+    fun `mail inbox web session upgrade sheet`() {
+        val examples = listOf(
+            OTP.copy(receivedAt = "2026-11-25T14:48:00Z"),
+            MAIL.copy(receivedAt = "2026-11-25T10:20:00Z"),
+        )
+        composeRule.setContent {
+            PlazaTheme(darkTheme = false, pureWhite = true, frostedGlass = true, oneHandMode = false) {
+                Inbox(
+                    MailInboxUiState(
+                        initializing = false,
+                        connected = true,
+                        authMode = MailAuthMode.WEB_SESSION,
+                        mailboxes = listOf(Mailbox(7, "reader@nodeseek.org")),
+                        messages = examples,
+                        nowMillis = 1795618800000,
+                        previews = examples.associate { it.id to MailPreview.from(it) },
+                    ),
+                )
+            }
+        }
+        composeRule.onNodeWithText("写邮件（需 Key）", useUnmergedTree = true).performClick()
+        composeRule.onNode(isDialog()).captureRender("mail-upgrade-api-key-sheet")
     }
 
     @Test

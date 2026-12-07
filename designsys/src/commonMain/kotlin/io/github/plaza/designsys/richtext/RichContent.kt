@@ -2,6 +2,7 @@ package io.github.plaza.designsys.richtext
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -87,8 +88,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.InlineStyle
@@ -111,10 +112,13 @@ import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.naturalSize
+import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
 import io.github.plaza.designsys.resources.richtext_action_open_in_browser
@@ -800,7 +804,7 @@ private fun BlockImage(
                 .imageClicks(node.url, onImageClick),
         ) {
             key(request) {
-                AsyncImage(
+                AnimatedAsyncImage(
                     model = request,
                     contentDescription = node.alt,
                     contentScale = ContentScale.FillWidth,
@@ -1439,13 +1443,17 @@ private fun InlineText(
 
     val stickerSizing = LocalStickerSizing.current
     val density = LocalDensity.current
-    val imageStickers = inlines.filterIsInstance<InlineNode.Sticker>().filter { it.url.isNotEmpty() }
+    val imageStickers =
+        remember(inlines) {
+            inlines.filterIsInstance<InlineNode.Sticker>().filter { it.url.isNotEmpty() }.associateBy { it.url }
+        }
     // Reads the size cache, so the first decode of a sticker this process has not seen relays out
     // the paragraph around its real size. In 统一缩限 mode the cache is not consulted and there is
     // nothing to relay out.
     val stickerBoxes =
-        imageStickers.associate { sticker ->
-            sticker.url to stickerSizing.boxSize(StickerSizeCache.naturalSize(sticker.url), density)
+        imageStickers.mapValues { (url, _) ->
+            val natural = if (stickerSizing.uniform) null else StickerSizeCache.naturalSize(url)
+            stickerSizing.boxSize(natural, density)
         }
     /*
      * The air a 表情's box keeps above and below the picture in it.
@@ -1467,74 +1475,60 @@ private fun InlineText(
             if (tallest <= line) 0.dp else STICKER_LINE_GAP.toDp()
         }
     val stickerContent =
-        imageStickers.associate { sticker ->
-            val box = stickerBoxes.getValue(sticker.url)
-            STICKER_PREFIX + sticker.url to
-                InlineTextContent(
-                    Placeholder(
-                        width = with(density) { box.width.toSp() },
-                        height = with(density) { (box.height + stickerGap * 2).toSp() },
-                        // Centred on the text, not the baseline: a box hung off the baseline would
-                        // push the whole line taller and break the 27sp rhythm. That is what keeps
-                        // the smallest 统一缩限 setting — a 20sp square — inside the line at all.
-                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                    ),
-                ) {
-                    // A sticker that fails leaves a mark, the same as a block image does. It used to
-                    // leave the 20sp box empty, which is indistinguishable from a space: a reply
-                    // that is nothing but 表情 came out blank, and 仅 Wi-Fi 加载图片 emptied every
-                    // sticker in the thread with nothing to say it had.
-                    var failure by remember(sticker.url) { mutableStateOf<StickerFailure?>(null) }
-                    val failed = failure
-                    if (failed == null) {
-                        val context = LocalPlatformContext.current
-                        val request =
-                            remember(sticker.url) {
-                                ImageRequest
-                                    .Builder(context)
-                                    .data(sticker.url)
-                                    // Decoded whole, not to the box. Before its first decode a
-                                    // sticker sits in the 20sp fallback box, and a request sized to
-                                    // that box would come back 20sp wide — natural-size mode would
-                                    // record *that* as the sticker's natural size and never grow.
-                                    // Stickers are 90px at most, so keeping them whole costs
-                                    // nothing, and it means one cached bitmap per sticker rather
-                                    // than one per slider position.
-                                    .size(CoilSize.ORIGINAL)
-                                    .build()
+        imageStickers.values.associate { sticker ->
+            val url = sticker.url
+            val content = key(url) {
+                val context = LocalPlatformContext.current
+                val request =
+                    remember(context, url) {
+                        ImageRequest
+                            .Builder(context)
+                            .data(url)
+                            // Natural-size mode learns the image's dimensions from the decode.
+                            .size(CoilSize.ORIGINAL)
+                            .build()
+                    }
+                val failure = remember { mutableStateOf<StickerFailure?>(null) }
+                // Each placeholder composes its children separately. Owning the painter here gives
+                // all occurrences of this URL in the paragraph a single decode and animation.
+                val asyncPainter =
+                    rememberAsyncImagePainter(
+                        model = request,
+                        onSuccess = { state ->
+                            failure.value = null
+                            val natural = state.result.image.naturalSize
+                            StickerSizeCache.record(url, natural.width, natural.height)
+                        },
+                        onError = { error ->
+                            failure.value = if (error.result.throwable is ImagesDeferredException) {
+                                StickerFailure.Deferred
+                            } else {
+                                StickerFailure.Failed
                             }
-                        AsyncImage(
-                            model = request,
-                            // Sticker markup often has no alt text, and an image with no
-                            // content description is silent to a screen reader.
-                            contentDescription =
-                            sticker.alt ?: stringResource(Res.string.richtext_sticker_description),
-                            onSuccess = { state ->
-                                StickerSizeCache.record(
-                                    url = sticker.url,
-                                    width = state.result.image.width,
-                                    height = state.result.image.height,
-                                )
-                            },
-                            onError = { error ->
-                                failure = if (error.result.throwable is ImagesDeferredException) {
-                                    StickerFailure.Deferred
-                                } else {
-                                    StickerFailure.Failed
-                                }
-                            },
-                            // Fits the box rather than filling its width: 统一缩限 hands every
-                            // sticker the same square, and a tall one used to be drawn to that
-                            // square's width and overdraw the lines above and below it.
-                            modifier = Modifier.fillMaxSize().padding(vertical = stickerGap),
-                        )
-                    } else {
-                        ImageFallback(
-                            modifier = Modifier.fillMaxSize().padding(vertical = stickerGap),
-                            deferred = failed == StickerFailure.Deferred,
-                        )
+                        },
+                    )
+                val painter = rememberAnimatedPainter(asyncPainter)
+                val box = stickerBoxes.getValue(url)
+                val description = sticker.alt ?: stringResource(Res.string.richtext_sticker_description)
+                remember(painter, box, density, stickerGap, description) {
+                    InlineTextContent(
+                        Placeholder(
+                            width = with(density) { box.width.toSp() },
+                            height = with(density) { (box.height + stickerGap * 2).toSp() },
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                        ),
+                    ) {
+                        val modifier = Modifier.fillMaxSize().padding(vertical = stickerGap)
+                        val failed = failure.value
+                        if (failed != null) {
+                            ImageFallback(modifier = modifier, deferred = failed == StickerFailure.Deferred)
+                            return@InlineTextContent
+                        }
+                        Image(painter = painter, contentDescription = description, modifier = modifier)
                     }
                 }
+            }
+            STICKER_PREFIX + url to content
         }
 
     var textLayoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }

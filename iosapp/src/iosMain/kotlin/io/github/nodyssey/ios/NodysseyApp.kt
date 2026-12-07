@@ -183,6 +183,7 @@ object NodysseyApp {
             context = context,
             offlineFiles = IosOfflineFileStore.of(applicationSupportDirectory()),
             imagesOnWifiOnly = container.settingsRepository.settings.map { it.imagesOnWifiOnly },
+            scope = scope,
             fetch = { container.fetchForumImage(it) },
         )
 }

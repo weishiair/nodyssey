@@ -9,5 +9,7 @@ actual fun AdaptiveModalSheet(
     fallback: @Composable () -> Unit,
     containerColor: Color?,
     fitContent: Boolean,
+    dismissible: Boolean,
+    largeOnly: Boolean,
     content: @Composable () -> Unit,
 ) = fallback()

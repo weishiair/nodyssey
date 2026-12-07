@@ -26,6 +26,7 @@ import io.github.nodyssey.ui.common.ApplyDisplayRefreshRate
 import io.github.nodyssey.ui.common.LocalAppName
 import io.github.nodyssey.ui.common.LocalBottomBarPosition
 import io.github.nodyssey.ui.common.LocalBottomBarStyle
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalReadMarkPaint
 import io.github.nodyssey.ui.common.ProvideUserNotes
 import io.github.nodyssey.ui.common.ReadMarkPaint
@@ -63,9 +64,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun NodysseySiteSwitchPlaceholder(container: AppContainer, initialSettings: UserSettings?) {
     NodysseyChrome(container, initialSettings) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(contentAlignment = Alignment.Center) { PlazaSpinner() }
-        }
+        AccountSwitchPlaceholder()
+    }
+}
+
+@Composable
+internal fun AccountSwitchPlaceholder() {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(contentAlignment = Alignment.Center) { PlazaSpinner() }
     }
 }
 
@@ -100,7 +106,7 @@ fun NodysseyRoot(
         val openAppLinkSettings = rememberAppLinkSettingsLauncher()
         val scope = rememberCoroutineScope()
         Box {
-            AccountBoundary(container, initialSettings) {
+            AccountBoundary(container) {
                 MainNavigation(
                     container = container,
                     initialSettings = storedSettings ?: initialSettings,
@@ -264,6 +270,7 @@ internal fun NodysseyChrome(
                 LocalReportFormat provides settings.reportFormat,
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
+                LocalDisplayDensity provides settings.displayDensity,
                 // 已读标记 rides here for the same reason 表情大小 does: three list surfaces paint a
                 // card and none of them owns the setting, so the answer has to arrive from above or
                 // it would drift between the feed and the search results. Null colour = the theme's.

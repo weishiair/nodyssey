@@ -2,6 +2,8 @@
 
 package io.github.plaza.core.net
 
+import io.github.nodyssey.data.diagnostics.ForumFailureConnection
+import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.resolvesOverHttps
 import io.github.plaza.core.net.ech.nodyssey_network_cancel
@@ -36,14 +38,46 @@ class AppleEchTransport(
     private val sessionCookies: SessionCookies,
     private val byteSession: () -> NSURLSession,
     private val storage: NSHTTPCookieStorage = NSHTTPCookieStorage.sharedHTTPCookieStorage,
+    private val forumResponses: ForumResponseDiagnostics? = null,
+    private val followRedirects: Boolean = true,
 ) : HttpTransport {
     private val cookies = AppleCookieStore(storage)
 
     override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
         val settings = config()
-        if (!settings.resolvesOverHttps() || usesProxy()) return fallback.execute(request, onUploadProgress)
-        val bytes = executeEncrypted(request, settings, onUploadProgress, 32 * 1024 * 1024)
-        return HttpResponse(bytes.code, bytes.url, bytes.headers, bytes.body.decodeToString())
+        val diagnostics = forumResponses
+        val kind = diagnostics?.requestKind(request.method, request.url)
+        val encrypted = settings.resolvesOverHttps() && !usesProxy()
+        val bytes = if (encrypted) executeEncrypted(request, settings, onUploadProgress, 32 * 1024 * 1024, kind != null) else null
+        // URLSession owns its wire header. Sample the eligible cookies before it can apply Set-Cookie.
+        val available = if (!encrypted && kind != null) ForumResponseDiagnostics.cookieNames(cookies.cookieHeader(request.url)) else null
+        val response = bytes?.let { HttpResponse(it.code, it.url, it.headers, it.body.decodeToString()) }
+            ?: fallback.execute(request, onUploadProgress)
+        if (diagnostics != null && kind != null && response.code in 400..599) {
+            val sample = response.body.take(ForumResponseDiagnostics.MAX_SAMPLE_BYTES).encodeToByteArray()
+                .let { if (it.size > ForumResponseDiagnostics.MAX_SAMPLE_BYTES) it.copyOf(ForumResponseDiagnostics.MAX_SAMPLE_BYTES) else it }
+            val connection = if (bytes == null) {
+                ForumFailureConnection(availableCookieNames = available, engine = NativeTransportEngine.URL_SESSION.label)
+            } else {
+                ForumFailureConnection(
+                    sentCookieNames = bytes.sentCookieNames,
+                    remoteAddress = bytes.remoteAddress,
+                    engine = NativeTransportEngine.RUST_ECH.label,
+                )
+            }
+            diagnostics.record(
+                kind = kind,
+                requestedUrl = request.url,
+                finalUrl = response.url,
+                statusCode = response.code,
+                header = response::header,
+                bodySample = sample.decodeToString(),
+                sampledBytes = sample.size,
+                receivedCookieNames = ForumResponseDiagnostics.responseCookieNames(response.header("set-cookie")),
+                connection = connection,
+            )
+        }
+        return response
     }
 
     /** False means URLSession is selected; an ECH failure never silently changes the route. */
@@ -59,7 +93,13 @@ class AppleEchTransport(
         return executeEncrypted(request, settings, onUploadProgress, maxBytes)
     }
 
-    private suspend fun executeEncrypted(request: HttpRequest, settings: DohConfig, onUploadProgress: UploadProgress?, maxBytes: Int): AppleEchResponse {
+    private suspend fun executeEncrypted(
+        request: HttpRequest,
+        settings: DohConfig,
+        onUploadProgress: UploadProgress?,
+        maxBytes: Int,
+        observeFailure: Boolean = false,
+    ): AppleEchResponse {
         val nativeSettings = NativeEchSettings(settings.chain.map { NativeEchResolver(it.url, it.bootstrap) }, settings.includeIPv6)
         var current = request
         repeat(MAX_REDIRECTS + 1) { hop ->
@@ -88,8 +128,13 @@ class AppleEchTransport(
             sessionCookies.dropUnreplayable()
             val responseHeaders = result.headers.groupBy({ it[0].lowercase() }, { it[1] }).mapValues { it.value.joinToString(",") }
             val location = responseHeaders["location"]
-            if (result.code !in REDIRECTS || location == null) {
-                return AppleEchResponse(result.code, current.url, responseHeaders, Base64.decode(result.body), result.facts.ip)
+            if (!followRedirects || result.code !in REDIRECTS || location == null) {
+                val sentCookieNames = if (observeFailure && result.code in 400..599) {
+                    ForumResponseDiagnostics.cookieNames(headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value)
+                } else {
+                    null
+                }
+                return AppleEchResponse(result.code, current.url, responseHeaders, Base64.decode(result.body), result.facts.ip, sentCookieNames)
             }
             if (hop == MAX_REDIRECTS) throw SiteException(SiteError.Network)
             val target = NSURL.URLWithString(location, relativeToURL = url)?.absoluteURL?.absoluteString
@@ -143,7 +188,14 @@ class AppleEchTransport(
     }
 }
 
-data class AppleEchResponse(val code: Int, val url: String, val headers: Map<String, String>, val body: ByteArray, val remoteAddress: String? = null)
+data class AppleEchResponse(
+    val code: Int,
+    val url: String,
+    val headers: Map<String, String>,
+    val body: ByteArray,
+    val remoteAddress: String? = null,
+    internal val sentCookieNames: List<String>? = null,
+)
 
 @Serializable private data class NativeEchResolver(val url: String, val bootstrap: List<String>)
 

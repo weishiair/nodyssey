@@ -268,4 +268,41 @@ object Selectors {
      * softens to a 200.
      */
     val RATE_LIMIT_MARKERS = listOf("每隔2秒可以操作一次")
+
+    /**
+     * NodeSeek's own browser security check — the site's, not Cloudflare's.
+     *
+     * Seen in the wild as a ~1.6 KB page the Cloudflare edge serves as a bare 403 (`Server:
+     * cloudflare`, `cfOrigin=0`, no `cf-mitigated`), in two variants: a Chinese one reading
+     * 「正在进行安全检查 / 请稍候，我们正在验证您的浏览器请求是否合法。」 — whose iOS paragraph adds
+     * 「不支持iOS的应用内嵌浏览器」 — and an English duck page reading "Security Check / Please
+     * wait a moment...". Native requests are refused for as long as the site leaves the check on;
+     * Android's in-app WebView passes it, iOS's is the one the page names. Whether passing it in the
+     * web view leaves anything the native stack can carry is the open question the network-check
+     * screen's 出口对比 and cookie-name records exist to answer — see
+     * [io.github.plaza.core.net.PageMarkers.siteSecurityCheck].
+     */
+    val SITE_SECURITY_CHECK_MARKERS = listOf(
+        "正在进行安全检查",
+        "验证您的浏览器请求是否合法",
+        "不支持iOS的应用内嵌浏览器",
+    )
+
+    /**
+     * The duck page's English half — generic waiting-room wording rather than the site's own, which
+     * is why [io.github.plaza.core.net.PageMarkers.siteSecurityCheckGeneric] only counts it when no
+     * Cloudflare signal is present at all.
+     */
+    val SITE_SECURITY_CHECK_GENERIC_MARKERS = listOf(
+        "Security Check",
+        "Please wait a moment...",
+    )
+
+    /**
+     * The 1664 B edge 403 the site served from 2026-12-04, as Network Check summarised it — the
+     * shape [io.github.plaza.core.net.PageMarkers.siteSecurityCheckSummary] compares against.
+     */
+    val SITE_SECURITY_CHECK_SUMMARIES = listOf(
+        "NodeSeek | security check",
+    )
 }

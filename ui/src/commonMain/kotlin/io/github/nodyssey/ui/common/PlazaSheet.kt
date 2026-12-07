@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -57,6 +60,9 @@ internal fun PlazaSheet(
     action: (@Composable () -> Unit)? = null,
     dragHandle: @Composable (() -> Unit)? = { PlazaSheetDefaults.DragHandle() },
     fitNativeSheetContent: Boolean = false,
+    dismissible: Boolean = true,
+    preferLargeNativeSheet: Boolean = false,
+    contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val layers = LocalPlazaLayers.current
@@ -66,18 +72,27 @@ internal fun PlazaSheet(
         onDismiss = onDismiss,
         fallback = {
             ModalBottomSheet(
-                onDismissRequest = onDismiss,
+                onDismissRequest = { if (dismissible) onDismiss() },
                 modifier = modifier,
                 sheetState = sheetState,
+                sheetGesturesEnabled = dismissible,
                 shape = shape,
                 containerColor = panelColor,
                 dragHandle = dragHandle,
+                contentWindowInsets = contentWindowInsets,
+                properties = ModalBottomSheetProperties(
+                    shouldDismissOnBackPress = dismissible,
+                    shouldDismissOnClickOutside = dismissible,
+                ),
             ) {
+                ConfigureModalSheetWindow()
                 SheetBody(title, subtitle, action, content)
             }
         },
         containerColor = panelColor,
         fitContent = fitNativeSheetContent,
+        largeOnly = preferLargeNativeSheet,
+        dismissible = dismissible,
     ) {
         CompositionLocalProvider(*sheetLocals) {
             val focusManager = LocalFocusManager.current

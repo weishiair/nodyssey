@@ -85,6 +85,7 @@ class SearchScreenRenderTest {
                 onUserClick = {},
                 onRetry = {},
                 onSignIn = {},
+                onOpenBrowser = {},
                 onVerify = {},
                 onBack = {},
             )

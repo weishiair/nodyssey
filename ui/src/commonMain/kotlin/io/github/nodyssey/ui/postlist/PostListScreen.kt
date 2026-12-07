@@ -6,6 +6,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -76,6 +79,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -84,10 +88,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
@@ -95,6 +101,7 @@ import io.github.nodyssey.core.Site
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.data.OfflineFirstPostRepository
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.BoardTag
@@ -104,6 +111,7 @@ import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.EmptyFeedState
 import io.github.nodyssey.ui.common.FeedSortOrder
 import io.github.nodyssey.ui.common.JumpDestination
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
@@ -112,6 +120,7 @@ import io.github.nodyssey.ui.common.NavigationBarScrollConnection
 import io.github.nodyssey.ui.common.NavigationDirectionThreshold
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
 import io.github.nodyssey.ui.common.SelectableMenuItem
@@ -120,14 +129,22 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
+import io.github.nodyssey.ui.common.arm
+import io.github.nodyssey.ui.common.boardFamilyColors
+import io.github.nodyssey.ui.common.boardFamilyOf
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
+import io.github.nodyssey.ui.common.hangFirstLineStart
+import io.github.nodyssey.ui.common.isRefreshIdle
 import io.github.nodyssey.ui.common.labelRes
+import io.github.nodyssey.ui.common.leadingPunctuationHang
 import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
+import io.github.nodyssey.ui.common.refreshError
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
@@ -141,15 +158,18 @@ import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_create_post
 import io.github.nodyssey.ui.resources.action_refresh
+import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_scroll_to_top
 import io.github.nodyssey.ui.resources.action_sort
 import io.github.nodyssey.ui.resources.action_switch_site
+import io.github.nodyssey.ui.resources.action_view_latest_in_web
 import io.github.nodyssey.ui.resources.feed_page_size_note
 import io.github.nodyssey.ui.resources.home_search_hint
 import io.github.nodyssey.ui.resources.page_jump_newest
 import io.github.nodyssey.ui.resources.post_badge_pinned
 import io.github.nodyssey.ui.resources.post_last_reply_by
 import io.github.nodyssey.ui.resources.post_view_count
+import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.site_switch_next_launch
 import io.github.nodyssey.ui.resources.site_switch_separate_sessions
 import io.github.nodyssey.ui.resources.site_switch_signed_in_as
@@ -157,6 +177,7 @@ import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.rememberSiteSwitch
 import io.github.nodyssey.ui.settings.siteSwitchRestartsApp
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AppendSpinner
@@ -167,6 +188,7 @@ import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.MetaStat
+import io.github.plaza.designsys.component.MetaText
 import io.github.plaza.designsys.component.PlazaExtendedFab
 import io.github.plaza.designsys.component.PlazaFabHeight
 import io.github.plaza.designsys.component.PlazaIcon
@@ -174,8 +196,10 @@ import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PrefetchAvatars
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -208,6 +232,8 @@ fun PostListRoute(
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the in-app browser — distinct from [onVerify]'s challenge run. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -234,6 +260,7 @@ fun PostListRoute(
         // wrong in fact — for 综合 that URL is `/`, the one path NodeSeek does not challenge, so
         // 去验证 opened an ordinary home page and no pass was ever issued.
         onRecoverInBrowser = onVerify,
+        onOpenBrowser = onOpenBrowser,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
@@ -263,6 +290,8 @@ fun PostListScreen(
     onSortChange: (FeedSort) -> Unit,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    /** Opens a page to read rather than a challenge to solve — the security check's way out. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * Reloads the feed from a page it is not currently holding. Only 首页翻页栏 calls it, and only
@@ -452,6 +481,29 @@ fun PostListScreen(
      * the list had just restored. A tap that happened before the thread was opened is not a request
      * to scroll after returning from it.
      */
+    // Holds each board+sort's refresh-to-top coordinator above the HorizontalPager so switching
+    // boards and letting the pager dispose an off-screen `BoardFeed` never drops a pending snap
+    // request (whether triggered from pull-to-refresh inside the page or from outer chrome).
+    val refreshCoordinators =
+        remember { mutableMapOf<Pair<String?, FeedSort>, PagingRefreshTopCoordinator<FeedPost>>() }
+    fun refreshCoordinator(
+        slug: String?,
+        sort: FeedSort,
+        initialSnapshot: ItemSnapshotList<FeedPost>,
+    ): PagingRefreshTopCoordinator<FeedPost> =
+        refreshCoordinators.getOrPut(slug to sort) {
+            PagingRefreshTopCoordinator(
+                initialSnapshot = initialSnapshot,
+                itemKey = { it.summary.postId },
+            )
+        }
+    fun markRefreshScrollToTop(slug: String?) {
+        refreshCoordinator(slug, state.sort, posts.itemSnapshotList).arm(posts)
+    }
+    fun cancelRefreshScrollToTop(slug: String?) {
+        refreshCoordinators[slug to state.sort]?.cancel()
+    }
+
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -461,6 +513,7 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
         }
@@ -523,6 +576,7 @@ fun PostListScreen(
         if (resetToFirstPage) {
             onGoToPage(FIRST_PAGE)
         } else {
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
         }
         scope.launch { scrollToTop() }
@@ -560,15 +614,27 @@ fun PostListScreen(
             ?.takeIf { posts.itemCount > 0 }
             ?.error
             ?.toSiteError()
-    val staleRefreshMessage = staleRefreshError?.shortMessage()
+    // The site's check over a cached feed says just that, and offers the page rather than 重试 —
+    // which earns the same refusal for as long as the check stands.
+    val staleBanner = stringResource(Res.string.security_check_stale_banner)
+    val viewLatest = stringResource(Res.string.action_view_latest_in_web)
+    val retryLabel = stringResource(Res.string.action_retry)
+    val staleRefreshMessage =
+        if (staleRefreshError is SiteError.SecurityCheck) staleBanner else staleRefreshError?.shortMessage()
     val staleRefreshAction =
         staleRefreshError?.let { error ->
             siteErrorRecovery(
                 error = error,
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
-                onRetry = posts::refresh,
-            )
+                onRetry = {
+                    markRefreshScrollToTop(state.categorySlug)
+                    posts.refresh()
+                },
+                onOpenBrowser = onOpenBrowser,
+            )?.let { action ->
+                if (error is SiteError.SecurityCheck && action.label != retryLabel) action.copy(label = viewLatest) else action
+            }
         }
     LaunchedEffect(staleRefreshMessage) {
         val error = staleRefreshError ?: return@LaunchedEffect
@@ -577,7 +643,7 @@ fun PostListScreen(
             snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = staleRefreshAction?.label,
-                duration = snackbarDuration(error),
+                duration = snackbarDuration(error, hasAction = staleRefreshAction != null),
             )
         if (result == SnackbarResult.ActionPerformed) staleRefreshAction?.onClick?.invoke()
     }
@@ -632,6 +698,9 @@ fun PostListScreen(
      * Anything else — a jump, and a jump is what it gets.
      */
     fun goToPage(target: Int) {
+        if (target > FIRST_PAGE) {
+            cancelRefreshScrollToTop(state.categorySlug)
+        }
         scope.launch {
             onFindPageRow(target)?.takeIf { it < posts.itemCount }?.let { index ->
                 listState.animateScrollToItem(index)
@@ -733,6 +802,8 @@ fun PostListScreen(
                 val layers = LocalPlazaLayers.current
                 val motionScheme = MaterialTheme.motionScheme
                 val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
+                val drawsLiveGlass = feedBackdrop != null
+                val slideOffset = with(LocalDensity.current) { gap.roundToPx() }
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
                     // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
                     // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
@@ -741,12 +812,21 @@ fun PostListScreen(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
+                        // Fade and size transitions crop the live glass shadow to the button's bounds.
                         AnimatedVisibility(
                             visible = navigationBarHidden && scrolledFromTop && posts.itemCount > 0,
-                            enter = expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                fadeIn(motionScheme.defaultEffectsSpec()),
-                            exit = shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
-                                fadeOut(motionScheme.fastEffectsSpec()),
+                            enter = if (drawsLiveGlass) {
+                                slideInVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                            } else {
+                                expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeIn(motionScheme.defaultEffectsSpec())
+                            },
+                            exit = if (drawsLiveGlass) {
+                                slideOutVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                            } else {
+                                shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeOut(motionScheme.fastEffectsSpec())
+                            },
                         ) {
                             CollapsedRailActionButton(action = collapsedRefreshAction)
                         }
@@ -784,16 +864,20 @@ fun PostListScreen(
                     .liquidGlassBackdropSource(feedBackdrop),
             ) { index ->
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
+                val boardPosts = postsFor(board.slug)
                 BoardFeed(
                     board = board,
-                    posts = postsFor(board.slug),
+                    sort = state.sort,
+                    posts = boardPosts,
                     listState = feedStates.listState(board.slug, state.sort),
+                    refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
                     sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
+                    onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
@@ -873,55 +957,71 @@ fun PostListScreen(
 @Composable
 private fun BoardFeed(
     board: Board,
+    sort: FeedSort,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
+    refreshCoordinator: PagingRefreshTopCoordinator<FeedPost>,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
-    val refreshState = posts.loadState.refresh
-    val appendState = posts.loadState.append
-    val showSkeleton = posts.itemCount == 0 && refreshState is LoadState.Loading
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+            coordinator = refreshCoordinator,
+        )
+    val loadStates = posts.loadState
+    val refreshError = loadStates.refreshError
+    val appendState = loadStates.append
+    val noPosts = posts.itemCount == 0
     // 综合 is the front page rather than a board, so it is the one place "read something else"
     // cannot point at.
     val elsewhere = onBrowseElsewhere.takeIf { board.slug != null }
 
     // Replace the loading placeholder as soon as rows arrive, without composing two overlapping feeds.
     when {
-        showSkeleton -> FeedSkeleton()
-
         // An error only takes over the screen when there is nothing cached to show. With
         // rows on screen the failure is not worth losing the content over.
-        posts.itemCount == 0 && refreshState is LoadState.Error -> {
-            val error = refreshState.error.toSiteError()
+        noPosts && refreshError != null -> {
+            val error = refreshError.toSiteError()
+            val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
-                onRetry = posts::refresh,
+                onRetry = refreshPosts,
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //
-                // 去验证 is named rather than left to fall back on [onOpenBrowser]. They
-                // happen to be the same closure here, and the fallback is what let other
-                // screens hand a challenge to a plain reading web view without anything
-                // saying so.
-                onOpenBrowser = { onRecoverInBrowser(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                // 去验证 is named rather than left to fall back on [onOpenBrowser]: a challenge
+                // is solved in the verifying web view, while a security check is only *read* in
+                // the browsing one — the two closures have not been the same thing since.
+                onOpenBrowser = {
+                    onOpenBrowser(error.webViewUrl(boardUrl))
+                },
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
+                readablePageUrl = boardUrl,
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )
         }
 
-        posts.itemCount == 0 && refreshState is LoadState.NotLoading ->
+        // Paging can report an idle remote refresh while Room is still loading the board.
+        noPosts && loadStates.isRefreshIdle ->
             EmptyFeedState(onBrowseElsewhere = elsewhere)
 
+        noPosts -> FeedSkeleton()
+
         else -> {
+            val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
             // The rows carry their author's face, and one HTML page hands over fifty
             // addresses at once — but not fifty pictures. Without this the reader
             // scrolls onto a row and then waits for it; see [PrefetchAvatars].
@@ -931,15 +1031,15 @@ private fun BoardFeed(
             PrefetchAvatars(
                 listState = listState,
                 itemCount = posts.itemCount,
-                size = CardAvatarSize,
+                size = if (compact) CompactCardAvatarSize else CardAvatarSize,
                 urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
             )
             val pressHaptics = rememberPlatformHaptics()
             AdaptivePullToRefreshBox(
-                isRefreshing = refreshState is LoadState.Loading,
+                isRefreshing = loadStates.refresh is LoadState.Loading,
                 onRefresh = {
                     pressHaptics.refreshTriggered()
-                    posts.refresh()
+                    refreshPosts()
                 },
             ) {
                 LazyColumn(
@@ -971,6 +1071,10 @@ private fun BoardFeed(
                     items(
                         count = posts.itemCount,
                         key = posts.itemKey { it.summary.postId },
+                        // A pinned row is one line and an ordinary one a card: kept apart so the
+                        // list reuses each for its own kind and times their prefetch separately.
+                        // Placeholders get Paging's own type.
+                        contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
                     ) { index ->
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
@@ -987,7 +1091,7 @@ private fun BoardFeed(
                         }
                     }
                     if (appendState is LoadState.Loading) {
-                        item(key = "append-spinner") { AppendSpinner() }
+                        item(key = "append-spinner", contentType = "append-spinner") { AppendSpinner() }
                     }
                 }
             }
@@ -1611,8 +1715,19 @@ internal fun PostRow(
     sharedWithThread: Boolean = false,
 ) {
     val summary = post.summary
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     if (summary.isPinned) {
-        PinnedRow(summary.title, onClick, modifier)
+        PinnedRow(summary.title, onClick, modifier, compact = compact)
+        return
+    }
+    if (compact) {
+        CompactPostRow(
+            post = post,
+            onClick = onClick,
+            modifier = modifier,
+            showAwardBadge = showAwardBadge,
+            sharedWithThread = sharedWithThread,
+        )
         return
     }
     LayerCard(
@@ -1725,6 +1840,145 @@ private val PostCardPadding = PaddingValues(start = 14.dp, end = 14.dp, top = Sp
 private val PostCardLineGap = 6.dp
 
 /**
+ * 紧凑密度's card: the standard card itself — its shape, fill, 已读 tint, selection and gap — cut
+ * down to two lines so that every row on the page stands at the same height.
+ *
+ * Both lines are fixed rather than measured. The title keeps to one line, and the meta line is held
+ * at the height of the tallest thing it can carry (a 备注 pill), so neither a long title nor a note
+ * makes one card taller than its neighbours: a column of a dozen cards at two different heights
+ * read as noise, where the standard feed's three-line cards are far enough apart for it not to.
+ * The view count and the last commenter are left to standard density.
+ */
+@Composable
+private fun CompactPostRow(
+    post: FeedPost,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAwardBadge: Boolean = true,
+    sharedWithThread: Boolean = false,
+) {
+    val summary = post.summary
+    val titleStyle = compactPostTitleStyle()
+    val titleHang = leadingPunctuationHang(summary.title, titleStyle)
+    val (titleLine, metaLine) = compactPostCardLines()
+    LayerCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        containerColor = readMarkCardColor(post.isRead),
+        contentPadding = CompactPostCardPadding,
+        verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
+        selected = LocalSelectedPostId.current == summary.postId,
+    ) {
+        Box(Modifier.fillMaxWidth().height(titleLine), contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = summary.title,
+                style = titleStyle,
+                color = readMarkTitleColor(post.isRead),
+                fontWeight = readMarkTitleWeight(post.isRead),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                Modifier
+                    .hangFirstLineStart(titleHang)
+                    .thenIf(sharedWithThread) { Modifier.sharedThreadTitle(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(metaLine),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            UserAvatar(
+                url = summary.avatarUrl,
+                name = summary.authorName,
+                size = CompactCardAvatarSize,
+                modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadAvatar(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = summary.authorName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                    Modifier
+                        .weight(1f, fill = false)
+                        .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
+                )
+                UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
+                CompactBoardDot(
+                    title = summary.categoryTitle,
+                    slug = summary.categorySlug,
+                    modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadBoard(summary.postId, THREAD_ORIGIN_FEED) },
+                )
+            }
+            PostBadges(summary, showAward = showAwardBadge)
+            PostReplyStat(post)
+            summary.lastActiveText?.let { time ->
+                MetaText(
+                    text = TimeFormat.withoutAgo(time),
+                    singleLine = true,
+                    modifier = Modifier.semantics { contentDescription = time },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun compactPostTitleStyle(): TextStyle = postCardTitleStyle(sizeSp = 15f, lineHeightSp = COMPACT_TITLE_LINE_HEIGHT_SP)
+
+@Composable
+private fun compactPostCardLines(): Pair<Dp, Dp> {
+    val titleLine = compactPostTitleStyle().lineHeight
+    val tagLine = tonalTagTextStyle().lineHeight
+    return with(LocalDensity.current) {
+        titleLine.toDp() to maxOf(tagLine.toDp() + TonalTagVerticalPadding * 2, CompactCardAvatarSize)
+    }
+}
+
+@Composable
+private fun CompactBoardDot(
+    title: String?,
+    slug: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (title.isNullOrBlank()) return
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(boardFamilyColors(boardFamilyOf(slug, title)).accent),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private val CompactPinnedShape = RoundedCornerShape(12.dp)
+
+private val CompactPostCardPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+
+private val CompactPostCardLineGap = 5.dp
+private val CompactCardAvatarSize = 16.dp
+private const val COMPACT_TITLE_LINE_HEIGHT_SP = 20f
+
+/**
  * A pinned notice: one line on a tonal strip, above the cards rather than among them.
  *
  * Material's clickable `Surface` stands every surface in a 48dp touch slot, and a 36dp strip was
@@ -1737,16 +1991,21 @@ private fun PinnedRow(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) = CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
+        shape = if (compact) CompactPinnedShape else MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth().heightIn(min = 36.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = if (compact) 30.dp else 36.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            modifier =
+            Modifier.padding(
+                horizontal = Spacing.md,
+                vertical = if (compact) 5.dp else Spacing.sm,
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
@@ -1754,7 +2013,7 @@ private fun PinnedRow(
                 imageVector = PlazaIcons.PushPin,
                 contentDescription = stringResource(Res.string.post_badge_pinned),
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(if (compact) 15.dp else 16.dp),
             )
             Text(
                 text = title,
@@ -1796,8 +2055,19 @@ private inline fun Modifier.thenIf(
  */
 @Composable
 private fun FeedSkeleton(modifier: Modifier = Modifier) {
-    val widths = listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f)
-    val metaWidths = listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f)
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val widths =
+        if (compact) {
+            listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f, 0.72f, 0.90f, 0.66f)
+        } else {
+            listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f)
+        }
+    val metaWidths =
+        if (compact) {
+            listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f, 0.46f, 0.54f, 0.42f)
+        } else {
+            listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f)
+        }
 
     Column(
         modifier
@@ -1824,6 +2094,32 @@ internal fun FeedRowPlaceholder(
     titleFraction: Float = 0.82f,
     metaFraction: Float = 0.48f,
 ) {
+    if (LocalDisplayDensity.current == DisplayDensity.COMPACT) {
+        val (titleLine, metaLine) = compactPostCardLines()
+        LayerCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = CompactPostCardPadding,
+            verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
+        ) {
+            Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {
+                SkeletonBar(fraction = titleFraction, height = 15.dp)
+            }
+            Row(
+                modifier = Modifier.height(metaLine),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(CompactCardAvatarSize)
+                        .clip(AvatarShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                )
+                SkeletonBar(fraction = metaFraction, height = 11.dp)
+            }
+        }
+        return
+    }
     LayerCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PostCardPadding,
@@ -1999,6 +2295,7 @@ private fun PostListScreenPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2018,6 +2315,7 @@ private fun PostListScreenWidePreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -2034,7 +2332,27 @@ private fun PostListScreenDarkPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 800, name = "Post list · compact")
+@Composable
+private fun PostListScreenCompactPreview() {
+    PlazaTheme {
+        CompositionLocalProvider(LocalDisplayDensity provides DisplayDensity.COMPACT) {
+            PostListScreen(
+                state = previewState,
+                postsFor = { previewFeed().collectAsLazyPagingItems() },
+                onPostClick = {},
+                onBoardClick = {},
+                onSortChange = {},
+                onSignInClick = {},
+                onRecoverInBrowser = {},
+                onOpenBrowser = {},
+            )
+        }
     }
 }
 

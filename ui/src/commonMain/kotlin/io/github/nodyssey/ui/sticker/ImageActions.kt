@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -24,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -35,7 +38,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import io.github.nodyssey.core.NodeSeekSite
@@ -45,6 +47,7 @@ import io.github.nodyssey.data.sticker.stickerNameFromUrl
 import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.action_share
 import io.github.nodyssey.ui.resources.sticker_added
 import io.github.nodyssey.ui.resources.sticker_added_none
 import io.github.nodyssey.ui.resources.sticker_image_add
@@ -56,18 +59,14 @@ import io.github.nodyssey.ui.resources.sticker_image_of
 import io.github.nodyssey.ui.resources.sticker_image_open
 import io.github.nodyssey.ui.resources.sticker_image_save
 import io.github.nodyssey.ui.resources.sticker_undo
-import io.github.nodyssey.ui.resources.viewer_save_failed
-import io.github.nodyssey.ui.resources.viewer_save_no_permission
-import io.github.nodyssey.ui.resources.viewer_save_unsupported
-import io.github.nodyssey.ui.resources.viewer_saved
-import io.github.nodyssey.ui.viewer.SaveOutcome
+import io.github.nodyssey.ui.viewer.messageRes
 import io.github.nodyssey.ui.viewer.rememberImageGallerySaver
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.designsys.component.GroupCard
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.rememberClipboardCopy
-import io.github.plaza.designsys.image.allowMeteredImage
+import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.richtext.LocalImageLongPress
 import io.github.plaza.designsys.theme.Spacing
 import kotlinx.coroutines.flow.flowOf
@@ -116,20 +115,37 @@ class ImageActionsState {
 fun rememberImageActionsState(): ImageActionsState = remember { ImageActionsState() }
 
 /**
- * 1a: what a long press on a picture in a post offers — 添加到我的表情 first, then the three things
- * anyone does with a picture. Outcomes go to [snackbarHostState], the adding one with its undo.
+ * 1a: what a long press on a picture offers — 添加到我的表情 first, then saving, sharing, copying
+ * and opening in the browser. Outcomes go to [snackbarHostState], the adding one with its undo.
+ *
+ * Callers that already own a gallery-save pipeline (such as the full-screen viewer's ViewModel)
+ * supply [onSave] and [savingUrls] so the sheet shares the same in-flight guard and lifecycle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImageActionsSheet(
     state: ImageActionsState,
     snackbarHostState: SnackbarHostState,
+    onSave: ((String) -> Unit)? = null,
+    savingUrls: Set<String> = emptySet(),
+    onShare: ((String) -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
 ) {
     // Above the early return, so they belong to the screen hosting the sheet rather than to the sheet:
     // every action closes the sheet first, and a scope remembered past the return would leave the
     // composition with it — cancelling a save half-written and an add before its 撤销 is offered.
     val scope = rememberCoroutineScope()
     val saver = rememberImageGallerySaver(remember { AppDispatchers() })
+    // Share waits until the sheet has left composition so a dismissing native iOS sheet does not
+    // intercept or tear down the system share controller presented on top of it.
+    var pendingShareUrl by remember { mutableStateOf<String?>(null) }
+    val latestOnShare by rememberUpdatedState(onShare)
+    LaunchedEffect(state.request, pendingShareUrl) {
+        val url = pendingShareUrl ?: return@LaunchedEffect
+        if (state.request != null) return@LaunchedEffect
+        pendingShareUrl = null
+        latestOnShare?.invoke(url)
+    }
     val request = state.request ?: return
     val library = LocalStickerLibrary.current
     val uriHandler = LocalUriHandler.current
@@ -159,10 +175,12 @@ fun ImageActionsSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 val context = LocalPlatformContext.current
                 val imageRequest = remember(request.url) {
-                    ImageRequest.Builder(context).data(request.url).allowMeteredImage(true).build()
+                    // Respect the Wi-Fi-only image preference: cached pictures still render from
+                    // disk/memory, while deferred images are not fetched merely by opening the menu.
+                    ImageRequest.Builder(context).data(request.url).build()
                 }
                 Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small)) {
-                    AsyncImage(
+                    AnimatedAsyncImage(
                         model = imageRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
@@ -243,20 +261,30 @@ fun ImageActionsSheet(
                     title = stringResource(Res.string.sticker_image_save),
                     icon = PlazaIcons.Download,
                     first = true,
+                    enabled = request.url !in savingUrls,
                     showChevron = false,
                     onClick = {
                         dismiss()
-                        scope.launch {
-                            val message = when (saver.save(request.url)) {
-                                SaveOutcome.SAVED -> Res.string.viewer_saved
-                                SaveOutcome.UNSUPPORTED_OS -> Res.string.viewer_save_unsupported
-                                SaveOutcome.PERMISSION_DENIED -> Res.string.viewer_save_no_permission
-                                SaveOutcome.FAILED -> Res.string.viewer_save_failed
+                        if (onSave != null) {
+                            onSave(request.url)
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(getString(saver.save(request.url).messageRes()))
                             }
-                            snackbarHostState.showSnackbar(getString(message))
                         }
                     },
                 )
+                if (onShare != null) {
+                    GroupedRow(
+                        title = stringResource(Res.string.action_share),
+                        icon = Icons.Default.Share,
+                        showChevron = false,
+                        onClick = {
+                            pendingShareUrl = request.url
+                            dismiss()
+                        },
+                    )
+                }
                 GroupedRow(
                     title = stringResource(Res.string.sticker_image_copy),
                     icon = PlazaIcons.Link,
@@ -273,7 +301,11 @@ fun ImageActionsSheet(
                     showChevron = false,
                     onClick = {
                         dismiss()
-                        runCatching { uriHandler.openUri(request.url) }
+                        if (onOpenBrowser != null) {
+                            onOpenBrowser(request.url)
+                        } else {
+                            runCatching { uriHandler.openUri(request.url) }
+                        }
                     },
                 )
             }

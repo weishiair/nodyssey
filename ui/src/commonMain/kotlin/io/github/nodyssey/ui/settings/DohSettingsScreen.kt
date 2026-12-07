@@ -118,6 +118,10 @@ import io.github.nodyssey.ui.resources.doh_url_label
 import io.github.nodyssey.ui.resources.doh_url_placeholder
 import io.github.nodyssey.ui.resources.doh_url_required
 import io.github.nodyssey.ui.resources.doh_webview_hint
+import io.github.nodyssey.ui.resources.network_web_compat_hint
+import io.github.nodyssey.ui.resources.network_web_compat_title
+import io.github.nodyssey.ui.resources.web_recovery_hint
+import io.github.nodyssey.ui.resources.web_recovery_title
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
@@ -158,6 +162,8 @@ fun DohSettingsRoute(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onEnabledChange = viewModel::setEnabled,
+        onWebRecoveryChange = viewModel::setWebRecovery,
+        onWebCompatChange = viewModel::setWebCompat,
         onToggleServer = viewModel::toggleServer,
         onMoveServer = viewModel::moveServer,
         onOpenServer = viewModel::openServer,
@@ -214,6 +220,8 @@ fun DohSettingsScreen(
     onSave: () -> Unit,
     onTest: () -> Unit,
     modifier: Modifier = Modifier,
+    onWebRecoveryChange: (Boolean) -> Unit = {},
+    onWebCompatChange: (Boolean) -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
     val ordered = state.capabilities.triesServersInOrder
@@ -257,6 +265,31 @@ fun DohSettingsScreen(
                     onCheckedChange = onEnabledChange,
                     trailing = { GroupedListItemSwitch(checked = active, enabled = !state.pausedForProxy) },
                 )
+            }
+
+            if (state.webAssistAvailable) {
+                SettingsGroup {
+                    GroupedRow(
+                        title = stringResource(Res.string.web_recovery_title),
+                        subtitle = stringResource(Res.string.web_recovery_hint),
+                        first = true,
+                        last = !state.webRecovery,
+                        checked = state.webRecovery,
+                        onCheckedChange = onWebRecoveryChange,
+                        trailing = { GroupedListItemSwitch(checked = state.webRecovery) },
+                    )
+                    if (state.webRecovery) {
+                        GroupedRow(
+                            title = stringResource(Res.string.network_web_compat_title),
+                            subtitle = stringResource(Res.string.network_web_compat_hint),
+                            first = false,
+                            last = true,
+                            checked = state.webCompat,
+                            onCheckedChange = onWebCompatChange,
+                            trailing = { GroupedListItemSwitch(checked = state.webCompat) },
+                        )
+                    }
+                }
             }
 
             // No alpha over the block: every control in it takes `enabled` and dims itself.

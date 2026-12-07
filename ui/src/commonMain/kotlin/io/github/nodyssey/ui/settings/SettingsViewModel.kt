@@ -24,6 +24,7 @@ import io.github.nodyssey.data.proxy.routes
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -188,6 +189,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setPostReplyStyle(value) }
     }
 
+    fun setReplyActionsSpread(value: Boolean) {
+        viewModelScope.launch { settings.setReplyActionsSpread(value) }
+    }
+
     fun setAccountBadgeStyle(value: AccountBadgeStyle) {
         viewModelScope.launch { settings.setAccountBadgeStyle(value) }
     }
@@ -210,6 +215,10 @@ class SettingsViewModel(
 
     fun setPadLayoutMode(value: PadLayoutMode) {
         viewModelScope.launch { settings.setPadLayoutMode(value) }
+    }
+
+    fun setDisplayDensity(value: DisplayDensity) {
+        viewModelScope.launch { settings.setDisplayDensity(value) }
     }
 
     fun setFontScale(value: Float) {

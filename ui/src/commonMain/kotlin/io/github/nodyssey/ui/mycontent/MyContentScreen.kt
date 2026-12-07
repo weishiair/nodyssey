@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.my_content_all_boards
@@ -87,7 +88,9 @@ internal fun <T : Any> MyContentScreen(
     onSortSelected: (MyContentSort) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
-    onOpenBrowser: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    /** This screen's own web page — the reader's space tab — for the security check's way out. */
+    webPageUrl: String,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -123,9 +126,10 @@ internal fun <T : Any> MyContentScreen(
                     SiteErrorState(
                         error = state.error,
                         onRetry = onRetry,
-                        onOpenBrowser = onOpenBrowser,
+                        onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webPageUrl)) },
                         onSignIn = onSignIn,
                         onVerify = onVerify,
+                        readablePageUrl = webPageUrl,
                     )
 
                 state.isEmpty ->

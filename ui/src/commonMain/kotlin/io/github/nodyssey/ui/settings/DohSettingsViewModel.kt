@@ -16,6 +16,7 @@ import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.dns.DohServerProblem
 import io.github.nodyssey.data.dns.DohSettings
 import io.github.nodyssey.data.dns.DohSupport
+import io.github.nodyssey.data.dns.WebAssistSettings
 import io.github.nodyssey.data.dns.dohServerProblem
 import io.github.nodyssey.data.dns.nextCustomId
 import io.github.nodyssey.data.dns.parseBootstrapAddresses
@@ -56,6 +57,7 @@ class DohSettingsViewModel(
     private val tester: DnsResolutionTester,
     capabilities: DohCapabilities,
     pausedForProxy: Flow<Boolean> = flowOf(false),
+    private val webAssist: WebAssistSettings? = null,
 ) : ViewModel() {
     // Seeded in this platform's shape, so the frame before the stored list arrives does not show two
     // radio buttons on where only one server can be used.
@@ -64,6 +66,7 @@ class DohSettingsViewModel(
             DohSettingsUiState(
                 capabilities = capabilities,
                 servers = DefaultDohServers.forScreen(capabilities.triesServersInOrder),
+                webAssistAvailable = webAssist != null,
             ),
         )
     val uiState: StateFlow<DohSettingsUiState> = _uiState.asStateFlow()
@@ -89,6 +92,22 @@ class DohSettingsViewModel(
                     )
                 }
             }.launchIn(viewModelScope)
+        webAssist?.recovery?.onEach { value -> _uiState.update { it.copy(webRecovery = value) } }?.launchIn(viewModelScope)
+        webAssist?.webFirst?.onEach { value -> _uiState.update { it.copy(webCompat = value) } }?.launchIn(viewModelScope)
+    }
+
+    /** 安全检查时用内置网页代为加载: saved at once and read by the next request, like the master switch. */
+    fun setWebRecovery(value: Boolean) {
+        val assist = webAssist ?: return
+        _uiState.update { it.copy(webRecovery = value) }
+        viewModelScope.launch { assist.setRecovery(value) }
+    }
+
+    /** 网页兼容模式, which only means something while [setWebRecovery] is on. */
+    fun setWebCompat(value: Boolean) {
+        val assist = webAssist ?: return
+        _uiState.update { it.copy(webCompat = value) }
+        viewModelScope.launch { assist.setWebFirst(value) }
     }
 
     /** The one control here that is not part of the draft — see the class KDoc. */
@@ -266,12 +285,16 @@ class DohSettingsViewModel(
          */
         fun factory(doh: DohSupport): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { DohSettingsViewModel(doh.settings, doh.tester, doh.capabilities, doh.pausedForProxy) }
+                initializer { DohSettingsViewModel(doh.settings, doh.tester, doh.capabilities, doh.pausedForProxy, doh.webAssist) }
             }
     }
 }
 
 data class DohSettingsUiState(
+    /** Whether this platform's web view can answer the forum's reads — see [WebAssistSettings]. */
+    val webAssistAvailable: Boolean = false,
+    val webRecovery: Boolean = false,
+    val webCompat: Boolean = false,
     /**
      * Which controls this platform has anything to do with — see [DohCapabilities]. Fixed for the
      * life of the screen, and part of the state rather than a parameter because it decides which

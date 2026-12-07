@@ -79,11 +79,13 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
     entry<BookmarksKey> { key ->
         val viewModel: BookmarksViewModel =
             viewModel(factory = BookmarksViewModel.factory(container))
+        val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         BookmarksRoute(
             viewModel = viewModel,
             onBack = { backStack.closeList(key) },
             onPostClick = { postId -> backStack.openFromList(key, PostDetailKey(postId), isListDetailExpanded()) },
             onOpenBrowser = openWebUrl,
+            webPageUrl = selfUid?.let { NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(it, NodeSeekSite.SPACE_TAB_COLLECTIONS) } ?: NodeSeekSite.BASE_URL,
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
@@ -104,6 +106,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
     entry<MyTopicsKey> { key ->
         val viewModel: MyTopicsViewModel =
             viewModel(factory = MyTopicsViewModel.factory(container))
+        val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         MyTopicsRoute(
             viewModel = viewModel,
             onBack = { backStack.closeList(key) },
@@ -113,7 +116,9 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onBrowseFeed = openHomeTab,
             // `/space` needs the session's cookies, so a wall here is cleared in the app's own web
             // view rather than in the cookie-less system browser.
-            onOpenBrowser = { backStack.add(WebKey(NodeSeekSite.BASE_URL, siteTitle, WebViewGoal.CHALLENGE)) },
+            // Reading is MANAGE like everywhere else; only the verify run is CHALLENGE.
+            onOpenBrowser = openWebUrl,
+            webPageUrl = selfUid?.let { NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(it, NodeSeekSite.SPACE_TAB_DISCUSSIONS) } ?: NodeSeekSite.BASE_URL,
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
         )
@@ -122,13 +127,15 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
     entry<MyCommentsKey> { key ->
         val viewModel: MyCommentsViewModel =
             viewModel(factory = MyCommentsViewModel.factory(container))
+        val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         MyCommentsRoute(
             viewModel = viewModel,
             onBack = { backStack.closeList(key) },
             // The floor rides along, so the thread opens on the comment rather than at its top.
             onCommentClick = { postId, floor -> backStack.openFromList(key, PostDetailKey(postId, floor), isListDetailExpanded()) },
             onBrowseFeed = openHomeTab,
-            onOpenBrowser = { backStack.add(WebKey(NodeSeekSite.BASE_URL, siteTitle, WebViewGoal.CHALLENGE)) },
+            onOpenBrowser = openWebUrl,
+            webPageUrl = selfUid?.let { NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(it, NodeSeekSite.SPACE_TAB_COMMENTS) } ?: NodeSeekSite.BASE_URL,
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
         )
@@ -149,9 +156,11 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onUserClick = openSpace,
             // `/fans` only exists for the signed-in user, so it follows the app's rule for
             // authenticated pages: the session's own web view, never the system browser.
-            // The screen asks for this in one place — its error state — so the goal is the
-            // one that closes itself once the wall is down.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page is read in MANAGE like every other
+            // screen, while a challenge is solved in CHALLENGE — the goal that closes itself
+            // once the wall is down.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
@@ -169,8 +178,10 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onChickenLedger = { backStack.add(CreditKey) },
             onStardust = { backStack.add(StardustKey) },
             // In-app, not the system browser: a Cloudflare pass earned out there lands in
-            // Chrome's cookie store, and the app's own retry keeps failing forever.
-            onOpenBrowser = { url ->
+            // Chrome's cookie store, and the app's own retry keeps failing forever. Reading is
+            // MANAGE like everywhere else; only the verify run is CHALLENGE.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
@@ -184,15 +195,14 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             // `/credit` needs the session's cookies, so it opens in the app's own web view
-            // like every other authenticated page. It is now the fallback rather than the
-            // destination: the native list above is the ledger, and this is where a
-            // Cloudflare challenge gets solved so the native list can load.
+            // like every other authenticated page.
             //
-            // [WebViewGoal.CHALLENGE], not MANAGE, because solving it is the whole errand:
-            // MANAGE waits for no cookie, so it sat there after the wall came down and left
-            // the reader to work out they were done — with a way out to a real browser on
-            // the toolbar, which is where a pass earned lands somewhere the app cannot read.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page itself is read in MANAGE like every
+            // other screen, while a challenge is solved in CHALLENGE — solving it is the whole
+            // errand there, and MANAGE waits for no cookie, so it sat there after the wall came
+            // down and left the reader to work out they were done.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
@@ -219,6 +229,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
+            webPageUrl = ledgerUrl,
         )
     }
 }

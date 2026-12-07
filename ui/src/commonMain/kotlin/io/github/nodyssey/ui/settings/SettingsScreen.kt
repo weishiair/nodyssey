@@ -23,6 +23,7 @@ import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -64,6 +65,10 @@ import io.github.nodyssey.ui.resources.settings_clear_cache
 import io.github.nodyssey.ui.resources.settings_clear_cache_size
 import io.github.nodyssey.ui.resources.settings_clipboard_post
 import io.github.nodyssey.ui.resources.settings_clipboard_post_hint
+import io.github.nodyssey.ui.resources.settings_display_density
+import io.github.nodyssey.ui.resources.settings_display_density_compact
+import io.github.nodyssey.ui.resources.settings_display_density_hint
+import io.github.nodyssey.ui.resources.settings_display_density_standard
 import io.github.nodyssey.ui.resources.settings_doh_entry
 import io.github.nodyssey.ui.resources.settings_doh_summary_chain
 import io.github.nodyssey.ui.resources.settings_eink
@@ -106,6 +111,8 @@ import io.github.nodyssey.ui.resources.settings_read_mark_unread_block
 import io.github.nodyssey.ui.resources.settings_refresh_rate
 import io.github.nodyssey.ui.resources.settings_refresh_rate_hint
 import io.github.nodyssey.ui.resources.settings_refresh_rate_value
+import io.github.nodyssey.ui.resources.settings_reply_actions_spread
+import io.github.nodyssey.ui.resources.settings_reply_actions_spread_hint
 import io.github.nodyssey.ui.resources.settings_report_format
 import io.github.nodyssey.ui.resources.settings_report_format_adapted
 import io.github.nodyssey.ui.resources.settings_report_format_source
@@ -194,6 +201,7 @@ fun SettingsRoute(
         onOneHandModeChange = viewModel::setOneHandMode,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
+        onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
         onSearchHistoryLimitChange = viewModel::setSearchHistoryLimit,
@@ -201,6 +209,7 @@ fun SettingsRoute(
         supportedRefreshRates = rememberDisplayRefreshRates(),
         onDisplayRefreshRateChange = viewModel::setDisplayRefreshRate,
         onPadLayoutModeChange = viewModel::setPadLayoutMode,
+        onDisplayDensityChange = viewModel::setDisplayDensity,
         onFontScaleChange = viewModel::setFontScale,
         onStickerUniformSizeChange = viewModel::setStickerUniformSize,
         onStickerSizeChange = viewModel::setStickerSize,
@@ -265,8 +274,10 @@ fun SettingsScreen(
     onDisplayRefreshRateChange: (Int) -> Unit = {},
     padLayoutSupported: Boolean = rememberPadLayoutOptionAvailable(),
     onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
+    onDisplayDensityChange: (DisplayDensity) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
+    onReplyActionsSpreadChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
     onSearchHistoryLimitChange: (Int) -> Unit = {},
@@ -320,6 +331,7 @@ fun SettingsScreen(
         if (padLayoutSupported) {
             add(padLayoutModeChoice(settings.padLayoutMode, onPadLayoutModeChange))
         }
+        add(displayDensityChoice(settings.displayDensity, onDisplayDensityChange))
         // Language belongs with the rest of the app's appearance and closes the group.
         add(appLanguageChoice(settings.appLanguage, onAppLanguageChange))
     }
@@ -426,6 +438,16 @@ fun SettingsScreen(
             ),
         )
         add(postReplyStyleChoice(settings.postReplyStyle, onPostReplyStyleChange))
+        add(
+            SettingsItem.Toggle(
+                key = "reply-actions-spread",
+                title = stringResource(Res.string.settings_reply_actions_spread),
+                description = stringResource(Res.string.settings_reply_actions_spread_hint),
+                icon = PlazaIcons.SwapHoriz,
+                checked = settings.replyActionsSpread,
+                onCheckedChange = onReplyActionsSpreadChange,
+            ),
+        )
         add(
             SettingsItem.Toggle(
                 key = "author-account-info",
@@ -861,6 +883,21 @@ private fun padLayoutModeChoice(selected: PadLayoutMode, onSelect: (PadLayoutMod
         onSelect = onSelect,
         presentation = SettingsChoicePresentation.Segmented,
         description = stringResource(Res.string.settings_pad_layout_mode_hint),
+    )
+
+@Composable
+private fun displayDensityChoice(selected: DisplayDensity, onSelect: (DisplayDensity) -> Unit): SettingsItem.Choice =
+    settingsChoice(
+        key = "display-density",
+        title = stringResource(Res.string.settings_display_density),
+        choices = listOf(
+            DisplayDensity.STANDARD to stringResource(Res.string.settings_display_density_standard),
+            DisplayDensity.COMPACT to stringResource(Res.string.settings_display_density_compact),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+        presentation = SettingsChoicePresentation.Segmented,
+        description = stringResource(Res.string.settings_display_density_hint),
     )
 
 @Composable

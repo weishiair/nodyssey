@@ -20,10 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,6 +58,7 @@ import io.github.nodyssey.data.mail.MailMessage
 import io.github.nodyssey.data.mail.MailSystemFolder
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
+import io.github.nodyssey.ui.resources.mail_folder_custom
 import io.github.nodyssey.ui.resources.mail_folder_sent
 import io.github.nodyssey.ui.resources.mail_folder_spam
 import io.github.nodyssey.ui.resources.mail_folder_trash
@@ -118,6 +121,7 @@ internal fun MailListToolbar(
     mailboxPicker: @Composable () -> Unit,
     onOpenTags: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
 ) {
     var choosingFolder by remember { mutableStateOf(false) }
     val enabled = !state.markingAllRead && !state.changingMessages
@@ -140,17 +144,20 @@ internal fun MailListToolbar(
                     enabled = enabled,
                     leadingIcon = PlazaIcons.FolderOpen,
                     onClick = {
-                        controls.loadFolders()
+                        if (!state.isWebSessionOnly) controls.loadFolders()
                         choosingFolder = true
                     },
                 )
                 MailFolderMenu(
                     expanded = choosingFolder,
                     dismiss = { choosingFolder = false },
-                    folders = MailSystemFolder.entries + state.folders,
+                    folders = if (state.isWebSessionOnly) MailSystemFolder.entries else MailSystemFolder.entries + state.folders,
                     current = state.filter.folder,
-                    loading = state.loadingFolders,
-                    error = folderError,
+                    loading = !state.isWebSessionOnly && state.loadingFolders,
+                    error = if (state.isWebSessionOnly) null else folderError,
+                    lockedFolders = if (state.isWebSessionOnly) setOf(MailSystemFolder.SENT) else emptySet(),
+                    lockedCustomFolders = state.isWebSessionOnly,
+                    onLockedFolder = onRequireApiKey,
                 ) { folder -> controls.changeFilter(state.filter.copy(folder = folder)) }
             }
         }
@@ -196,6 +203,7 @@ internal fun MailSelectionBottomBar(
     state: MailInboxUiState,
     controls: MailInboxControls,
     modifier: Modifier = Modifier,
+    onRequireApiKey: (MailApiKeyFeature) -> Unit = {},
 ) {
     var moving by remember { mutableStateOf(false) }
     val enabled = !state.markingAllRead && !state.changingMessages
@@ -205,14 +213,18 @@ internal fun MailSelectionBottomBar(
         stringResource(if (it == MailError.PERMISSION) Res.string.mail_folders_unavailable else it.messageRes())
     }
     val moveTargets = (listOf(MailSystemFolder.INBOX) + state.folders).filterNot { it == state.filter.folder }
-    val moveMenu = moveTargets.map { folder ->
-        GlassMenuAction(
-            label = folder.label(),
-            symbol = "folder",
-            onClick = { controls.moveSelected((folder as? MailFolder)?.id) },
-        )
+    val moveMenu = if (state.isWebSessionOnly) {
+        emptyList()
+    } else {
+        moveTargets.map { folder ->
+            GlassMenuAction(
+                label = folder.label(),
+                symbol = "folder",
+                onClick = { controls.moveSelected((folder as? MailFolder)?.id) },
+            )
+        }
     }
-    val tagBatchMenu = mailTagBatchNativeMenu(state, controls.tags)
+    val tagBatchMenu = if (state.isWebSessionOnly) emptyList() else mailTagBatchNativeMenu(state, controls.tags)
     val markReadLabel = stringResource(Res.string.mail_mark_selected_read)
     val moveLabel = stringResource(Res.string.mail_move_selected)
     val tagsLabel = stringResource(Res.string.mail_tags)
@@ -232,18 +244,30 @@ internal fun MailSelectionBottomBar(
             GlassAction(
                 label = moveLabel,
                 title = moveLabel,
-                symbol = "folder",
-                enabled = canMove,
+                symbol = if (state.isWebSessionOnly) "lock.fill" else "folder",
+                enabled = if (state.isWebSessionOnly) enabled else canMove,
                 menu = moveMenu,
-                onClick = { controls.loadFolders() },
+                onClick = {
+                    if (state.isWebSessionOnly) {
+                        onRequireApiKey(MailApiKeyFeature.FOLDERS)
+                    } else {
+                        controls.loadFolders()
+                    }
+                },
             ),
             GlassAction(
                 label = tagsLabel,
                 title = tagsLabel,
-                symbol = "tag",
-                enabled = canChange,
+                symbol = if (state.isWebSessionOnly) "lock.fill" else "tag",
+                enabled = if (state.isWebSessionOnly) enabled else canChange,
                 menu = tagBatchMenu,
-                onClick = { controls.tags.load() },
+                onClick = {
+                    if (state.isWebSessionOnly) {
+                        onRequireApiKey(MailApiKeyFeature.TAGS)
+                    } else {
+                        controls.tags.load()
+                    }
+                },
             ),
         ),
         modifier = modifier.padding(horizontal = Spacing.md, vertical = Spacing.lg),
@@ -291,26 +315,48 @@ internal fun MailSelectionBottomBar(
                 Box {
                     TextButton(
                         onClick = {
-                            controls.loadFolders()
-                            moving = true
+                            if (state.isWebSessionOnly) {
+                                onRequireApiKey(MailApiKeyFeature.FOLDERS)
+                            } else {
+                                controls.loadFolders()
+                                moving = true
+                            }
                         },
-                        enabled = canMove,
+                        enabled = if (state.isWebSessionOnly) enabled else canMove,
                         contentPadding = PaddingValues(horizontal = Spacing.sm),
                     ) {
-                        PlazaIcon(PlazaIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        PlazaIcon(
+                            if (state.isWebSessionOnly) Icons.Default.Lock else PlazaIcons.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Spacer(Modifier.width(4.dp))
                         Text(moveLabel, maxLines = 1)
                     }
-                    MailFolderMenu(
-                        expanded = moving,
-                        dismiss = { moving = false },
-                        folders = moveTargets,
-                        current = null,
-                        loading = state.loadingFolders,
-                        error = folderError,
-                    ) { folder -> controls.moveSelected((folder as? MailFolder)?.id) }
+                    if (!state.isWebSessionOnly) {
+                        MailFolderMenu(
+                            expanded = moving,
+                            dismiss = { moving = false },
+                            folders = moveTargets,
+                            current = null,
+                            loading = state.loadingFolders,
+                            error = folderError,
+                        ) { folder -> controls.moveSelected((folder as? MailFolder)?.id) }
+                    }
                 }
-                MailTagBatchActions(state, controls.tags, canChange)
+                if (state.isWebSessionOnly) {
+                    TextButton(
+                        onClick = { onRequireApiKey(MailApiKeyFeature.TAGS) },
+                        enabled = enabled,
+                        contentPadding = PaddingValues(horizontal = Spacing.sm),
+                    ) {
+                        PlazaIcon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tagsLabel, maxLines = 1)
+                    }
+                } else {
+                    MailTagBatchActions(state, controls.tags, canChange)
+                }
             }
         }
     }
@@ -413,20 +459,73 @@ private fun MailFolderMenu(
     current: MailFolderScope?,
     loading: Boolean,
     error: String?,
+    lockedFolders: Set<MailFolderScope> = emptySet(),
+    lockedCustomFolders: Boolean = false,
+    onLockedFolder: (MailApiKeyFeature) -> Unit = {},
     onSelect: (MailFolderScope) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = dismiss, modifier = Modifier.width(200.dp)) {
+    DropdownMenu(expanded = expanded, onDismissRequest = dismiss, modifier = Modifier.width(220.dp)) {
         folders.forEach { folder ->
+            val locked = folder in lockedFolders
             DropdownMenuItem(
-                text = { Text(folder.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                trailingIcon = if (folder == current) {
-                    { PlazaIcon(Icons.Default.Check, contentDescription = null) }
-                } else {
-                    null
+                text = {
+                    Text(
+                        folder.label(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                    )
+                },
+                trailingIcon = when {
+                    locked -> {
+                        {
+                            PlazaIcon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    folder == current -> {
+                        { PlazaIcon(Icons.Default.Check, contentDescription = null) }
+                    }
+
+                    else -> null
                 },
                 onClick = {
                     dismiss()
-                    onSelect(folder)
+                    if (locked) {
+                        onLockedFolder(MailApiKeyFeature.SENT)
+                    } else {
+                        onSelect(folder)
+                    }
+                },
+            )
+        }
+        if (lockedCustomFolders) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(Res.string.mail_folder_custom),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    PlazaIcon(
+                        Icons.Default.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                onClick = {
+                    dismiss()
+                    onLockedFolder(MailApiKeyFeature.FOLDERS)
                 },
             )
         }

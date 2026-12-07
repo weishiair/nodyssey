@@ -139,6 +139,7 @@ fun NotificationsRoute(
     viewModel: NotificationsViewModel,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onNotificationClick: (ForumNotification) -> Unit,
     onOpenThread: (Long, String) -> Unit,
     showOneHandTip: Boolean,
@@ -159,6 +160,7 @@ fun NotificationsRoute(
         state = state,
         onSignIn = onSignIn,
         onVerify = onVerify,
+        onOpenBrowser = onOpenBrowser,
         onTabChange = viewModel::selectTab,
         onRetry = viewModel::refresh,
         onMarkAllRead = viewModel::markAllRead,
@@ -264,6 +266,8 @@ fun NotificationsScreen(
     state: NotificationsUiState,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the browser — the security check's way out, unlike [onVerify]. */
+    onOpenBrowser: (String) -> Unit,
     onTabChange: (NotificationTab) -> Unit,
     onRetry: () -> Unit,
     onMarkAllRead: () -> Unit,
@@ -473,6 +477,7 @@ fun NotificationsScreen(
                                     conversationListState = conversationListState,
                                     onSignIn = onSignIn,
                                     onVerify = onVerify,
+                                    onOpenBrowser = onOpenBrowser,
                                     onRetry = onRetry,
                                     onNotificationClick = onNotificationClick,
                                     onConversationClick = onConversationClick,
@@ -532,6 +537,7 @@ private fun BoxScope.NotificationGroup(
     conversationListState: LazyListState,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onRetry: () -> Unit,
     onNotificationClick: (ForumNotification) -> Unit,
     onConversationClick: (MessageConversation) -> Unit,
@@ -548,14 +554,17 @@ private fun BoxScope.NotificationGroup(
     when {
         state.isLoading && isEmpty -> LoadingState()
 
-        error != null && isEmpty ->
+        error != null && isEmpty -> {
+            val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
                 error = error,
                 onRetry = onRetry,
-                onOpenBrowser = { onVerify(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },
                 onVerify = onVerify,
                 onSignIn = onSignIn,
+                readablePageUrl = notificationsUrl,
             )
+        }
 
         // 私信 draws its own empty state, under the 新建私信 button that is the answer to it.
         tab == NotificationTab.MESSAGES ->
@@ -928,6 +937,7 @@ private fun NotificationsPreview() {
             ),
             onSignIn = {},
             onVerify = {},
+            onOpenBrowser = {},
             onTabChange = {},
             onRetry = {},
             onMarkAllRead = {},

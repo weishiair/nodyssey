@@ -24,6 +24,9 @@ import io.github.nodyssey.ui.tools.InviteRoute
 import io.github.nodyssey.ui.tools.InviteViewModel
 import io.github.nodyssey.ui.tools.LuckyRoute
 import io.github.nodyssey.ui.tools.LuckyViewModel
+import io.github.nodyssey.ui.tools.ProbeNodeRoute
+import io.github.nodyssey.ui.tools.ProbeRoute
+import io.github.nodyssey.ui.tools.ProbeViewModel
 import io.github.nodyssey.ui.tools.RulingRoute
 import io.github.nodyssey.ui.tools.RulingViewModel
 import io.github.nodyssey.ui.tools.VpsCalculatorRoute
@@ -50,6 +53,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             onAboutCommunity = { backStack.add(AboutCommunityKey) },
             onMail = { backStack.add(MailInboxKey) },
             onVpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
+            onProbe = if (container.probeRepository != null) ({ backStack.add(ServerProbeKey) }) else null,
         )
     }
 
@@ -65,6 +69,27 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
         }
     }
 
+    entry<ServerProbeKey> {
+        container.probeRepository?.let { repository ->
+            ProbeRoute(
+                viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
+                onBack = { backStack.removeLastOrNull() },
+                onOpenNode = { panelId, nodeId -> backStack.add(ServerProbeNodeKey(panelId, nodeId)) },
+            )
+        }
+    }
+
+    entry<ServerProbeNodeKey> { key ->
+        container.probeRepository?.let { repository ->
+            ProbeNodeRoute(
+                viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
+                panelId = key.panelId,
+                nodeId = key.nodeId,
+                onBack = { backStack.removeLastOrNull() },
+            )
+        }
+    }
+
     entry<MailInboxKey> { key ->
         val viewModel: MailInboxViewModel = viewModel(factory = MailInboxViewModel.factory(container))
         MailInboxRoute(
@@ -74,6 +99,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 backStack.openFromList(key, MailDetailKey(mail.mailboxId, mail.id), isListDetailExpanded())
             },
             onCompose = { generation, mailboxId -> backStack.add(MailComposeKey(generation, mailboxId)) },
+            onOpenDrafts = { generation -> backStack.add(MailDraftsKey(generation)) },
             onOpenWebsite = openExternalUrl,
             session = container.sessionRepository,
             userAgent = container.userAgent,
@@ -131,10 +157,12 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { backStack.add(PostDetailKey(it)) },
-            // 加精 asks for a web view in one place only — the error state — so this is a
-            // challenge to be cleared rather than a page to be browsed, and `openWebUrl`'s
-            // MANAGE would have left it open with nothing saying the errand was finished.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page itself is read in MANAGE like every
+            // other screen, while a challenge is solved in CHALLENGE — MANAGE waits for no
+            // cookie, so it would have left the wall open with nothing saying the errand was
+            // finished.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
@@ -180,7 +208,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { postId, floor ->
-                backStack.add(PostDetailKey(postId, floor = floor?.toString()))
+                backStack.add(PostDetailKey(postId, floor = floor?.let { "#$it" }))
             },
             onUserClick = openSpace,
             onOpenBrowser = openWebUrl,

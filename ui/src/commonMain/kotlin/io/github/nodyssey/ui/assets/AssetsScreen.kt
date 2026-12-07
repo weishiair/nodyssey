@@ -90,6 +90,8 @@ fun AssetsRoute(
     onChickenLedger: () -> Unit,
     onStardust: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,6 +109,7 @@ fun AssetsRoute(
         onChickenLedger = onChickenLedger,
         onStardust = onStardust,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -127,6 +130,7 @@ fun AssetsScreen(
     onChickenLedger: () -> Unit,
     onStardust: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -149,13 +153,13 @@ fun AssetsScreen(
             SiteErrorState(
                 error = state.error,
                 onRetry = onRetry,
-                // Named rather than left to [SiteErrorState]'s fallback. This screen asks for a
-                // web view in one place only, so the two are the same closure — and a challenge
-                // reaching it by fallback is exactly how other screens ended up handing one to a
-                // plain reading view without anything in the code saying so.
-                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(NodeSeekSite.BASE_URL)) },
-                onVerify = onOpenBrowser,
+                // Reading and verifying are not the same errand: a security check is read here,
+                // a challenge is solved in the verifying web view — the data comes from
+                // `/api/progress/…`, so the reading page is the progress page itself.
+                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.PROGRESS_PATH)) },
+                onVerify = onVerify,
                 onSignIn = onSignIn,
+                readablePageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.PROGRESS_PATH,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -514,6 +518,7 @@ private fun PreviewScreen(state: AssetsUiState) {
         onChickenLedger = {},
         onStardust = {},
         onOpenBrowser = {},
+        onVerify = {},
         onSignIn = {},
     )
 }

@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.nodyssey.core.ActiveSite
+import io.github.nodyssey.core.Site
+import io.github.nodyssey.data.ProfileRepository
 import io.github.nodyssey.data.imagehost.ConfigProblem
 import io.github.nodyssey.data.imagehost.CustomHostFields
 import io.github.nodyssey.data.imagehost.HostedImage
@@ -13,12 +16,19 @@ import io.github.nodyssey.data.imagehost.ImageHostError
 import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.normalizedSiteUrl
+import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.imagehost_connected_notice
 import io.github.nodyssey.ui.resources.imagehost_deleted
+import io.github.nodyssey.ui.resources.imagehost_error_account_changed
 import io.github.nodyssey.ui.resources.imagehost_key_cleared
 import io.github.nodyssey.ui.resources.imagehost_key_not_stored
 import io.github.nodyssey.ui.resources.imagehost_key_saved
+import io.github.nodyssey.ui.resources.status_network_title
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +40,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 
 /**
  * State holder for 图床.
@@ -49,11 +60,17 @@ import kotlinx.coroutines.launch
  */
 class ImageHostViewModel(
     private val repository: ImageHostRepository,
+    private val sessionRepository: SessionRepository? = null,
+    private val profileRepository: ProfileRepository? = null,
+    private val site: Site = ActiveSite.current,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(ImageHostUiState())
+    private val _uiState = MutableStateFlow(
+        ImageHostUiState(supportsAutoConnect = site == Site.NODESEEK && repository.supportsNodeImageAutoConnect),
+    )
     val uiState: StateFlow<ImageHostUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var connectJob: Job? = null
 
     /** The live credential for the selected host. Deliberately not part of [ImageHostUiState]. */
     private var storedToken: String = ""
@@ -84,8 +101,99 @@ class ImageHostViewModel(
     fun toggleCustomFields() =
         _uiState.update { it.copy(customFieldsExpanded = !it.customFieldsExpanded) }
 
+    fun toggleManualKey() =
+        _uiState.update { it.copy(manualKeyExpanded = !it.manualKeyExpanded) }
+
+    fun expandManualKey() =
+        _uiState.update { it.copy(manualKeyExpanded = true) }
+
+    fun connectNodeImage() {
+        val state = _uiState.value
+        if (site != Site.NODESEEK || state.provider != ImageHostProvider.NODE_IMAGE || !state.supportsAutoConnect || state.isConnectingNodeImage) {
+            return
+        }
+        if (sessionRepository != null && !sessionRepository.state.value.isSignedIn) {
+            _uiState.update { it.copy(message = AccountMessage.Failure(SiteError.LoginRequired)) }
+            return
+        }
+        val startState = sessionRepository?.state?.value
+        val startRevision = sessionRepository?.accountRevision
+        val checkCurrent: () -> Unit = {
+            if (sessionRepository != null && startState != null && startRevision != null) {
+                val now = sessionRepository.state.value
+                if (!now.isSignedIn ||
+                    now.fingerprint != startState.fingerprint ||
+                    sessionRepository.accountRevision != startRevision
+                ) {
+                    throw SessionChangedException()
+                }
+            }
+        }
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
+            _uiState.update { it.copy(isConnectingNodeImage = true, problem = null, deleting = null) }
+            runCatchingExceptCancellation {
+                val expectedUid = profileRepository?.let { it.selfUid.value ?: it.profile().uid }
+                checkCurrent()
+                val config = repository.connectNodeImage(expectedUid = expectedUid, checkCurrent = checkCurrent)
+                checkCurrent()
+                config
+            }.onSuccess { config ->
+                if (_uiState.value.provider != ImageHostProvider.NODE_IMAGE) {
+                    _uiState.update { it.copy(isConnectingNodeImage = false) }
+                    return@onSuccess
+                }
+                val persisted = repository.config(ImageHostProvider.NODE_IMAGE).first()
+                if (config.secret.isNotBlank() && persisted.secret != config.secret.trim()) {
+                    storedToken = persisted.token
+                    _uiState.update {
+                        it.copy(
+                            isConnectingNodeImage = false,
+                            connected = persisted.isConfigured,
+                            credentialMask = persisted.secret.mask(),
+                            problem = null,
+                            deleting = null,
+                            message = AccountMessage.Info(Res.string.imagehost_key_not_stored),
+                        )
+                    }
+                    return@onSuccess
+                }
+                storedToken = config.token
+                _uiState.update {
+                    it.copy(
+                        isConnectingNodeImage = false,
+                        tokenInput = "",
+                        manualKeyExpanded = false,
+                        connected = true,
+                        credentialMask = config.secret.mask(),
+                        siteUrlInput = config.siteUrl,
+                        problem = null,
+                        deleting = null,
+                        images = emptyList(),
+                        imagesError = null,
+                    )
+                }
+                refresh(announceMessage = Res.string.imagehost_connected_notice)
+            }.onFailure { throwable ->
+                val message = when (throwable) {
+                    is SessionChangedException -> AccountMessage.Info(Res.string.imagehost_error_account_changed)
+                    is SiteException -> AccountMessage.Failure(throwable.error)
+                    is ImageHostException -> AccountMessage.Info(throwable.error.messageRes())
+                    else -> AccountMessage.Info(Res.string.status_network_title)
+                }
+                _uiState.update {
+                    it.copy(
+                        isConnectingNodeImage = false,
+                        message = message,
+                    )
+                }
+            }
+        }
+    }
+
     fun save() {
         val state = _uiState.value
+        if (state.isConnectingNodeImage) return
         // A blank field means "unchanged", not "erase" — see the class comment. Clearing a
         // credential is what 断开 is for, and it asks first.
         val config = state.toConfig(token = state.tokenInput.trim().ifBlank { storedToken })
@@ -96,37 +204,43 @@ class ImageHostViewModel(
         }
         viewModelScope.launch {
             repository.save(config)
-            // Read the credential back rather than assume the write took. A secret goes to disk
-            // through the Android Keystore (iOS stores it as typed, out of backup), and a
-            // device that refuses to encrypt stores *nothing* rather than the credential in the
-            // clear (see `DataStoreImageHostSettings.putSecret`, and the test that pins it). That
-            // refusal has no other way of being noticed: without this check the screen answers 已保存,
-            // shows a fingerprint of a credential that never landed, and the next visit says 未连接
-            // with an empty field — which is indistinguishable, from the outside, from a save button
-            // that does nothing.
-            if (config.secret.isNotBlank() && repository.config(config.provider).first().secret.isBlank()) {
-                storedToken = ""
+            // Read the whole record back rather than assume the write took. A secret goes to disk
+            // through the Android Keystore (iOS stores it as typed, out of backup), and a device
+            // that refuses to encrypt aborts the entire edit rather than storing plaintext or
+            // wiping an existing key (see `DataStoreImageHostSettings.save`, and the tests that
+            // pin it). Comparing every persisted field catches both a refused new credential and an
+            // address/custom-field edit aborted because the existing secret beside it could not be
+            // re-encrypted.
+            val persisted = repository.config(config.provider).first()
+            if (!config.matchesPersisted(persisted)) {
+                storedToken = persisted.token
                 _uiState.update {
                     it.copy(
-                        connected = false,
-                        credentialMask = null,
+                        connected = persisted.isConfigured,
+                        credentialMask = persisted.secret.mask(),
                         problem = null,
+                        deleting = null,
                         message = AccountMessage.Info(Res.string.imagehost_key_not_stored),
                     )
                 }
                 return@launch
             }
-            storedToken = config.token
+            storedToken = persisted.token
             _uiState.update {
                 it.copy(
                     tokenInput = "",
+                    manualKeyExpanded = false,
                     connected = true,
-                    credentialMask = config.secret.mask(),
-                    siteUrlInput = config.siteUrl,
+                    credentialMask = persisted.secret.mask(),
+                    siteUrlInput = persisted.siteUrl,
+                    custom = persisted.custom,
                     problem = null,
+                    deleting = null,
+                    images = emptyList(),
+                    imagesError = null,
                 )
             }
-            refresh(announceOnSuccess = true)
+            refresh(announceMessage = Res.string.imagehost_key_saved)
         }
     }
 
@@ -136,6 +250,8 @@ class ImageHostViewModel(
 
     fun confirmDisconnect() {
         val provider = _uiState.value.provider
+        connectJob?.cancel()
+        connectJob = null
         viewModelScope.launch {
             repository.disconnect(provider)
             loadJob?.cancel()
@@ -144,6 +260,7 @@ class ImageHostViewModel(
             _uiState.update {
                 it.copy(
                     confirmingDisconnect = false,
+                    isConnectingNodeImage = false,
                     connected = false,
                     credentialMask = null,
                     tokenInput = "",
@@ -156,13 +273,17 @@ class ImageHostViewModel(
                     images = emptyList(),
                     isLoadingImages = false,
                     imagesError = ImageHostError.NotConfigured,
+                    deleting = null,
                     message = AccountMessage.Info(Res.string.imagehost_key_cleared),
                 )
             }
         }
     }
 
-    fun refresh(announceOnSuccess: Boolean = false) {
+    fun refresh(
+        announceOnSuccess: Boolean = false,
+        announceMessage: StringResource? = if (announceOnSuccess) Res.string.imagehost_key_saved else null,
+    ) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val state = _uiState.value
@@ -178,11 +299,7 @@ class ImageHostViewModel(
                         isLoadingImages = false,
                         images = emptyList(),
                         imagesError = blocker,
-                        message = if (announceOnSuccess) {
-                            AccountMessage.Info(Res.string.imagehost_key_saved)
-                        } else {
-                            it.message
-                        },
+                        message = announceMessage?.let(AccountMessage::Info) ?: it.message,
                     )
                 }
                 return@launch
@@ -195,11 +312,7 @@ class ImageHostViewModel(
                             isLoadingImages = false,
                             images = images,
                             imagesError = null,
-                            message = if (announceOnSuccess) {
-                                AccountMessage.Info(Res.string.imagehost_key_saved)
-                            } else {
-                                it.message
-                            },
+                            message = announceMessage?.let(AccountMessage::Info) ?: it.message,
                         )
                     }
                 }.onFailure { throwable ->
@@ -210,22 +323,22 @@ class ImageHostViewModel(
                             // The save itself did land even when the listing did not: half these
                             // hosts authenticate the two calls differently, and silence here would
                             // read as "the token was rejected".
-                            message = if (announceOnSuccess) {
-                                AccountMessage.Info(Res.string.imagehost_key_saved)
-                            } else {
-                                it.message
-                            },
+                            message = announceMessage?.let(AccountMessage::Info) ?: it.message,
                         )
                     }
                 }
         }
     }
 
-    fun requestDelete(item: HostedImage) = _uiState.update { it.copy(deleting = item) }
+    fun requestDelete(item: HostedImage) {
+        if (_uiState.value.isConnectingNodeImage) return
+        _uiState.update { it.copy(deleting = item) }
+    }
 
     fun dismissDelete() = _uiState.update { it.copy(deleting = null) }
 
     fun confirmDelete() {
+        if (_uiState.value.isConnectingNodeImage) return
         val target = _uiState.value.deleting ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(deleting = null) }
@@ -248,6 +361,8 @@ class ImageHostViewModel(
     fun consumeMessage() = _uiState.update { it.copy(message = null) }
 
     private suspend fun load(provider: ImageHostProvider) {
+        connectJob?.cancel()
+        connectJob = null
         val config = repository.config(provider).first()
         storedToken = config.token
         _uiState.update {
@@ -257,10 +372,13 @@ class ImageHostViewModel(
                 siteUrlInput = config.siteUrl,
                 // Blank, always: switching to a host shows whether it is connected, never with what.
                 tokenInput = "",
+                manualKeyExpanded = false,
+                isConnectingNodeImage = false,
                 connected = config.isConfigured,
                 credentialMask = config.secret.mask(),
                 custom = config.custom,
                 problem = null,
+                deleting = null,
                 images = emptyList(),
                 imagesError = null,
             )
@@ -268,9 +386,17 @@ class ImageHostViewModel(
         refresh()
     }
 
+    private class SessionChangedException : Exception()
+
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ImageHostViewModel(container.imageHostRepository) }
+            initializer {
+                ImageHostViewModel(
+                    repository = container.imageHostRepository,
+                    sessionRepository = container.sessionRepository,
+                    profileRepository = container.profileRepository,
+                )
+            }
         }
     }
 }
@@ -278,6 +404,9 @@ class ImageHostViewModel(
 data class ImageHostUiState(
     val isLoading: Boolean = true,
     val provider: ImageHostProvider = ImageHostProvider.DEFAULT,
+    val supportsAutoConnect: Boolean = false,
+    val isConnectingNodeImage: Boolean = false,
+    val manualKeyExpanded: Boolean = false,
     val siteUrlInput: String = "",
     val tokenInput: String = "",
     /** Whether what is *stored* for this host is complete enough to upload with. */
@@ -320,6 +449,18 @@ private fun String.mask(): String? = when {
     isBlank() -> null
     length <= MASK_EDGE * 2 -> "*".repeat(length)
     else -> "${take(MASK_EDGE)}……${takeLast(MASK_EDGE)}"
+}
+
+private fun ImageHostConfig.matchesPersisted(persisted: ImageHostConfig): Boolean {
+    if (persisted.token.trim() != token.trim()) return false
+    if (persisted.siteUrl.normalizedSiteUrl() != siteUrl.normalizedSiteUrl()) return false
+    if (provider != ImageHostProvider.CUSTOM) return true
+    return persisted.custom.fileField.trim() == custom.fileField.trim() &&
+        persisted.custom.headerName.trim() == custom.headerName.trim() &&
+        persisted.custom.headerValue.trim() == custom.headerValue.trim() &&
+        persisted.custom.formFields.trim() == custom.formFields.trim() &&
+        persisted.custom.urlPath.trim() == custom.urlPath.trim() &&
+        persisted.custom.urlPrefix.trim() == custom.urlPrefix.trim()
 }
 
 private const val MASK_EDGE = 4

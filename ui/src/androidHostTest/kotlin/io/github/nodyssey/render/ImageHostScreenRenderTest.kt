@@ -75,4 +75,76 @@ class ImageHostScreenRenderTest {
         screen(darkTheme = true)
         composeRule.onRoot().captureRender("image-host-dark")
     }
+
+    @Test
+    fun `nodeimage one-tap connect unconnected in light`() {
+        composeRule.setContent {
+            PlazaTheme(darkTheme = false) {
+                ImageHostScreen(
+                    state = ImageHostUiState(
+                        isLoading = false,
+                        provider = ImageHostProvider.NODE_IMAGE,
+                        supportsAutoConnect = true,
+                        connected = false,
+                    ),
+                    snackbarHostState = SnackbarHostState(),
+                    onBack = {},
+                    onSelectProvider = {},
+                    onSiteUrlChange = {},
+                    onTokenChange = {},
+                    onCustomChange = {},
+                    onToggleCustomFields = {},
+                    onSave = {},
+                    onRequestDisconnect = {},
+                    onDismissDisconnect = {},
+                    onConfirmDisconnect = {},
+                    onRefresh = {},
+                    onRequestDelete = {},
+                    onDismissDelete = {},
+                    onConfirmDelete = {},
+                    onOpenSite = {},
+                    onOpenImage = {},
+                )
+            }
+        }
+        composeRule.onRoot().captureRender("image-host-nodeimage-connect-light")
+    }
+
+    @Test
+    fun `nodeimage one-tap connect connected in light`() {
+        composeRule.setContent {
+            PlazaTheme(darkTheme = false) {
+                ImageHostScreen(
+                    state = ImageHostUiState(
+                        isLoading = false,
+                        provider = ImageHostProvider.NODE_IMAGE,
+                        supportsAutoConnect = true,
+                        connected = true,
+                        credentialMask = "cfbe……ac3f",
+                        images = (1..3).map {
+                            HostedImage(id = "$it", fileName = "shot-$it.png", url = "", sizeBytes = 120_000L)
+                        },
+                    ),
+                    snackbarHostState = SnackbarHostState(),
+                    onBack = {},
+                    onSelectProvider = {},
+                    onSiteUrlChange = {},
+                    onTokenChange = {},
+                    onCustomChange = {},
+                    onToggleCustomFields = {},
+                    onSave = {},
+                    onRequestDisconnect = {},
+                    onDismissDisconnect = {},
+                    onConfirmDisconnect = {},
+                    onRefresh = {},
+                    onRequestDelete = {},
+                    onDismissDelete = {},
+                    onConfirmDelete = {},
+                    onOpenSite = {},
+                    onOpenImage = {},
+                )
+            }
+        }
+        composeRule.onRoot().captureRender("image-host-nodeimage-connected-light")
+    }
 }

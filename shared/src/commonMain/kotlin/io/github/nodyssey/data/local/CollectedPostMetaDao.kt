@@ -56,52 +56,41 @@ interface CollectedPostMetaDao {
                     authorUid = fresh.authorUid ?: old?.authorUid,
                     commentCount = fresh.commentCount ?: old?.commentCount,
                     createdAtText = fresh.createdAtText ?: old?.createdAtText,
-                    // Never written from here: what a source knows about a thread and whether the
-                    // thread is on the list are different facts, learned by different routes.
-                    listedOrder = old?.listedOrder,
+                    // Only the collection endpoint supplies an order. A detail update preserves it.
+                    listedOrder = fresh.listedOrder ?: old?.listedOrder,
                     updatedAtMillis = nowMillis,
                 )
             },
         )
     }
 
-    /**
-     * Records a complete walk of `list-collection` as *the* collection.
-     *
-     * Wholesale rather than additive, and that is the point: a thread un-collected on the web has to
-     * leave this device's list too, and the only evidence of that is its absence from a walk. So the
-     * marks come off everything first and go back onto exactly what the walk returned. The details
-     * themselves are never cleared — [remember] still coalesces — because an un-collected thread's
-     * board and author are just as true as they were, and re-collecting it should not cost the row
-     * everything it knew.
-     *
-     * [rows] must be the whole walk. Handing this one page would silently truncate the collection to
-     * that page, which is why nothing but the loader that walks to the end calls it.
-     */
     @Transaction
-    suspend fun replaceCollection(
+    suspend fun rememberCollectionPage(
         rows: List<CollectedPostMetaEntity>,
+        offset: Int,
+        endReached: Boolean,
         nowMillis: Long,
     ) {
-        remember(rows, nowMillis)
-        replaceOrder(rows.map { it.postId })
+        if (endReached) unlistFrom(offset)
+        if (!endReached && rows.isNotEmpty()) {
+            rows.chunked(500).forEach { page -> unlist(page.map { it.postId }) }
+            // The unseen cache keeps its relative order. Move it in one update only if it would
+            // overlap the new page; an unchanged page already leaves enough room.
+            val end = offset + rows.size
+            val firstTail = firstOrderFrom(offset)
+            if (firstTail != null && firstTail < end) shiftTail(firstTail, end - firstTail)
+        }
+        remember(rows.mapIndexed { index, row -> row.copy(listedOrder = offset + index) }, nowMillis)
     }
 
-    @Query("SELECT postId FROM collected_post_meta WHERE listedOrder IS NOT NULL ORDER BY listedOrder ASC")
-    suspend fun listedIds(): List<Long>
+    @Query("SELECT MIN(listedOrder) FROM collected_post_meta WHERE listedOrder >= :offset")
+    suspend fun firstOrderFrom(offset: Int): Int?
 
-    @Transaction
-    suspend fun mergeCollectionPrefix(
-        rows: List<CollectedPostMetaEntity>,
-        nowMillis: Long,
-    ) {
-        if (rows.isEmpty()) return
-        val prefix = rows.map { it.postId }.distinct()
-        val prefixIds = prefix.toSet()
-        val tail = listedIds().filterNot { it in prefixIds }
-        remember(rows, nowMillis)
-        (prefix + tail).forEachIndexed { index, postId -> setOrder(postId, index) }
-    }
+    @Query("UPDATE collected_post_meta SET listedOrder = listedOrder + :distance WHERE listedOrder >= :first")
+    suspend fun shiftTail(first: Int, distance: Int)
+
+    @Query("UPDATE collected_post_meta SET listedOrder = NULL WHERE listedOrder >= :offset")
+    suspend fun unlistFrom(offset: Int)
 
     /**
      * Makes exactly these threads the list, in this order.

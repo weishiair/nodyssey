@@ -120,6 +120,10 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
+import platform.QuartzCore.CAMediaTimingFunction
+import platform.QuartzCore.CATransition
+import platform.QuartzCore.kCAMediaTimingFunctionEaseInEaseOut
+import platform.QuartzCore.kCATransitionFade
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
@@ -139,6 +143,7 @@ import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIView
 import platform.UIKit.UIViewAnimationOptionCurveEaseOut
+import platform.UIKit.UIViewAnimationOptionTransitionCrossDissolve
 import platform.UIKit.UIViewController
 import platform.UIKit.accessibilityElementsHidden
 import platform.UIKit.addChildViewController
@@ -196,11 +201,12 @@ suspend fun nativeShellViewController(container: AppContainer): UIViewController
 @OptIn(ExperimentalForeignApi::class)
 private class AccountNativeHost(
     private val container: AppContainer,
-    private val settings: UserSettings,
+    initialSettings: UserSettings,
     private val strings: ShellStrings,
 ) {
     val root = UIViewController()
     private val scope = MainScope()
+    private var currentSettings = initialSettings
     private var shell: NativeShell? = null
     private var child: UIViewController? = null
     private var identity: Any? = null
@@ -209,15 +215,22 @@ private class AccountNativeHost(
     init {
         val accounts = container.accountRepository
         if (accounts == null) {
-            val next = NativeShell(container, settings, strings)
+            val next = NativeShell(container, currentSettings, strings)
             shell = next
             replace(next.root)
         } else {
             scope.launch {
+                container.settingsRepository.settings.collect { currentSettings = it }
+            }
+            scope.launch {
                 accounts.state.collect { state ->
                     if (!state.ready || state.busy) {
                         if (shell != null || child == null) {
-                            replace(ComposeUIViewController { NodysseySiteSwitchPlaceholder(container, settings) })
+                            val placeholderContainer = container
+                            val settings = currentSettings
+                            val placeholder = ComposeUIViewController { NodysseySiteSwitchPlaceholder(placeholderContainer, settings) }
+                            placeholder.overrideUserInterfaceStyle = settings.nativeInterfaceStyle()
+                            replace(placeholder)
                             shell?.awaitTransitions()
                             shell?.close()
                             shell = null
@@ -233,7 +246,7 @@ private class AccountNativeHost(
                             if (latest.busy || Triple(latest.navigationKey, latest.adding, latest.revision) != nextIdentity) return@collect
                             shell?.close()
                             detach?.invoke()
-                            val next = NativeShell(container, settings, strings)
+                            val next = NativeShell(container, currentSettings, strings)
                             shell = next
                             identity = nextIdentity
                             replace(next.root)
@@ -246,18 +259,39 @@ private class AccountNativeHost(
     }
 
     private fun replace(next: UIViewController) {
-        child?.let { previous ->
-            previous.willMoveToParentViewController(null)
-            previous.view.removeFromSuperview()
-            previous.removeFromParentViewController()
+        val parent = root
+        val previous = child
+        val mount = {
+            previous?.let {
+                it.willMoveToParentViewController(null)
+                it.view.removeFromSuperview()
+                it.removeFromParentViewController()
+            }
+            parent.addChildViewController(next)
+            next.view.setFrame(parent.view.bounds)
+            next.view.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth or platform.UIKit.UIViewAutoresizingFlexibleHeight
+            parent.view.addSubview(next.view)
+            next.didMoveToParentViewController(parent)
         }
-        root.addChildViewController(next)
-        next.view.setFrame(root.view.bounds)
-        next.view.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth or platform.UIKit.UIViewAutoresizingFlexibleHeight
-        root.view.addSubview(next.view)
-        next.didMoveToParentViewController(root)
+        if (previous != null && !UIAccessibilityIsReduceMotionEnabled()) {
+            UIView.transitionWithView(
+                parent.view,
+                duration = 0.2,
+                options = UIViewAnimationOptionTransitionCrossDissolve,
+                animations = mount,
+                completion = null,
+            )
+        } else {
+            mount()
+        }
         child = next
     }
+}
+
+private fun UserSettings.nativeInterfaceStyle(): UIUserInterfaceStyle = when {
+    einkMode || themeMode == ThemeMode.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+    themeMode == ThemeMode.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    else -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
 }
 
 private class ShellStrings(
@@ -296,12 +330,10 @@ private class NativeShell(
 
     private val stacks: Map<TopLevelDestination, NavBackStack<NavKey>> =
         TopLevelDestination.entries.associateWith { destination ->
-            NavBackStack<NavKey>(destination.key).apply {
-                val accounts = container.accountRepository?.state?.value
-                if (destination == TopLevelDestination.PROFILE) {
-                    if (accounts?.adding == true || (accounts?.revision ?: 0) > 0) add(AccountsKey)
-                    if (accounts?.adding == true) add(SignInKey)
-                }
+            if (destination == TopLevelDestination.PROFILE) {
+                NavBackStack(*accountProfileInitialKeys(container.accountRepository?.state?.value).toTypedArray())
+            } else {
+                NavBackStack<NavKey>(destination.key)
             }
         }
 
@@ -436,6 +468,7 @@ private class NativeShell(
     }
 
     init {
+        root.overrideUserInterfaceStyle = initialSettings.nativeInterfaceStyle()
         scope.launch {
             container.sessionRepository.state.collectLatest { session ->
                 container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint)
@@ -484,8 +517,8 @@ private class NativeShell(
         }
         observeSettings()
         observeNotifications()
-        container.accountRepository?.state?.value?.let { accounts ->
-            if (accounts.adding || accounts.revision > 0) selectTab(TopLevelDestination.PROFILE)
+        if (shouldOpenProfileTabOnAccountChange(container.accountRepository?.state?.value)) {
+            selectTab(TopLevelDestination.PROFILE)
         }
         refreshActivePage()
         checkClipboardPost()
@@ -657,7 +690,8 @@ private class NativeShell(
         // closes. As on resize, UIKit must finish that transfer before drawing the reused page, so
         // the regroup itself stays instant — [PaneSqueeze] plays the motion inside the pair, the
         // list re-laying out at each intermediate width as the detail pushes it from the right.
-        val wasRootSplit = groups.getValue(destination).firstOrNull() is PaneGroup.Split
+        val previousLayout = groups.getValue(destination)
+        val wasRootSplit = previousLayout.firstOrNull() is PaneGroup.Split
         val isRootSplit = layout.firstOrNull() is PaneGroup.Split
         val animated = onScreen && !needsRelayout && wasRootSplit == isRootSplit
         val currentRootSplit =
@@ -732,6 +766,13 @@ private class NativeShell(
                 }
             }
         }
+        // Read the outgoing key before reconcile releases a popped search page.
+        val searchTransition =
+            animated && previousLayout.lastOrNull() is PaneGroup.Single && layout.lastOrNull() is PaneGroup.Single &&
+                (
+                    (layout.size > previousLayout.size && keys.last() is SearchKey) ||
+                        (layout.size < previousLayout.size && mirror.views.last().key is SearchKey)
+                    )
         val reconciled = mirror.reconcile(keys)
         if (reconciled == null && !needsRelayout) {
             // Re-opening the same detail during a closing squeeze leaves mirror.keys unchanged, so
@@ -794,7 +835,19 @@ private class NativeShell(
                 rootSplit.controller.beginSqueeze(offset = openingOffset)
             }
             if (navigationController.viewControllers != controllers) {
-                navigationController.setViewControllers(controllers, animated = animated)
+                if (searchTransition) {
+                    if (!settings.einkMode && !UIAccessibilityIsReduceMotionEnabled()) {
+                        val fade = CATransition().apply {
+                            type = kCATransitionFade
+                            duration = 0.20
+                            timingFunction = CAMediaTimingFunction.functionWithName(kCAMediaTimingFunctionEaseInEaseOut)
+                        }
+                        navigationController.view.layer.addAnimation(fade, forKey = "searchFade")
+                    }
+                    navigationController.setViewControllers(controllers, animated = false)
+                } else {
+                    navigationController.setViewControllers(controllers, animated = animated)
+                }
             }
             layout.filterIsInstance<PaneGroup.Split>().forEach { group ->
                 val details = pages.subList(group.listIndex + 1, group.listIndex + 1 + group.detailCount)
@@ -1237,13 +1290,7 @@ private class NativeShell(
                 refreshListDetailExpanded()
                 // The bars UIKit draws follow the app's own light/dark answer, not only the OS's, the
                 // way `NodysseyRoot` makes the status bar follow it on Android.
-                root.overrideUserInterfaceStyle =
-                    when {
-                        latest.einkMode -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-                        latest.themeMode == ThemeMode.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-                        latest.themeMode == ThemeMode.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
-                        else -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-                    }
+                root.overrideUserInterfaceStyle = latest.nativeInterfaceStyle()
             }
         }
         scope.launch {
@@ -1360,7 +1407,7 @@ private class NativeShell(
         if (clipboardOffer != offer) return
         clipboardOffer = null
         if (open) {
-            stacks.getValue(selectedTab).add(PostDetailKey(offer.postId, page = offer.page))
+            stacks.getValue(selectedTab).add(PostDetailKey(offer.postId, floor = offer.floor, page = offer.page))
         }
     }
 

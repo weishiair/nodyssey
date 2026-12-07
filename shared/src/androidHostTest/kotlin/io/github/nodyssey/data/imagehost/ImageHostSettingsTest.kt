@@ -239,6 +239,22 @@ class ImageHostSettingsTest {
         assertEquals("", DataStoreImageHostSettings(store.dataStore, PlainCipher).config(ImageHostProvider.IMGBB).first().token)
     }
 
+    /** A refusing keystore during a later save or sync must not erase an already-working key. */
+    @Test
+    fun `a device that cannot encrypt keeps an already-stored working token intact`() = runTest {
+        settings.save(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = NODE_IMAGE_KEY))
+
+        DataStoreImageHostSettings(store.dataStore, UnencryptableCipher)
+            .save(
+                ImageHostConfig(
+                    ImageHostProvider.NODE_IMAGE,
+                    token = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                ),
+            )
+
+        assertEquals(NODE_IMAGE_KEY, settings.config(ImageHostProvider.NODE_IMAGE).first().token)
+    }
+
     /**
      * The upgrade path: the credentials an install already has are encrypted on the first launch after
      * the update, not whenever the user next happens to open 图床设置 and press 保存.

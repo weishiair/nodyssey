@@ -131,6 +131,8 @@ fun StardustRoute(
     /** Clears a Cloudflare challenge on the ledger, then comes back to the transfer form. */
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The member's own ledger page — null until the profile answers who they are. */
+    webPageUrl: String? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -153,7 +155,7 @@ fun StardustRoute(
                 duration =
                 (message as? StardustMessage.Failed)
                     ?.error
-                    ?.let { snackbarDuration(it) } ?: SnackbarDuration.Short,
+                    ?.let { snackbarDuration(it, hasAction = recovery != null) } ?: SnackbarDuration.Short,
             )
         viewModel.consumeMessage()
         if (result == SnackbarResult.ActionPerformed) recovery?.onClick?.invoke()
@@ -169,6 +171,7 @@ fun StardustRoute(
         onBack = onBack,
         onRetry = viewModel::refresh,
         onOpenBrowser = onOpenBrowser,
+        webPageUrl = webPageUrl,
         onSignIn = onSignIn,
         onVerify = onVerify,
         onOpenTransfer = viewModel::openTransfer,
@@ -224,6 +227,7 @@ fun StardustScreen(
     onDismissConfirm: () -> Unit,
     onConfirmTransfer: () -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val rows = entries.collectAsLazyPagingItems()
     // Collapsed to start with: when there are no rows yet, the balance card and a full-height status
@@ -260,6 +264,7 @@ fun StardustScreen(
             onOpenBrowser = onOpenBrowser,
             onSignIn = onSignIn,
             onVerify = onVerify,
+            webPageUrl = webPageUrl,
             modifier =
             Modifier
                 .padding(padding)
@@ -339,6 +344,7 @@ private fun StardustLedger(
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val refresh = rows.loadState.refresh
     // The profile error comes first because it is upstream of everything: without a uid the ledger was
@@ -361,6 +367,7 @@ private fun StardustLedger(
                         onOpenBrowser = onOpenBrowser,
                         onSignIn = onSignIn,
                         onVerify = onVerify,
+                        readablePageUrl = webPageUrl,
                         modifier = stateModifier,
                     )
 

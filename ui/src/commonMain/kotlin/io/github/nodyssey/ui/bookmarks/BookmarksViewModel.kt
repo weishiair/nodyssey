@@ -41,20 +41,14 @@ data class BookmarkEntry(
     val offline: OfflineState = OfflineState.NotDownloaded,
 )
 
-/** The three filter chips. Counts come from the whole list, which is why the list is loaded whole. */
+/** Offline filters cover the bookmarks stored on this device. */
 enum class BookmarkFilter {
     ALL,
     DOWNLOADED,
     NEW_REPLIES,
 }
 
-/**
- * What ⇅ offers.
- *
- * All three are local orderings of an already-loaded list — the collection endpoint takes no sort
- * parameter, so anything else here would be a control that reorders the visible page and silently
- * lies about the rest.
- */
+/** The endpoint supplies collection order. The other orderings use the cached collection. */
 enum class BookmarkSort {
     /** The order the site returned, which is collection order. */
     SITE,
@@ -67,12 +61,12 @@ enum class BookmarkSort {
 @Immutable
 data class BookmarksUiState(
     val entries: List<BookmarkEntry> = emptyList(),
-    /** True while a walk of the endpoint is in flight, whatever is already on screen. */
     val isSyncing: Boolean = true,
-    /** Why the last walk failed, or null. Non-null *with* [entries] is the offline case, not a dead end. */
     val error: SiteError? = null,
-    /** True when the latest batch stopped before the end of the site's list. */
-    val truncated: Boolean = false,
+    val isAppending: Boolean = false,
+    val appendError: SiteError? = null,
+    val hasMore: Boolean = false,
+    val visibleCount: Int = entries.size,
     val filter: BookmarkFilter = BookmarkFilter.ALL,
     val sort: BookmarkSort = BookmarkSort.SITE,
     /**
@@ -118,8 +112,15 @@ data class BookmarksUiState(
 
     val isSearching: Boolean get() = query != null
 
+    private val pagedList: Boolean
+        get() = !isSearching && filter == BookmarkFilter.ALL && sort == BookmarkSort.SITE
+
+    val canAutoLoadMore: Boolean
+        get() = pagedList && (hasMore || (isStale && visibleCount < entries.size))
+
     val visible: List<BookmarkEntry>
         get() {
+            if (pagedList) return entries.take(visibleCount)
             val matched =
                 query?.trim()?.takeIf { it.isNotEmpty() }?.let { needle ->
                     entries.filter {
@@ -181,19 +182,21 @@ class BookmarksViewModel(
         // device has downloaded of it change independently, and a row patched in place would end up
         // depending on which of the two happened to land last.
         viewModelScope.launch {
-            sync.refreshIfNeeded()
-            combine(collectedMeta.observeCollection(), offline.states, sync.status) { collection, states, status ->
-                val entries = collection.map { meta ->
+            sync.refresh()
+            combine(collectedMeta.observeCollection(), offline.states) { collection, states ->
+                collection.map { meta ->
                     meta.toEntry(offline = states[meta.postId] ?: OfflineState.NotDownloaded)
                 }
-                entries to status
-            }.collect { (entries, status) ->
+            }.combine(sync.status, ::Pair).collect { (entries, status) ->
                 _uiState.update { state ->
                     state.copy(
                         entries = entries,
-                        isSyncing = status.syncing,
+                        isSyncing = status.refreshing,
                         error = status.error,
-                        truncated = status.hasMore,
+                        isAppending = status.appending,
+                        appendError = status.appendError,
+                        hasMore = status.hasMore,
+                        visibleCount = status.visibleCount,
                         selection = state.selection?.intersect(entries.map { it.postId }.toSet()),
                     )
                 }
@@ -226,13 +229,7 @@ class BookmarksViewModel(
         _uiState.update { it.copy(sort = sort) }
     }
 
-    /**
-     * Opens or closes 搜索.
-     *
-     * Local, over the list already in memory — which is only honest because the list *is* all of it.
-     * The site has no endpoint that searches a collection, and a search box that quietly only looked
-     * at the loaded page would be worse than none.
-     */
+    /** Searches all cached bookmarks, including previously loaded pages. */
     fun setSearching(searching: Boolean) {
         _uiState.update { it.copy(query = if (searching) it.query.orEmpty() else null) }
     }

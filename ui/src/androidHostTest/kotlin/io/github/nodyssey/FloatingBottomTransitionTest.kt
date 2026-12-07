@@ -101,6 +101,7 @@ class FloatingBottomTransitionTest {
                         onSortChange = {},
                         onSignInClick = {},
                         onRecoverInBrowser = {},
+                        onOpenBrowser = {},
                         onNavigationBarHiddenChanged = visibilityChanges::add,
                     )
                 }
