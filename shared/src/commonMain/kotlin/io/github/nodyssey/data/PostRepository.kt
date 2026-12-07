@@ -967,10 +967,12 @@ private fun Flow<ThreadSnapshot?>.keepingUnchangedFloors(): Flow<ThreadSnapshot?
     }
 
 private fun ThreadSnapshot.keepingFloorsOf(earlier: ThreadSnapshot): ThreadSnapshot {
-    val byId = earlier.comments.filter { it.commentId != null }.associateBy { it.commentId }
+    // Grouped rather than one per id: a featured reply is sent twice, on page 1 and at its own
+    // floor, and the two copies need not be equal — keeping one per id would leave the other new.
+    val byId = earlier.comments.filter { it.commentId != null }.groupBy { it.commentId }
     return copy(
         body = earlier.body?.takeIf { it == body } ?: body,
-        comments = comments.map { floor -> byId[floor.commentId]?.takeIf { it == floor } ?: floor },
+        comments = comments.map { floor -> byId[floor.commentId]?.firstOrNull { it == floor } ?: floor },
     )
 }
 
