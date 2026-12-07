@@ -246,7 +246,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `CFSM scales MB and GB units, filters hidden nodes, computes freshness and reads history`() = runTest {
+    fun `CFSM scales units and reads freshness and history for visible nodes`() = runTest {
         val transport = RecordingTransport(
             httpResponse(Fixtures.load("probe/cfsm-servers.json")),
             httpResponse(Fixtures.load("probe/cfsm-history.json")),
@@ -423,7 +423,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `cf-mitigated challenge header, Komari -32040 RPC code, and invalid IPv6 literals classify accurately`() = runTest {
+    fun `classifies Cloudflare challenges and distinguishes Komari errors from invalid IPv6`() = runTest {
         val transport = RecordingTransport(
             httpResponse("<html>Blocked</html>", 403, headers = mapOf("cf-mitigated" to "challenge")),
             httpResponse("<html>Wait</html>", 503, headers = mapOf("cf-mitigated" to "CHALLENGE")),
@@ -864,7 +864,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, cold all-null history, and overflow bounds safely`() = runTest {
+    fun `CFSM handles custom carriers and route windows with timeouts and bounded history`() = runTest {
         val visibleServersJson = """{
             "sysConfig":{
                 "show_three_net_details":true,

@@ -151,7 +151,7 @@ class ChallengeRecoveringTransportTest {
     }
 
     @Test
-    fun `the web view is handed the whole request, headers and all`() = runTest {
+    fun `the web view receives the whole request including its headers`() = runTest {
         val solver = Solver(true, fetched = page)
         val request = HttpRequest(url, headers = mapOf("x-dynamic-sign" to "s", "X-Requested-With" to "XMLHttpRequest"))
         transport(Scripted(page), solver, mutableListOf(), webFirst = { true }).execute(request)
