@@ -11,7 +11,10 @@ set -euo pipefail
 recorded="${1:?usage: merge-baseline-profile.sh <recorded-baseline-prof.txt>}"
 target="$(dirname "$0")/../app/src/main/baseline-prof.txt"
 merged="$(mktemp)"
-cat "$recorded" "$target" | tr -d '\r' | awk '
+# Both files go to awk as separate operands rather than through `cat`: a recording that ends
+# without a newline would otherwise run its last rule into the committed profile's first.
+awk '
+    { sub(/\r$/, "") }
     NF == 0 { next }
     {
         match($0, /^[HSP]*/)
@@ -28,6 +31,6 @@ cat "$recorded" "$target" | tr -d '\r' | awk '
             print out rule
         }
     }
-' > "$merged"
+' "$recorded" "$target" > "$merged"
 mv "$merged" "$target"
 echo "merged into $target: $(wc -l < "$target") rules"

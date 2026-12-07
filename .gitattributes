@@ -1,2 +1,5 @@
 # 测试用的页面快照不参与 GitHub 语言统计
 app/src/test/resources/fixtures/** linguist-detectable=false
+
+# 这个脚本要在 Git Bash 里跑，CRLF 会让 bash 报错
+benchmark/*.sh text eol=lf
