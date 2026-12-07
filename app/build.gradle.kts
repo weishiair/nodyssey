@@ -26,6 +26,21 @@ val hasReleaseSigning =
 // The build type remains release, so debug-only tools such as LeakCanary are not packaged.
 val echRelease = providers.gradleProperty("nodyssey.echRelease").orNull == "true"
 
+/*
+ * The identity both development builds install under, `debug` and `devRelease` alike: a package of
+ * its own, so iterating on a phone never replaces the copy that is actually used there, or runs a
+ * migration against its database. The two are signed with different keys, and Android refuses to
+ * replace an APK with one whose signature differs; a separate id is what lets them coexist.
+ *
+ * `.debug` would be the obvious suffix and is taken — `echRelease` above ships the fork under it, so
+ * a debug build there collided with the very install it was meant to sit beside. Safe to suffix
+ * because almost nothing pins the package name: the manifest authorities are `${applicationId}`,
+ * `buildConfig` is off, and AGP derives the instrumentation test id from this value. The exception is
+ * the static shortcuts, whose `targetPackage` is a literal; their copy for this identity, and the
+ * launcher label that tells the two apart on the home screen, are in `src/devIdentity/res`.
+ */
+val devApplicationIdSuffix = ".dev"
+
 // Local JVM tests need the desktop JNI binary, not the Android AAR's copy of the same classes.
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
     exclude(group = "org.conscrypt", module = "conscrypt-android")
@@ -62,6 +77,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = devApplicationIdSuffix
+        }
+
         release {
             // Null without the environment above, which leaves the release APK unsigned — the state
             // this project shipped 1.0.0 and 1.0.1 from. Assigned here rather than in
@@ -97,6 +116,28 @@ android {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a")
             }
         }
+
+        /*
+         * The release build under the development identity, for what a debug build cannot show on a
+         * phone: scrolling, animation and recomposition only feel like the shipped app with R8,
+         * resource shrinking and a non-debuggable runtime, and `debug` has none of them and carries
+         * LeakCanary besides.
+         *
+         * Created here rather than beside `minified` in `plaza.android.application` so `initWith`
+         * copies this module's `release`, ABI filters included. Debug-signed, so it needs no keystore
+         * and replaces a `debug` install in place; profileable, so Studio's profiler can attach.
+         */
+        create("devRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = devApplicationIdSuffix
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            isProfileable = true
+        }
+    }
+
+    listOf("debug", "devRelease").forEach {
+        sourceSets[it].res.directories.add(file("src/devIdentity/res").path)
     }
 
     // Room's schema JSON moved to `:shared` with the `@Database` class in step A6, and

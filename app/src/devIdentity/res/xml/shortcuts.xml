@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The debug build's copy of src/main/res/xml/shortcuts.xml, differing only in `targetPackage`:
-  a static shortcut names its package literally, and this build's applicationId ends in `.debug`.
+  The development builds' copy of src/main/res/xml/shortcuts.xml, differing only in `targetPackage`:
+  a static shortcut names its package literally, and `debug` and `devRelease` install under
+  `io.github.nodyssey.dev` (`devApplicationIdSuffix` in app/build.gradle.kts).
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
@@ -13,7 +14,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="io.github.nodyssey.MainActivity"
-            android:targetPackage="io.github.nodyssey.debug">
+            android:targetPackage="io.github.nodyssey.dev">
             <extra
                 android:name="io.github.nodyssey.SHORTCUT"
                 android:value="search" />
@@ -28,7 +29,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="io.github.nodyssey.MainActivity"
-            android:targetPackage="io.github.nodyssey.debug">
+            android:targetPackage="io.github.nodyssey.dev">
             <extra
                 android:name="io.github.nodyssey.SHORTCUT"
                 android:value="compose" />
@@ -43,7 +44,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="io.github.nodyssey.MainActivity"
-            android:targetPackage="io.github.nodyssey.debug">
+            android:targetPackage="io.github.nodyssey.dev">
             <extra
                 android:name="io.github.nodyssey.OPEN_TAB"
                 android:value="notifications" />
@@ -58,7 +59,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="io.github.nodyssey.MainActivity"
-            android:targetPackage="io.github.nodyssey.debug">
+            android:targetPackage="io.github.nodyssey.dev">
             <extra
                 android:name="io.github.nodyssey.SHORTCUT"
                 android:value="sign_in_random" />
@@ -73,7 +74,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="io.github.nodyssey.MainActivity"
-            android:targetPackage="io.github.nodyssey.debug">
+            android:targetPackage="io.github.nodyssey.dev">
             <extra
                 android:name="io.github.nodyssey.SHORTCUT"
                 android:value="sign_in_fixed" />
