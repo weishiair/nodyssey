@@ -1,5 +1,30 @@
 # Repository Guidelines
 
+## Workflow at a glance
+
+The rules a change is most often wrong about, kept here because agents load this file truncated.
+The sections they point at — Branching & Commit Workflow, Merge gate, Android packaging
+preferences — have the detail.
+
+1. **Every change reaches `dev` through its own pull request** from a `<type>/<slug>` branch cut
+   from `origin/dev`. There is no local integration branch: do not merge feature branches into a
+   local `dev`, or into a dated batch branch such as `feature/dev-2026-12-05`, to sync later. A local
+   `dev`, if there is one, only ever fast-forwards to `origin/dev`.
+2. **A finished change is pushed and opened as a pull request** unless the user says otherwise, so CI
+   runs while the user checks the change on a phone. It merges only on green CI and the user's
+   go-ahead (Merge gate).
+3. **Iterating on a phone uses the development identity**: `./gradlew :app:installDevRelease` (or
+   `installDebug`) installs `io.github.nodyssey.dev` beside the real app. It takes no version.
+4. **A test version is a build handed to somebody else.** Cut `test/<versionName>` from `origin/dev`,
+   commit only the `gradle.properties` bump, and push the `v<versionName>` tag; `release.yml` signs
+   and publishes the prerelease. Every test build has a tag, and none is built from uncommitted or
+   unpushed code.
+5. **Before the release pull request (`dev` → `main`) merges**, the Apple checks pass on `dev`:
+   `gh workflow run ios-test.yml --repo weishiair/nodyssey --ref dev -f platform=ios -f checks_only=true`.
+   The tag comes after the merge.
+6. Never push to `dev` or `main` directly, never force-push or rewrite a pushed branch, and never
+   commit APKs, IPAs, keystores or credentials.
+
 ## Project Structure & Module Organization
 
 Two application shells over four libraries, plus two modules that exist only to exercise the others:
@@ -108,16 +133,17 @@ Before submitting, run the same gates as `.github/workflows/ci.yml`. After build
 - A request to build an APK means the optimized **Release** APK: R8 and resource shrinking on,
   `arm64-v8a` + `armeabi-v7a`, no LeakCanary. The expected size is about 10–12 MB; do not substitute
   an all-ABI Debug APK unless explicitly requested.
-- Check the published stable version and previous test builds before assigning a version. After
-  stable `1.3.4` (89), `1.3.5-test.1` (91), `1.3.5-test.2` (92), `1.3.5-test.3` (93),
-  `1.3.5-test.4` (94), `1.3.5-test.5` (95), the iOS tests `1.3.5-ios-test.1` (96),
-  `1.3.5-ios-test.2` (97), `1.3.5-ios-test.3` (98) and `1.3.5-ios-test.4` (99) are assigned.
-  Stable `1.3.5` uses 100. The `1.3.6-test.1` through `1.3.6-test.10` snapshots use 101–110;
-  `1.3.6-ios-test.1` and `1.3.6-ios-test.2` use 111 and 112. Stable `1.3.6` uses 113;
-  `1.3.7-test.1` uses 114. Stable `1.3.10` uses 148; `1.3.11-ios-test.7` uses 164 and
-  stable `1.3.11` uses 165; stable `1.3.12` uses 172. Check newer builds before assigning the next
-  code (at least 173).
-  Subsequent tests increment both `-test.N` and Android `versionCode`; never reuse an older code.
+- The next `versionCode` is one above the highest any tag has used. The tags are the record, because
+  every build that leaves the machine has one; this prints the highest:
+
+  ```bash
+  git fetch --tags origin
+  for t in $(git tag -l 'v*'); do git show "$t:gradle.properties" 2>/dev/null; done | sed -n 's/^nodyssey\.versionCode=//p' | sort -n | tail -1
+  ```
+
+  At stable `1.4.1` that is 216. The untagged local test builds from before this rule used codes up
+  to 215, all below it. Subsequent tests increment both `-test.N` and Android `versionCode`; never
+  reuse an older code.
 - Keep the version in `gradle.properties`, name the artifact `nodyssey-v<versionName>.apk`, and
   publish test tags as GitHub prereleases. Legacy `-dev.N` tags remain supported.
 - The fork's normal install identity is `io.github.nodyssey.debug`, selected with
@@ -207,18 +233,23 @@ are disposable.
 
 - `main` is the stable line. Only `dev` merges here, at release time; release tags are cut from it.
   Never put a test version bump on `main`.
-- `dev` is the integration line for the next release. Feature and fix branches merge here, and test
-  snapshots are cut from here. Keep its `gradle.properties` at the last stable version
-  (`1.3.12 / 172` after this release) — the test branch owns the bump.
+- `dev` is the integration line for the next release. Feature and fix branches merge here, each
+  through its own pull request, and test snapshots are cut from here. It exists on GitHub only: a
+  local `dev` is a mirror that fast-forwards to `origin/dev` and is never merged into. Keep its
+  `gradle.properties` at the latest stable version — the release preparation pull request moves it,
+  and the test branch owns any test bump.
 - Feature and fix branches use `<type>/<slug>`, with `type` one of `feature`, `fix`, `ios`,
   `android` or `docs` (for example `feature/original-thread-layout`). One feature per branch; do not
   mix an Android screen change and an iOS fix unless the user asked for a combined build. Legacy
   names such as `ios/port-wa-fixes` and `codex/terminal-reports` stay.
-- Test snapshots use `test/<versionName>` (`test/1.3.5-test.5`). Cut one from `dev` **after** its
-  features are merged — or from a combined commit the user explicitly asked for — change only
-  `gradle.properties` (both `versionCode` and `versionName`), build, tag `v<versionName>` as a
-  GitHub prerelease, and never merge the test branch back. Delete it after publishing if you like;
-  the tag keeps it.
+- Test snapshots use `test/<versionName>` (`test/1.3.5-test.5`) and exist to hand a build to
+  somebody else; your own phone runs `devRelease` instead. Cut one from `origin/dev` **after** its
+  features are merged — or from a combined commit the user explicitly asked for — and commit only
+  `gradle.properties` (both `versionCode` and `versionName`). Tag that commit `v<versionName>` and
+  push the tag: `release.yml` checks the tag against `gradle.properties`, signs with the release key
+  and publishes the prerelease. Build one locally only when CI cannot, and then from the committed,
+  tagged state. Never merge the test branch back, and never use it to integrate features; delete it
+  after publishing if you like — the tag keeps it.
 - Do not commit another branch's or another agent's uncommitted work. Run `git status` first; when
   the tree is mixed, stage explicit paths instead of `git add -A`.
 
@@ -235,7 +266,8 @@ are disposable.
 
 ### Push, merge and pull requests
 
-- Push only when the user asks, or when the task explicitly includes publishing. Never force-push or
+- Push only when the user asks, when the task explicitly includes publishing, or to open the pull
+  request for a finished change (Workflow at a glance, rule 2). Never force-push or
   rewrite a shared branch; never reset, rename or delete a branch without saying where its commits
   went.
 - **Nothing reaches `dev` or `main` by a direct push** — not a one-line fix, not docs, not a CI
@@ -250,6 +282,11 @@ are disposable.
 - Release flow: `feature/*` → `dev` → `test/A` → `test/B` (repeat) → `dev` → `main` → tag. A test
   build that finds a bug gets a `fix/*` branch into `dev`, then the next `test/N`; never patch the
   test branch and merge it back.
+- Before the release pull request merges, dispatch the Apple checks on `dev` and wait for them to
+  pass: `gh workflow run ios-test.yml --repo weishiair/nodyssey --ref dev -f platform=ios -f checks_only=true`
+  runs `:shared:macosArm64Test`, the simulator tests and an iOS compile without building a package.
+  Otherwise the tag's own `ios` job is the first thing to run them, after the Android release is
+  already public: `v1.4.0` and `v1.4.1` were both published with that job failing.
 - A pull request explains the problem and solution, links relevant issues, lists verification
   commands, and includes before/after screenshots for UI changes. Call out schema, dependency-lock,
   session, or scraping-selector changes explicitly.
