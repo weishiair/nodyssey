@@ -1,8 +1,6 @@
 name: Build Android and iOS test apps
 
 on:
-  push:
-    branches: ['test/ios-doh-ech-1.3.4-test.2']
   workflow_dispatch:
     inputs:
       platform:
