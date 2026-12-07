@@ -4,7 +4,7 @@
 
 ## 重新生成 Baseline Profile
 
-`app/src/main/baseline-prof.txt` 是提交进仓库的产物，记录冷启动到首页、滚动前几屏这条路径上实际执行过的方法。装机时 `profileinstaller` 把它编译成 AOT，用户第一次冷启动就不再解释执行这条路径。
+`app/src/main/baseline-prof.txt` 是提交进仓库的产物，记录冷启动到首页、滚动前几屏、再打开一个帖子往下读几屏这条路径上实际执行过的方法。录制时设备要能访问站点：打不开帖子时生成器照样完成，但录到的只有启动和首页。装机时 `profileinstaller` 把它编译成 AOT，用户第一次冷启动就不再解释执行这条路径。
 
 启动路径的形状变了（启动旅程多了屏、换了分页库）才需要重录，小改动不用——profile 是提示清单，略旧的清单仍然覆盖绝大多数正确的方法。重录步骤：
 
@@ -13,7 +13,7 @@
    ```bash
    ./gradlew :benchmark:connectedNonMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.nodyssey.benchmark.StartupProfileGenerator
    ```
-3. 把 `benchmark/build/outputs/connected_android_test_additional_output/` 下拉回的 `*-baseline-prof.txt` 覆盖到 `app/src/main/baseline-prof.txt`，review diff 后提交。
+3. 把 `benchmark/build/outputs/connected_android_test_additional_output/` 下拉回的 `*-baseline-prof.txt` **合并**进 `app/src/main/baseline-prof.txt`，不要直接覆盖：`bash benchmark/merge-baseline-profile.sh <拉回的文件>`。一次录制只覆盖一种环境（例如默认预设主题走不到自定义主题色的配色代码），覆盖会丢掉这次没录到、但真实设备会走的规则，即使录制本身成功退出。合并后 review diff 再提交。
 
 ## 冷启动基准
 
