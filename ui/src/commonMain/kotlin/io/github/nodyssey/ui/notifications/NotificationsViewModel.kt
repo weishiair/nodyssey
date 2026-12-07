@@ -59,26 +59,37 @@ class NotificationsViewModel(
     private val openedInteractionVersions = mutableMapOf<String, Long>()
 
     init {
+        var activeFingerprint: Int? = null
         session.state
             .distinctUntilChangedBy { it.generation }
             .onEach { value ->
-                if (!value.isSignedIn) {
+                val switchedAccount = activeFingerprint != null && value.fingerprint != activeFingerprint
+                activeFingerprint = if (value.isSignedIn) value.fingerprint else null
+                // Signing out or switching directly to another account must empty badges and
+                // conversation read watermarks at the repository too, while keeping them intact
+                // across same-account cookie updates such as `cf_clearance`.
+                repository.reconcileSession(value.isSignedIn, value.fingerprint)
+                if (!value.isSignedIn || switchedAccount) {
                     loadJob?.cancel()
                     pickerJob?.cancel()
+                    rawItems = emptyList()
+                    rawItemsVersion = 0L
+                    rawConversations = emptyList()
+                    rawConversationsVersion = 0L
+                    interactionMutationVersion = 0L
+                    allInteractionsReadVersion = 0L
+                    openedInteractionVersions.clear()
+                    _uiState.update {
+                        if (value.isSignedIn) {
+                            NotificationsUiState(isSignedIn = true, selectedTab = it.selectedTab)
+                        } else {
+                            NotificationsUiState()
+                        }
+                    }
+                } else {
+                    _uiState.update { it.copy(isSignedIn = true) }
                 }
-                rawItems = emptyList()
-                rawItemsVersion = 0L
-                rawConversations = emptyList()
-                rawConversationsVersion = 0L
-                interactionMutationVersion = 0L
-                allInteractionsReadVersion = 0L
-                openedInteractionVersions.clear()
-                _uiState.update {
-                    if (value.isSignedIn) it.copy(isSignedIn = true) else NotificationsUiState()
-                }
-                // Signing out has to empty the badge at the source too, or the counts the previous
-                // account was carrying stay in the repository waiting to be re-emitted.
-                if (value.isSignedIn) refresh() else repository.clearCounts()
+                if (value.isSignedIn) refresh()
             }.launchIn(viewModelScope)
         // The badges are the repository's, not this screen's: a conversation read on board 7f has to
         // move them too, and that happens while this view model is doing nothing at all.
@@ -246,26 +257,30 @@ class NotificationsViewModel(
             }
         }
         viewModelScope.launch {
-            runCatchingExceptCancellation {
-                if (tab == NotificationTab.MESSAGES) {
-                    messages.markAllRead()
-                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
-                        repository.confirmMarkAllMessagesRead()
-                        repository.refreshCounts()
-                    }
-                } else {
-                    // Both endpoints: the site has no "all groups" call, and the list on screen is
-                    // the two of them.
-                    tab.categories.forEach { repository.markAllRead(it) }
-                }
-            }.onFailure {
+            if (tab == NotificationTab.MESSAGES) {
+                val writeResult = runCatchingExceptCancellation { messages.markAllRead() }
                 if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
-                    if (tab == NotificationTab.MESSAGES) {
-                        repository.failMarkAllMessagesRead()
-                    } else {
+                    writeResult
+                        .onSuccess {
+                            repository.confirmMarkAllMessagesRead()
+                            // A failing follow-up count read must not roll back a write that
+                            // already succeeded server-side.
+                            runCatchingExceptCancellation { repository.refreshCounts() }
+                        }.onFailure {
+                            repository.failMarkAllMessagesRead()
+                            refresh()
+                        }
+                }
+            } else {
+                // Both endpoints: the site has no "all groups" call, and the list on screen is
+                // the two of them.
+                runCatchingExceptCancellation {
+                    tab.categories.forEach { repository.markAllRead(it) }
+                }.onFailure {
+                    if (session.state.value.isSignedIn && session.state.value.fingerprint == account.fingerprint) {
                         allInteractionsReadVersion = 0L
+                        refresh()
                     }
-                    refresh()
                 }
             }
         }

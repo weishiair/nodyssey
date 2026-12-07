@@ -334,20 +334,135 @@ class NotificationRepositoryTest {
             repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 10L)
             assertEquals(1, repository.counts.value.messages)
 
-            val deducted = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 10L)
-            assertEquals(1, deducted)
+            val callId = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 10L)
+            assertTrue(callId > 0L)
             // One other conversation is still unread, so the badge must stay at 1.
             assertEquals(1, repository.counts.value.messages)
 
             // Failing the server write restores the deducted count.
-            repository.failConversationRead(uid = 5230L, deducted = deducted)
+            repository.failConversationRead(uid = 5230L, callId = callId)
             assertEquals(2, repository.counts.value.messages)
 
             // A single conversation with multiple unread messages deducts only the remaining delta.
             repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 20L)
             assertEquals(1, repository.counts.value.messages)
-            val multiDeducted = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 2, lastMessageId = 20L)
-            assertEquals(2, multiDeducted)
+            val multiCallId = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 2, lastMessageId = 20L)
+            assertTrue(multiCallId > callId)
+            assertEquals(0, repository.counts.value.messages)
+        }
+
+    @Test
+    fun `refreshCounts during an in-flight read keeps the badge deducted and failure does not double-add`() =
+        runTest {
+            val source = FakeJsonSource(mapOf(UNREAD_COUNT to """{"message":2}"""))
+            val repository = NotificationRepository(source)
+            repository.refreshCounts()
+            assertEquals(2, repository.counts.value.messages)
+
+            val callId = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 100L)
+            assertEquals(1, repository.counts.value.messages)
+
+            // A count refresh runs before POST markViewed completes and still sees 2 on the server.
+            repository.refreshCounts()
+            assertEquals(1, repository.counts.value.messages)
+
+            // Failing the write restores the exact baseline (2), never double-adding to 3.
+            repository.failConversationRead(uid = 5230L, callId = callId)
+            assertEquals(2, repository.counts.value.messages)
+
+            // Same guarantee for mark-all: mid-flight refresh keeps 0, failure restores 2 (not 4).
+            repository.beginMarkAllMessagesRead()
+            assertEquals(0, repository.counts.value.messages)
+            repository.refreshCounts()
+            assertEquals(0, repository.counts.value.messages)
+            repository.failMarkAllMessagesRead()
+            assertEquals(2, repository.counts.value.messages)
+        }
+
+    @Test
+    fun `when two markRead calls overlap for one conversation a failed message is not confirmed read`() {
+        val repository = NotificationRepository(FakeJsonSource(emptyMap()))
+        val msg100 =
+            MessageConversation(
+                uid = 5230L,
+                userName = "nssk",
+                avatarUrl = null,
+                snippet = emptyList(),
+                isSnippetMine = false,
+                updatedAtMillis = 1_000L,
+                updatedAtText = null,
+                unreadCount = 1,
+                isSystem = false,
+                latestMessageId = 100L,
+            )
+        val msg101 = msg100.copy(latestMessageId = 101L, updatedAtMillis = 2_000L)
+
+        // Newer call (101) fails while older call (100) succeeds afterwards.
+        val call100 = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 100L, lastTimestampMillis = 1_000L)
+        val call101 = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 101L, lastTimestampMillis = 2_000L)
+        repository.failConversationRead(uid = 5230L, callId = call101)
+        // Even while call100 is still in flight, failed message 101 must not stay suppressed.
+        assertEquals(
+            1,
+            repository.conversationReads.value.reconcile(listOf(msg101), repository.conversationReads.value.version).single().unreadCount,
+        )
+        repository.confirmConversationRead(uid = 5230L, lastMessageId = 100L, lastTimestampMillis = 1_000L, callId = call100)
+        assertEquals(
+            1,
+            repository.conversationReads.value.reconcile(listOf(msg101), repository.conversationReads.value.version).single().unreadCount,
+        )
+
+        // Reverse order: older call (100) fails while newer call (101) succeeds afterwards.
+        val second100 = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 100L, lastTimestampMillis = 1_000L)
+        val second101 = repository.beginConversationMarkRead(uid = 5230L, unreadCount = 1, lastMessageId = 101L, lastTimestampMillis = 2_000L)
+        repository.failConversationRead(uid = 5230L, callId = second100)
+        repository.confirmConversationRead(uid = 5230L, lastMessageId = 101L, lastTimestampMillis = 2_000L, callId = second101)
+        assertEquals(
+            1,
+            repository.conversationReads.value.reconcile(listOf(msg101), repository.conversationReads.value.version).single().unreadCount,
+        )
+    }
+
+    @Test
+    fun `reading a private message while interactions load does not discard interaction overlap`() =
+        runTest {
+            val interactionsGate = CompletableDeferred<Unit>()
+            val source =
+                object : JsonApi {
+                    override suspend fun getJson(path: String, referer: String): String =
+                        when (path) {
+                            UNREAD_COUNT -> """{"reply":1,"atMe":1,"message":1}"""
+
+                            REPLY_LIST -> {
+                                interactionsGate.await()
+                                """{"replyList":[{"id":7,"comment_id":42,"post_id":1,"floor_id":3,"viewed":0}]}"""
+                            }
+
+                            AT_LIST ->
+                                """{"atList":[{"id":1,"comment_id":42,"post_id":1,"viewed":0}]}"""
+
+                            else -> error("Unexpected path $path")
+                        }
+
+                    override suspend fun postJson(path: String, body: String, referer: String): String =
+                        """{"success":true}"""
+                }
+            val repository = NotificationRepository(source)
+            repository.refreshCounts()
+            assertEquals(2, repository.counts.value.interactions)
+
+            val interactionsLoad = async { repository.interactions() }
+            runCurrent()
+
+            // Opening a private message must not cause the in-flight interactions load to drop overlap.
+            repository.beginConversationRead(uid = 5230L, optimisticCount = 1, lastMessageId = 100L)
+            assertEquals(0, repository.counts.value.messages)
+
+            interactionsGate.complete(Unit)
+            interactionsLoad.await()
+
+            assertEquals(1, repository.counts.value.overlap)
+            assertEquals(1, repository.counts.value.interactions)
             assertEquals(0, repository.counts.value.messages)
         }
 

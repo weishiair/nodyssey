@@ -161,6 +161,7 @@ class MessageThreadViewModel(
                     val resumePolling = pollJob?.isActive == true
                     stopPolling()
                     activeFingerprint = account.fingerprint
+                    notifications.reconcileSession(account.isSignedIn, account.fingerprint)
                     hasLoadedHistory = false
                     inFlightReadIds.clear()
                     historyRevision++
@@ -454,13 +455,21 @@ class MessageThreadViewModel(
         }
         val sessionAtStart = session.state.value
         if (!sessionAtStart.isSignedIn) return
+        val toMarkSet = toMark.toSet()
+        val callLastMessageId = toMark.maxOrNull() ?: latestMessageId
+        val callLastTimestampMillis =
+            thread.messages
+                .filter { it.id.toLongOrNull() in toMarkSet }
+                .mapNotNull { it.sentAtMillis }
+                .maxOrNull()
+                ?: latestTimestampMillis
         inFlightReadIds += toMark
-        val deducted =
+        val callId =
             notifications.beginConversationMarkRead(
                 uid = uid,
                 unreadCount = toMark.size,
-                lastMessageId = latestMessageId,
-                lastTimestampMillis = latestTimestampMillis,
+                lastMessageId = callLastMessageId,
+                lastTimestampMillis = callLastTimestampMillis,
             )
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
@@ -471,20 +480,19 @@ class MessageThreadViewModel(
                         if (session.state.value.isSignedIn && session.state.value.fingerprint == sessionAtStart.fingerprint) {
                             notifications.confirmConversationRead(
                                 uid = uid,
-                                lastMessageId = latestMessageId,
-                                lastTimestampMillis = latestTimestampMillis,
-                                fromPendingCall = true,
-                                deducted = deducted,
+                                lastMessageId = callLastMessageId,
+                                lastTimestampMillis = callLastTimestampMillis,
+                                callId = callId,
                             )
                             runCatchingExceptCancellation { notifications.refreshCounts() }
                         }
                     }.onFailure {
                         if (session.state.value.isSignedIn && session.state.value.fingerprint == sessionAtStart.fingerprint) {
-                            notifications.failConversationRead(uid, deducted)
+                            notifications.failConversationRead(uid, callId)
                         }
                     }
                 } finally {
-                    inFlightReadIds -= toMark.toSet()
+                    inFlightReadIds -= toMarkSet
                 }
             }
         }

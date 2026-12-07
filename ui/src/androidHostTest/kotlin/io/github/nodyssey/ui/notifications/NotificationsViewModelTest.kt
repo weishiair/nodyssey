@@ -339,6 +339,91 @@ class NotificationsViewModelTest {
             assertFalse(viewModel.uiState.value.items.single().isUnread)
         }
 
+    @Test
+    fun `switching directly to another account clears the previous account's message read marks`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            // Account A reads conversation 7 (e.g. 系统通知) up to message id 100.
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Direct switch to Account B without an intermediate signed-out emission: Account B's
+            // own unread conversation 7 with id <= 100 must NOT be suppressed by Account A's mark.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+
+            // Same guarantee when a new ViewModel is constructed over the shared repository after a
+            // direct switch to Account C (the AccountBoundary / NativeShell path).
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-c")
+            session.sync()
+            val recreated =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, recreated.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `a failed count refresh after markAllRead succeeds does not restore old red badges`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":2,"message":3}""")
+            val viewModel = viewModel(api, messages = FakeMessages(unreadCount = 1, latestMessageId = 100L))
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // messages.markAllRead() succeeds, but the follow-up unread-count GET fails.
+            api.countsError = SiteException(SiteError.Network)
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertFalse(viewModel.uiState.value.hasUnread)
+
+            // Same guarantee for 互动 全部已读: post succeeds, trailing unread-count GET fails.
+            api.countsError = null
+            viewModel.selectTab(NotificationTab.INTERACTIONS)
+            advanceUntilIdle()
+            api.countsError = SiteException(SiteError.Network)
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.interactions)
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+            assertFalse(viewModel.uiState.value.hasUnread)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
@@ -421,6 +506,7 @@ private class FakeApi(
 ) : JsonApi {
     var mentionUnread = true
     var countsGate: CompletableDeferred<Unit>? = null
+    var countsError: Throwable? = null
     var interactionsGate: CompletableDeferred<Unit>? = null
     val postedPaths = mutableListOf<String>()
     val postedBodies = mutableListOf<String>()
@@ -429,6 +515,7 @@ private class FakeApi(
         when {
             path.startsWith("/api/notification/unread-count") -> {
                 countsGate?.await()
+                countsError?.let { throw it }
                 counts
             }
 
