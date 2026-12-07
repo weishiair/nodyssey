@@ -93,6 +93,7 @@ import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
@@ -1070,6 +1071,10 @@ private fun BoardFeed(
                     items(
                         count = posts.itemCount,
                         key = posts.itemKey { it.summary.postId },
+                        // A pinned row is one line and an ordinary one a card: kept apart so the
+                        // list reuses each for its own kind and times their prefetch separately.
+                        // Placeholders get Paging's own type.
+                        contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
                     ) { index ->
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
@@ -1086,7 +1091,7 @@ private fun BoardFeed(
                         }
                     }
                     if (appendState is LoadState.Loading) {
-                        item(key = "append-spinner") { AppendSpinner() }
+                        item(key = "append-spinner", contentType = "append-spinner") { AppendSpinner() }
                     }
                 }
             }

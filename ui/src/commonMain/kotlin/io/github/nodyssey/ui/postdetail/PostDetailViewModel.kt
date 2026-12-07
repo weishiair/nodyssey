@@ -108,11 +108,12 @@ class PostDetailViewModel(
         )
     private val _uiState = MutableStateFlow(sourceState.value)
     val uiState: StateFlow<PostDetailUiState> = _uiState.asStateFlow()
+    private val readingViews = ReadingViewCache()
 
     /** Publish the filtered projection in the same turn as flags, without another content store. */
     private inline fun updateState(transform: (PostDetailUiState) -> PostDetailUiState) {
         sourceState.update(transform)
-        _uiState.value = sourceState.value.readingView()
+        _uiState.value = readingViews.viewOf(sourceState.value)
     }
 
     private var loadJob: Job? = null
@@ -1228,6 +1229,71 @@ internal fun PostDetailUiState.readingView(): PostDetailUiState {
         lastFloor = copy(onlyAuthor = false).readerLastFloor(),
     )
 }
+
+/**
+ * [readingView], kept across the updates that leave what it reads alone.
+ *
+ * Nearly every update flips a flag — a reaction in flight, one author's level arriving — and leaves
+ * the floors where they were, yet each one used to sort the whole loaded thread again on the main
+ * thread and hand the screen a new copy of a list that had not changed. [ReadingViewInputs] names
+ * every field [readingView] reads and [withReadingFieldsOf] every field it writes: a change to that
+ * function has to change both, or a flag update would carry an order from before it.
+ */
+internal class ReadingViewCache {
+    private var inputs: ReadingViewInputs? = null
+    private var view: PostDetailUiState? = null
+
+    fun viewOf(source: PostDetailUiState): PostDetailUiState {
+        val key = ReadingViewInputs(source)
+        val cached = view
+        if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
+        return source.readingView().also {
+            inputs = key
+            view = it
+        }
+    }
+}
+
+private data class ReadingViewInputs(
+    val comments: List<PostContent>,
+    val commentPages: List<Int>,
+    val commentSourcePages: List<Int>,
+    val firstLoadedPage: Int,
+    val lastLoadedPage: Int,
+    val totalPages: Int,
+    val hasNextPage: Boolean,
+    val replyCount: Int?,
+    val lastFloor: Int?,
+    val onlyAuthor: Boolean,
+    val authorUid: Long?,
+) {
+    constructor(state: PostDetailUiState) : this(
+        comments = state.comments,
+        commentPages = state.commentPages,
+        commentSourcePages = state.commentSourcePages,
+        firstLoadedPage = state.firstLoadedPage,
+        lastLoadedPage = state.lastLoadedPage,
+        totalPages = state.totalPages,
+        hasNextPage = state.hasNextPage,
+        replyCount = state.replyCount,
+        lastFloor = state.lastFloor,
+        onlyAuthor = state.onlyAuthor,
+        authorUid = state.body?.authorUid,
+    )
+}
+
+private fun PostDetailUiState.withReadingFieldsOf(view: PostDetailUiState): PostDetailUiState =
+    copy(
+        comments = view.comments,
+        commentPages = view.commentPages,
+        commentSourcePages = view.commentSourcePages,
+        firstLoadedPage = view.firstLoadedPage,
+        lastLoadedPage = view.lastLoadedPage,
+        totalPages = view.totalPages,
+        hasNextPage = view.hasNextPage,
+        replyCount = view.replyCount,
+        lastFloor = view.lastFloor,
+    )
 
 enum class TrackMessage { TRACKED, FULL }
 
