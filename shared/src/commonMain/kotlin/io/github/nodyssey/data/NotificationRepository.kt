@@ -256,6 +256,10 @@ internal data class PendingMarkCall(
     val messageIds: Set<Long>,
     val lastMessageId: Long?,
     val lastTimestampMillis: Long?,
+    /** Read-snapshot version when this call started; tells whether a later mark-all covered it. */
+    val createdVersion: Long = 0L,
+    /** False once a later confirmed mark-all already zeroed this call's messages out of `baseCounts`. */
+    val deductsFromBaseline: Boolean = true,
 ) {
     val count: Int get() = messageIds.size
 }
@@ -266,17 +270,24 @@ internal data class ConversationReadMark(
     val openedCount: Int = 0,
     val openedMessageId: Long? = null,
     val openedTimestampMillis: Long? = null,
+    val openedVersion: Long = 0L,
     /** Currently in-flight `POST markViewed` calls for this conversation, each with its own watermark. */
     val pendingCalls: List<PendingMarkCall> = emptyList(),
     /** Highest message id/timestamp confirmed read server-side (never populated by failed calls). */
     val confirmedMessageId: Long? = null,
     val confirmedTimestampMillis: Long? = null,
-    /** True if a sibling call failed while another call remained in flight. */
-    val hasFailedAttempt: Boolean = false,
+    /** Read-snapshot version of the latest failed sibling attempt, or 0 if none failed. */
+    val failedAttemptVersion: Long = 0L,
 ) {
+    val hasFailedAttempt: Boolean get() = failedAttemptVersion > 0L
+
     val isInFlight: Boolean get() = openedCount > 0 || pendingCalls.isNotEmpty()
 
-    val activeDeduction: Int get() = openedCount + pendingCalls.sumOf(PendingMarkCall::count)
+    val hasBaselineDeduction: Boolean
+        get() = openedCount > 0 || pendingCalls.any(PendingMarkCall::deductsFromBaseline)
+
+    val activeDeduction: Int
+        get() = openedCount + pendingCalls.sumOf { if (it.deductsFromBaseline) it.count else 0 }
 
     val effectiveMessageId: Long?
         get() =
@@ -312,6 +323,10 @@ class NotificationRepository(
         val appliedInteractionsRefreshId: Long = 0L,
         val appliedMessagesRefreshId: Long = 0L,
         val nextMarkCallId: Long = 0L,
+        /** Monotonic id of the currently in-flight `markAllMessagesRead`, or null when idle. */
+        val activeMarkAllCallId: Long? = null,
+        /** Read-snapshot version when the active `markAllMessagesRead` began. */
+        val markAllStartedVersion: Long = 0L,
         /** Highest confirmed `allMessagesReadVersion`, restored if a later mark-all fails. */
         val confirmedAllMessagesReadVersion: Long = 0L,
         /** Message ids already confirmed read server-side in this session, preventing stale re-deductions. */
@@ -319,7 +334,9 @@ class NotificationRepository(
         val readSnapshot: ConversationReadSnapshot = ConversationReadSnapshot(),
     ) {
         val hasInFlightMessageReads: Boolean
-            get() = readSnapshot.markAllMessagesInFlight || readSnapshot.marks.values.any(ConversationReadMark::isInFlight)
+            get() =
+                readSnapshot.markAllMessagesInFlight ||
+                    readSnapshot.marks.values.any(ConversationReadMark::hasBaselineDeduction)
 
         /** Effective counts shown by the app after applying active in-flight private-message deductions. */
         val counts: NotificationCounts
@@ -433,6 +450,8 @@ class NotificationRepository(
                 sessionAccountFingerprint = null,
                 interactionsMutationVersion = current.interactionsMutationVersion + 1,
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                activeMarkAllCallId = null,
+                markAllStartedVersion = 0L,
                 confirmedAllMessagesReadVersion = 0L,
                 confirmedMessageIdsByUid = emptyMap(),
                 readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
@@ -457,6 +476,8 @@ class NotificationRepository(
                         sessionAccountFingerprint = null,
                         interactionsMutationVersion = current.interactionsMutationVersion + 1,
                         messagesMutationVersion = current.messagesMutationVersion + 1,
+                        activeMarkAllCallId = null,
+                        markAllStartedVersion = 0L,
                         confirmedAllMessagesReadVersion = 0L,
                         confirmedMessageIdsByUid = emptyMap(),
                         readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
@@ -470,6 +491,8 @@ class NotificationRepository(
                         sessionAccountFingerprint = accountFingerprint,
                         interactionsMutationVersion = current.interactionsMutationVersion + 1,
                         messagesMutationVersion = current.messagesMutationVersion + 1,
+                        activeMarkAllCallId = null,
+                        markAllStartedVersion = 0L,
                         confirmedAllMessagesReadVersion = 0L,
                         confirmedMessageIdsByUid = emptyMap(),
                         readSnapshot = ConversationReadSnapshot(version = nextReadVersion),
@@ -537,6 +560,7 @@ class NotificationRepository(
                     openedCount = optimisticCount,
                     openedMessageId = lastMessageId,
                     openedTimestampMillis = lastTimestampMillis,
+                    openedVersion = nextReadVersion,
                     confirmedMessageId = existing?.confirmedMessageId,
                     confirmedTimestampMillis = existing?.confirmedTimestampMillis,
                 )
@@ -654,6 +678,7 @@ class NotificationRepository(
                     messageIds = filtered.toSet(),
                     lastMessageId = callLastMessageId,
                     lastTimestampMillis = callLastTimestampMillis,
+                    createdVersion = nextReadVersion,
                 )
             val nextMark =
                 ConversationReadMark(
@@ -661,10 +686,11 @@ class NotificationRepository(
                     openedCount = 0,
                     openedMessageId = null,
                     openedTimestampMillis = null,
+                    openedVersion = 0L,
                     pendingCalls = existing?.pendingCalls.orEmpty() + nextCall,
                     confirmedMessageId = existing?.confirmedMessageId,
                     confirmedTimestampMillis = existing?.confirmedTimestampMillis,
-                    hasFailedAttempt = existing?.hasFailedAttempt ?: false,
+                    failedAttemptVersion = existing?.failedAttemptVersion ?: 0L,
                 )
             current.copy(
                 messagesMutationVersion = current.messagesMutationVersion + 1,
@@ -702,7 +728,12 @@ class NotificationRepository(
                     ?: return@updateState current
                 val remainingCalls = existing.pendingCalls.filterNot { it.id == callId }
                 val nextReadVersion = current.readSnapshot.version + 1
-                val nextBaseMessages = (current.baseCounts.messages - finished.count).coerceAtLeast(0)
+                val nextBaseMessages =
+                    if (finished.deductsFromBaseline) {
+                        (current.baseCounts.messages - finished.count).coerceAtLeast(0)
+                    } else {
+                        current.baseCounts.messages
+                    }
                 val nextConfirmedIds = current.confirmedMessageIdsByUid[uid].orEmpty() + finished.messageIds
                 val nextMarks =
                     if (remainingCalls.isEmpty() && existing.hasFailedAttempt) {
@@ -731,6 +762,7 @@ class NotificationRepository(
                                 openedCount = 0,
                                 openedMessageId = null,
                                 openedTimestampMillis = null,
+                                openedVersion = 0L,
                                 pendingCalls = remainingCalls,
                                 confirmedMessageId = mergedMessageId,
                                 confirmedTimestampMillis = mergedTimestamp,
@@ -739,7 +771,12 @@ class NotificationRepository(
                     }
                 current.copy(
                     baseCounts = current.baseCounts.copy(messages = nextBaseMessages),
-                    messagesMutationVersion = current.messagesMutationVersion + 1,
+                    messagesMutationVersion =
+                    if (finished.deductsFromBaseline) {
+                        current.messagesMutationVersion + 1
+                    } else {
+                        current.messagesMutationVersion
+                    },
                     confirmedMessageIdsByUid = current.confirmedMessageIdsByUid + (uid to nextConfirmedIds),
                     readSnapshot =
                     ConversationReadSnapshot(
@@ -798,25 +835,47 @@ class NotificationRepository(
     ) {
         updateState { current ->
             val existing = current.readSnapshot.marks[uid]
-            if (existing == null || existing.pendingCalls.none { it.id == callId }) {
-                return@updateState current
-            }
+            val failed = existing?.pendingCalls?.firstOrNull { it.id == callId }
+                ?: return@updateState current
             val remainingCalls = existing.pendingCalls.filterNot { it.id == callId }
             val nextReadVersion = current.readSnapshot.version + 1
-            val nextMarks =
-                if (remainingCalls.isNotEmpty()) {
-                    current.readSnapshot.marks + (
-                        uid to existing.copy(
-                            version = nextReadVersion,
-                            pendingCalls = remainingCalls,
-                            hasFailedAttempt = true,
-                        )
-                        )
+            val nextFailedVersion =
+                if (failed.deductsFromBaseline) {
+                    nextReadVersion
                 } else {
-                    current.readSnapshot.marks - uid
+                    existing.failedAttemptVersion
+                }
+            val nextMarks =
+                when {
+                    remainingCalls.isNotEmpty() ->
+                        current.readSnapshot.marks + (
+                            uid to existing.copy(
+                                version = nextReadVersion,
+                                pendingCalls = remainingCalls,
+                                failedAttemptVersion = nextFailedVersion,
+                            )
+                            )
+
+                    nextFailedVersion > 0L -> current.readSnapshot.marks - uid
+
+                    existing.confirmedMessageId != null || existing.confirmedTimestampMillis != null ->
+                        current.readSnapshot.marks + (
+                            uid to ConversationReadMark(
+                                version = nextReadVersion,
+                                confirmedMessageId = existing.confirmedMessageId,
+                                confirmedTimestampMillis = existing.confirmedTimestampMillis,
+                            )
+                            )
+
+                    else -> current.readSnapshot.marks - uid
                 }
             current.copy(
-                messagesMutationVersion = current.messagesMutationVersion + 1,
+                messagesMutationVersion =
+                if (failed.deductsFromBaseline) {
+                    current.messagesMutationVersion + 1
+                } else {
+                    current.messagesMutationVersion
+                },
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,
@@ -828,12 +887,22 @@ class NotificationRepository(
         }
     }
 
-    /** Optimistically clears every private-message badge while `message/markViewed?all=true` runs. */
-    fun beginMarkAllMessagesRead() {
+    /**
+     * Optimistically clears every private-message badge while `message/markViewed?all=true` runs.
+     *
+     * Returns a monotonic call id that [confirmMarkAllMessagesRead] and [failMarkAllMessagesRead]
+     * can pass so a cancelled or stale call never mutates a newer session or newer mark-all.
+     */
+    fun beginMarkAllMessagesRead(): Long {
+        var callId = 0L
         updateState { current ->
+            callId = current.nextMarkCallId + 1
             val nextReadVersion = current.readSnapshot.version + 1
             current.copy(
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                nextMarkCallId = callId,
+                activeMarkAllCallId = callId,
+                markAllStartedVersion = nextReadVersion,
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,
@@ -843,33 +912,82 @@ class NotificationRepository(
                 ),
             )
         }
+        return callId
     }
 
-    /** Settles a completed `message/markViewed?all=true` so only fetches started after it can raise badges again. */
-    fun confirmMarkAllMessagesRead() {
+    /**
+     * Settles a completed `message/markViewed?all=true` so only fetches started after it can raise
+     * badges again, while retaining any still-in-flight single-conversation `markViewed` calls.
+     */
+    fun confirmMarkAllMessagesRead(callId: Long? = null) {
         updateState { current ->
+            if (callId != null && current.activeMarkAllCallId != callId) {
+                return@updateState current
+            }
             val nextReadVersion = current.readSnapshot.version + 1
+            val cutoff =
+                if (current.markAllStartedVersion > 0L) {
+                    current.markAllStartedVersion
+                } else {
+                    current.readSnapshot.version
+                }
+            val retainedMarks =
+                buildMap {
+                    current.readSnapshot.marks.forEach { (uid, mark) ->
+                        if (!mark.isInFlight) return@forEach
+                        val retainedCalls =
+                            mark.pendingCalls.map { call ->
+                                if (call.createdVersion <= cutoff) {
+                                    call.copy(deductsFromBaseline = false)
+                                } else {
+                                    call
+                                }
+                            }
+                        val keepOpened = mark.openedCount > 0 && mark.openedVersion > cutoff
+                        if (!keepOpened && retainedCalls.isEmpty()) return@forEach
+                        put(
+                            uid,
+                            mark.copy(
+                                version = nextReadVersion,
+                                openedCount = if (keepOpened) mark.openedCount else 0,
+                                openedMessageId = if (keepOpened) mark.openedMessageId else null,
+                                openedTimestampMillis = if (keepOpened) mark.openedTimestampMillis else null,
+                                openedVersion = if (keepOpened) mark.openedVersion else 0L,
+                                pendingCalls = retainedCalls,
+                                failedAttemptVersion =
+                                if (mark.failedAttemptVersion > cutoff) mark.failedAttemptVersion else 0L,
+                            ),
+                        )
+                    }
+                }
             current.copy(
                 baseCounts = current.baseCounts.copy(messages = 0),
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                activeMarkAllCallId = null,
+                markAllStartedVersion = 0L,
                 confirmedAllMessagesReadVersion = nextReadVersion,
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,
                     allMessagesReadVersion = nextReadVersion,
                     markAllMessagesInFlight = false,
-                    marks = emptyMap(),
+                    marks = retainedMarks,
                 ),
             )
         }
     }
 
-    /** Releases the optimistic mark-all suppression when `message/markViewed?all=true` fails. */
-    fun failMarkAllMessagesRead() {
+    /** Releases the optimistic mark-all suppression when `message/markViewed?all=true` fails or is cancelled. */
+    fun failMarkAllMessagesRead(callId: Long? = null) {
         updateState { current ->
+            if (callId != null && current.activeMarkAllCallId != callId) {
+                return@updateState current
+            }
             val nextReadVersion = current.readSnapshot.version + 1
             current.copy(
                 messagesMutationVersion = current.messagesMutationVersion + 1,
+                activeMarkAllCallId = null,
+                markAllStartedVersion = 0L,
                 readSnapshot =
                 ConversationReadSnapshot(
                     version = nextReadVersion,

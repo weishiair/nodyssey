@@ -555,6 +555,120 @@ class NotificationRepositoryTest {
     }
 
     @Test
+    fun `confirmMarkAllMessagesRead retains still-in-flight single-conversation reads`() =
+        runTest {
+            var countJson = """{"message":1}"""
+            val source =
+                object : JsonApi {
+                    override suspend fun getJson(path: String, referer: String): String = countJson
+
+                    override suspend fun postJson(path: String, body: String, referer: String): String =
+                        """{"success":true}"""
+                }
+            val row200 =
+                MessageConversation(
+                    uid = 7L,
+                    userName = "nssk",
+                    avatarUrl = null,
+                    snippet = emptyList(),
+                    isSnippetMine = false,
+                    updatedAtMillis = 2_000L,
+                    updatedAtText = null,
+                    unreadCount = 1,
+                    isSystem = false,
+                    latestMessageId = 200L,
+                )
+
+            // Part A: a conversation read started after beginMarkAllMessagesRead must stay tracked
+            // across confirmMarkAllMessagesRead (deduped, protected from refresh, and confirmable).
+            val postRepo = NotificationRepository(source)
+            postRepo.refreshCounts()
+            val markAllId = postRepo.beginMarkAllMessagesRead()
+            val postClaim =
+                requireNotNull(
+                    postRepo.beginConversationMarkRead(
+                        uid = 7L,
+                        messageIds = listOf(200L),
+                        lastMessageId = 200L,
+                        lastTimestampMillis = 2_000L,
+                    ),
+                )
+            postRepo.confirmMarkAllMessagesRead(markAllId)
+
+            assertEquals(null, postRepo.beginConversationMarkRead(uid = 7L, messageIds = listOf(200L)))
+            countJson = """{"message":1}"""
+            postRepo.refreshCounts()
+            assertEquals(0, postRepo.counts.value.messages)
+            assertEquals(
+                0,
+                postRepo.conversationReads.value.reconcile(listOf(row200), postRepo.conversationReads.value.version).single().unreadCount,
+            )
+
+            postRepo.confirmConversationRead(
+                uid = 7L,
+                lastMessageId = 200L,
+                lastTimestampMillis = 2_000L,
+                callId = postClaim.callId,
+            )
+            assertEquals(
+                0,
+                postRepo.conversationReads.value.reconcile(listOf(row200), postRepo.conversationReads.value.version).single().unreadCount,
+            )
+            assertEquals(null, postRepo.beginConversationMarkRead(uid = 7L, messageIds = listOf(200L)))
+
+            // Part B: a conversation read started before beginMarkAllMessagesRead stays deduped
+            // while in flight, and confirming it later must not subtract from a newer message's count.
+            countJson = """{"message":2}"""
+            val preRepo = NotificationRepository(source)
+            preRepo.refreshCounts()
+            val preClaim =
+                requireNotNull(
+                    preRepo.beginConversationMarkRead(
+                        uid = 5L,
+                        messageIds = listOf(100L),
+                        lastMessageId = 100L,
+                        lastTimestampMillis = 1_000L,
+                    ),
+                )
+            val preMarkAllId = preRepo.beginMarkAllMessagesRead()
+            preRepo.confirmMarkAllMessagesRead(preMarkAllId)
+
+            assertEquals(null, preRepo.beginConversationMarkRead(uid = 5L, messageIds = listOf(100L)))
+            countJson = """{"message":1}"""
+            preRepo.refreshCounts()
+            assertEquals(1, preRepo.counts.value.messages)
+            preRepo.confirmConversationRead(
+                uid = 5L,
+                lastMessageId = 100L,
+                lastTimestampMillis = 1_000L,
+                callId = preClaim.callId,
+            )
+            assertEquals(1, preRepo.counts.value.messages)
+
+            // Part C: if a post-mark-all single read later fails, its red badge and count recover.
+            val failRepo = NotificationRepository(source)
+            val failMarkAllId = failRepo.beginMarkAllMessagesRead()
+            val failClaim =
+                requireNotNull(
+                    failRepo.beginConversationMarkRead(
+                        uid = 7L,
+                        messageIds = listOf(200L),
+                        lastMessageId = 200L,
+                        lastTimestampMillis = 2_000L,
+                    ),
+                )
+            failRepo.confirmMarkAllMessagesRead(failMarkAllId)
+            failRepo.failConversationRead(uid = 7L, callId = failClaim.callId)
+            assertEquals(
+                1,
+                failRepo.conversationReads.value.reconcile(listOf(row200), failRepo.conversationReads.value.version).single().unreadCount,
+            )
+            countJson = """{"message":1}"""
+            failRepo.refreshCounts()
+            assertEquals(1, failRepo.counts.value.messages)
+        }
+
+    @Test
     fun `reading a private message while interactions load does not discard interaction overlap`() =
         runTest {
             val interactionsGate = CompletableDeferred<Unit>()

@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -454,7 +455,7 @@ class MessageThreadViewModel(
             return
         }
         val sessionAtStart = session.state.value
-        if (!sessionAtStart.isSignedIn) return
+        if (!sessionAtStart.isSignedIn || !viewModelScope.isActive) return
         val messageTimestamps =
             buildMap {
                 thread.messages.forEach { message ->
@@ -474,25 +475,45 @@ class MessageThreadViewModel(
         val callLastMessageId = claim.messageIds.maxOrNull() ?: latestMessageId
         val callLastTimestampMillis =
             claim.messageIds.mapNotNull(messageTimestamps::get).maxOrNull() ?: latestTimestampMillis
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) {
-                runCatchingExceptCancellation {
-                    repository.markRead(claim.messageIds)
-                }.onSuccess {
-                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
-                        notifications.confirmConversationRead(
-                            uid = uid,
-                            lastMessageId = callLastMessageId,
-                            lastTimestampMillis = callLastTimestampMillis,
-                            callId = claim.callId,
-                        )
-                        runCatchingExceptCancellation { notifications.refreshCounts() }
+        var settled = false
+        val job =
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    withContext(NonCancellable) {
+                        runCatchingExceptCancellation {
+                            repository.markRead(claim.messageIds)
+                        }.onSuccess {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
+                                notifications.confirmConversationRead(
+                                    uid = uid,
+                                    lastMessageId = callLastMessageId,
+                                    lastTimestampMillis = callLastTimestampMillis,
+                                    callId = claim.callId,
+                                )
+                                runCatchingExceptCancellation { notifications.refreshCounts() }
+                            } else {
+                                notifications.failConversationRead(uid, claim.callId)
+                            }
+                        }.onFailure {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
+                                notifications.failConversationRead(uid, claim.callId)
+                                runCatchingExceptCancellation { notifications.refreshCounts() }
+                            } else {
+                                notifications.failConversationRead(uid, claim.callId)
+                            }
+                        }
                     }
-                }.onFailure {
-                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
+                } finally {
+                    if (!settled) {
                         notifications.failConversationRead(uid, claim.callId)
                     }
                 }
+            }
+        job.invokeOnCompletion {
+            if (!settled) {
+                notifications.failConversationRead(uid, claim.callId)
             }
         }
     }

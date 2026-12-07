@@ -29,6 +29,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -568,6 +569,33 @@ class MessageThreadViewModelTest {
             assertEquals(listOf(11L), repository.markedRead)
             assertEquals(1, notifications.counts.value.messages)
             store.clear()
+        }
+
+    @Test
+    fun `a cancelled markRead releases its in-flight claim so refresh can restore and retry`() =
+        runTest(dispatcher) {
+            val repository =
+                FakeMessageRepository(
+                    unreadIds = listOf(11L),
+                    markReadError = CancellationException("aborted"),
+                )
+            val counts = FakeCountsApi(unread = """{"message":1}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+
+            val vm = viewModel(repository, notifications)
+            advanceUntilIdle()
+
+            assertEquals(1, notifications.counts.value.messages)
+            assertTrue(repository.markedRead.isEmpty())
+
+            repository.markReadError = null
+            counts.unread = """{"message":0}"""
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(0, notifications.counts.value.messages)
         }
 
     /** 引用. The message waits over the bar as a card (3e) and goes out as a blockquote ahead of the reply. */

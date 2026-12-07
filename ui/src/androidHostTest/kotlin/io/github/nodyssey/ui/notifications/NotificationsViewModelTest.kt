@@ -1,5 +1,9 @@
 package io.github.nodyssey.ui.notifications
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.net.JsonApi
 import io.github.nodyssey.data.MessageConversation
@@ -16,6 +20,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -504,6 +509,79 @@ class NotificationsViewModelTest {
             assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
         }
 
+    @Test
+    fun `cancelling an in-flight markAllRead releases suppression so a same-account refresh restores badges`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val store = ViewModelStore()
+            val first =
+                ViewModelProvider.create(
+                    store,
+                    viewModelFactory {
+                        initializer {
+                            NotificationsViewModel(
+                                repository = repository,
+                                messages = messages,
+                                search = NoSearch,
+                                session = session,
+                                clock = AppClock { 1_785_000_000_000L },
+                            )
+                        }
+                    },
+                )[NotificationsViewModel::class]
+            advanceUntilIdle()
+            first.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, first.uiState.value.counts.messages)
+            assertEquals(1, first.uiState.value.conversations.single().unreadCount)
+
+            // Pause markAllRead in flight, then cancel the ViewModel scope before it settles.
+            messages.markAllGate = CompletableDeferred()
+            first.markAllRead()
+            runCurrent()
+            assertEquals(0, repository.counts.value.messages)
+            assertEquals(0, first.uiState.value.conversations.single().unreadCount)
+
+            store.clear()
+            runCurrent()
+            assertEquals(1, repository.counts.value.messages)
+
+            // Recreating the screen for the same account must recover both counts and row badges.
+            messages.markAllGate = null
+            val recreated =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertTrue(recreated.uiState.value.hasUnread)
+
+            // Same guarantee if messages.markAllRead() itself throws CancellationException while the
+            // ViewModel remains alive.
+            recreated.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            messages.markAllError = CancellationException("aborted")
+            recreated.markAllRead()
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertTrue(recreated.uiState.value.hasUnread)
+
+            messages.markAllError = null
+            recreated.refresh()
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
@@ -530,6 +608,7 @@ private class FakeMessages(
     var updatedAtMillis: Long = 1_785_000_000_000L,
 ) : MessageRepository by NoMessages {
     var conversationsGate: CompletableDeferred<Unit>? = null
+    var markAllGate: CompletableDeferred<Unit>? = null
     var markAllError: Throwable? = null
 
     override suspend fun conversations(): List<MessageConversation> {
@@ -552,6 +631,7 @@ private class FakeMessages(
     }
 
     override suspend fun markAllRead() {
+        markAllGate?.await()
         markAllError?.let { throw it }
     }
 }

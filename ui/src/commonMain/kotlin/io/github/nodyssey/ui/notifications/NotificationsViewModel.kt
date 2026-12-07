@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class NotificationsViewModel(
@@ -230,14 +231,16 @@ class NotificationsViewModel(
     fun markAllRead() {
         val tab = _uiState.value.selectedTab
         val state = _uiState.value
-        if (!state.hasUnread) return
+        if (!state.hasUnread || !viewModelScope.isActive) return
         val account = session.state.value
+        if (!account.isSignedIn) return
         loadJob?.cancel()
         // Only the groups the button belongs to. Zeroing the whole `NotificationCounts` used to wipe
         // every badge, so 全部已读 on 通知 also claimed the unread 私信 had been read.
+        var pendingMarkAllCallId = 0L
         var pendingInteractionsReadVersion = 0L
         if (tab == NotificationTab.MESSAGES) {
-            repository.beginMarkAllMessagesRead()
+            pendingMarkAllCallId = repository.beginMarkAllMessagesRead()
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -261,39 +264,73 @@ class NotificationsViewModel(
                 )
             }
         }
-        viewModelScope.launch {
-            if (tab == NotificationTab.MESSAGES) {
-                val writeResult = runCatchingExceptCancellation { messages.markAllRead() }
-                if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
-                    writeResult
-                        .onSuccess {
-                            repository.confirmMarkAllMessagesRead()
-                            // A failing follow-up count read must not roll back a write that
-                            // already succeeded server-side.
-                            runCatchingExceptCancellation { repository.refreshCounts() }
+        var settled = false
+        val job =
+            viewModelScope.launch {
+                if (tab == NotificationTab.MESSAGES) {
+                    try {
+                        val writeResult = runCatchingExceptCancellation { messages.markAllRead() }
+                        settled = true
+                        if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            writeResult
+                                .onSuccess {
+                                    repository.confirmMarkAllMessagesRead(pendingMarkAllCallId)
+                                    // A failing follow-up count read must not roll back a write that
+                                    // already succeeded server-side.
+                                    runCatchingExceptCancellation { repository.refreshCounts() }
+                                }.onFailure {
+                                    repository.failMarkAllMessagesRead(pendingMarkAllCallId)
+                                    refresh()
+                                }
+                        } else {
+                            repository.failMarkAllMessagesRead(pendingMarkAllCallId)
+                        }
+                    } finally {
+                        if (!settled) {
+                            repository.failMarkAllMessagesRead(pendingMarkAllCallId)
+                        }
+                    }
+                } else {
+                    try {
+                        // Both endpoints: the site has no "all groups" call, and the list on screen is
+                        // the two of them.
+                        runCatchingExceptCancellation {
+                            tab.categories.forEach { repository.markAllRead(it) }
+                        }.onSuccess {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                                confirmedAllInteractionsReadVersion =
+                                    maxOf(confirmedAllInteractionsReadVersion, pendingInteractionsReadVersion)
+                            }
                         }.onFailure {
-                            repository.failMarkAllMessagesRead()
-                            refresh()
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                                if (allInteractionsReadVersion == pendingInteractionsReadVersion) {
+                                    allInteractionsReadVersion = confirmedAllInteractionsReadVersion
+                                }
+                                _uiState.update { it.copy(items = reconcileInteractions(rawItems, rawItemsVersion)) }
+                                refresh()
+                            }
                         }
+                    } finally {
+                        if (!settled && session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            if (allInteractionsReadVersion == pendingInteractionsReadVersion) {
+                                allInteractionsReadVersion = confirmedAllInteractionsReadVersion
+                            }
+                            _uiState.update { it.copy(items = reconcileInteractions(rawItems, rawItemsVersion)) }
+                        }
+                    }
                 }
-            } else {
-                // Both endpoints: the site has no "all groups" call, and the list on screen is
-                // the two of them.
-                runCatchingExceptCancellation {
-                    tab.categories.forEach { repository.markAllRead(it) }
-                }.onSuccess {
-                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
-                        confirmedAllInteractionsReadVersion =
-                            maxOf(confirmedAllInteractionsReadVersion, pendingInteractionsReadVersion)
+            }
+        job.invokeOnCompletion {
+            if (!settled) {
+                if (tab == NotificationTab.MESSAGES) {
+                    repository.failMarkAllMessagesRead(pendingMarkAllCallId)
+                } else if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                    if (allInteractionsReadVersion == pendingInteractionsReadVersion) {
+                        allInteractionsReadVersion = confirmedAllInteractionsReadVersion
                     }
-                }.onFailure {
-                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
-                        if (allInteractionsReadVersion == pendingInteractionsReadVersion) {
-                            allInteractionsReadVersion = confirmedAllInteractionsReadVersion
-                        }
-                        _uiState.update { it.copy(items = reconcileInteractions(rawItems, rawItemsVersion)) }
-                        refresh()
-                    }
+                    _uiState.update { it.copy(items = reconcileInteractions(rawItems, rawItemsVersion)) }
                 }
             }
         }
@@ -308,7 +345,7 @@ class NotificationsViewModel(
      */
     fun markOpened(id: String) {
         val item = _uiState.value.items.firstOrNull { it.id == id } ?: return
-        if (!item.isUnread) return
+        if (!item.isUnread || !viewModelScope.isActive) return
         interactionMutationVersion++
         openedInteractionVersions[id] = interactionMutationVersion
         _uiState.update { state ->
@@ -316,17 +353,36 @@ class NotificationsViewModel(
         }
         val account = session.state.value
         val openedVersion = interactionMutationVersion
-        viewModelScope.launch {
-            // Every group the row arrived in, not just the one whose sentence it is showing: a
-            // folded row is two unread rows on the server.
-            runCatchingExceptCancellation { repository.markViewed(item.sources) }
-                .onFailure {
-                    if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+        var settled = false
+        val job =
+            viewModelScope.launch {
+                try {
+                    // Every group the row arrived in, not just the one whose sentence it is showing: a
+                    // folded row is two unread rows on the server.
+                    runCatchingExceptCancellation { repository.markViewed(item.sources) }
+                        .onSuccess { settled = true }
+                        .onFailure {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                                if (openedInteractionVersions[id] == openedVersion) {
+                                    openedInteractionVersions.remove(id)
+                                }
+                            }
+                        }
+                } finally {
+                    if (!settled && session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
                         if (openedInteractionVersions[id] == openedVersion) {
                             openedInteractionVersions.remove(id)
                         }
                     }
                 }
+            }
+        job.invokeOnCompletion {
+            if (!settled && session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                if (openedInteractionVersions[id] == openedVersion) {
+                    openedInteractionVersions.remove(id)
+                }
+            }
         }
     }
 
