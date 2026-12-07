@@ -13,7 +13,7 @@
    ```bash
    ./gradlew :benchmark:connectedNonMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.nodyssey.benchmark.StartupProfileGenerator
    ```
-3. 把 `benchmark/build/outputs/connected_android_test_additional_output/` 下拉回的 `*-baseline-prof.txt` 覆盖到 `app/src/main/baseline-prof.txt`，review diff 后提交。
+3. 把 `benchmark/build/outputs/connected_android_test_additional_output/` 下拉回的 `*-baseline-prof.txt` **合并**进 `app/src/main/baseline-prof.txt`，不要直接覆盖：`bash benchmark/merge-baseline-profile.sh <拉回的文件>`。一次录制只覆盖一种环境（例如默认预设主题走不到自定义主题色的配色代码），覆盖会丢掉这次没录到、但真实设备会走的规则，即使录制本身成功退出。合并后 review diff 再提交。
 
 ## 冷启动基准
 
