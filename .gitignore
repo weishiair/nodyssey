@@ -17,6 +17,12 @@ build/
 
 # Heap dumps a Gradle OOM leaves behind, which are ~1 GB each.
 *.hprof
+
+# 打出来的安装包。按「nodyssey-v<版本>.apk」命名后很容易落在仓库根目录，一个就十几到二十几 MB，
+# 曾经在根目录攒到 38 个、638 MB。发布包以 GitHub Release 为准，本机副本放在仓库外。
+*.apk
+*.aab
+*.ipa
 .externalNativeBuild
 .cxx
 local.properties
