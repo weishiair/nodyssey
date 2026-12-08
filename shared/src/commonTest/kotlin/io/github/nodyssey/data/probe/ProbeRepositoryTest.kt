@@ -1152,7 +1152,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `Lite parses theme nodes, decimal latencies, bandwidth, traffic reset day, and return routes`() = runTest {
+    fun `Lite parses theme nodes decimal latencies bandwidth traffic reset day and return routes`() = runTest {
         val transport = RecordingTransport(
             httpResponse(Fixtures.load("probe/lite-nodes.json")),
             httpResponse(Fixtures.load("probe/lite-latest.json")),
@@ -1216,7 +1216,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `Lite password login encrypts only session token, reveals hidden nodes, touches session, and clears on remove`() = runTest {
+    fun `Lite password login encrypts only session token reveals hidden nodes touches session and clears on remove`() = runTest {
         val requests = mutableListOf<HttpRequest>()
         val transport = object : HttpTransport {
             override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
@@ -1307,7 +1307,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `Lite auth classifies 2FA required, disabled password login, bad credentials, and invalid API key`() = runTest {
+    fun `Lite auth classifies 2FA required disabled password login bad credentials and invalid API key`() = runTest {
         val repo2fa = Fixture(
             this,
             RecordingTransport(httpResponse("""{"status":"error","message":"2FA code is required"}""", code = 401)),
@@ -1480,7 +1480,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `Lite authenticated refresh, history, and KeepExisting fail with ACCESS when local credential is missing`() = runTest {
+    fun `Lite authenticated refresh history and KeepExisting fail with ACCESS when local credential is missing`() = runTest {
         val requests = mutableListOf<HttpRequest>()
         val transport = object : HttpTransport {
             override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
