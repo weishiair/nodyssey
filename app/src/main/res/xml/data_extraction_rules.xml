@@ -15,6 +15,8 @@
         <exclude domain="sharedpref" path="post-response-diagnostics-nodeseek.xml" />
         <exclude domain="sharedpref" path="post-response-diagnostics-deepflood.xml" />
         <exclude domain="database" path="." />
+        <!-- Probe credentials and authenticated node snapshots belong only to this device. -->
+        <exclude domain="file" path="datastore/server-probe-credentials.preferences_pb" />
         <exclude domain="root" path="app_webview" />
         <exclude domain="root" path="webview" />
     </cloud-backup>
@@ -26,6 +28,8 @@
         <exclude domain="sharedpref" path="post-response-diagnostics-nodeseek.xml" />
         <exclude domain="sharedpref" path="post-response-diagnostics-deepflood.xml" />
         <exclude domain="database" path="." />
+        <!-- Probe credentials and authenticated node snapshots belong only to this device. -->
+        <exclude domain="file" path="datastore/server-probe-credentials.preferences_pb" />
         <exclude domain="root" path="app_webview" />
         <exclude domain="root" path="webview" />
     </device-transfer>

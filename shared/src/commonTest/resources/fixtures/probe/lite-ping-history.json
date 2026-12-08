@@ -1,0 +1,45 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "count": 3,
+    "tasks": [
+      {
+        "id": 12,
+        "name": "Guangzhou CT",
+        "type": "icmp",
+        "interval": 60,
+        "loss": 2.5,
+        "latest": 23.64
+      },
+      {
+        "id": 18,
+        "name": "Shanghai CM",
+        "type": "tcp",
+        "interval": 30,
+        "loss": 0.0,
+        "latest": 0.25
+      }
+    ],
+    "records": [
+      {
+        "task_id": 12,
+        "time": "2026-12-08T02:58:00Z",
+        "value": 23.64,
+        "client": "node-hk"
+      },
+      {
+        "task_id": 12,
+        "time": "2026-12-08T02:59:00Z",
+        "value": -1,
+        "client": "node-hk"
+      },
+      {
+        "task_id": 18,
+        "time": "2026-12-08T02:59:00Z",
+        "value": 0.25,
+        "client": "node-hk"
+      }
+    ]
+  }
+}

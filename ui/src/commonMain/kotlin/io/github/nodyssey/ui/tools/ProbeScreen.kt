@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -49,6 +52,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -66,10 +70,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -85,6 +91,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.nodyssey.data.probe.ProbeAuthInput
+import io.github.nodyssey.data.probe.ProbeAuthMode
+import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeListEngine
@@ -104,6 +113,20 @@ import io.github.nodyssey.ui.resources.probe_add
 import io.github.nodyssey.ui.resources.probe_address
 import io.github.nodyssey.ui.resources.probe_address_placeholder
 import io.github.nodyssey.ui.resources.probe_all_panels
+import io.github.nodyssey.ui.resources.probe_auth_api_key
+import io.github.nodyssey.ui.resources.probe_auth_api_key_hint
+import io.github.nodyssey.ui.resources.probe_auth_api_key_label
+import io.github.nodyssey.ui.resources.probe_auth_api_key_saved
+import io.github.nodyssey.ui.resources.probe_auth_label
+import io.github.nodyssey.ui.resources.probe_auth_password
+import io.github.nodyssey.ui.resources.probe_auth_password_hint
+import io.github.nodyssey.ui.resources.probe_auth_password_label
+import io.github.nodyssey.ui.resources.probe_auth_public
+import io.github.nodyssey.ui.resources.probe_auth_relogin
+import io.github.nodyssey.ui.resources.probe_auth_replace_key
+import io.github.nodyssey.ui.resources.probe_auth_session_saved
+import io.github.nodyssey.ui.resources.probe_auth_two_factor
+import io.github.nodyssey.ui.resources.probe_auth_username
 import io.github.nodyssey.ui.resources.probe_cached_at
 import io.github.nodyssey.ui.resources.probe_clear_filter
 import io.github.nodyssey.ui.resources.probe_cores
@@ -211,7 +234,7 @@ internal fun ProbeScreen(
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
     onOpenEditor: (ProbePanel?) -> Unit,
     onDismissEditor: () -> Unit,
-    onSavePanel: (name: String, address: String, kind: ProbeKind) -> Unit,
+    onSavePanel: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemovePanel: () -> Unit,
     initialCompactOverride: Boolean? = null,
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
@@ -387,12 +410,32 @@ internal fun ProbeScreen(
                         }
 
                         val failedPanels = activePanels.filter { it.refreshError != null }
-                        if (failedPanels.isNotEmpty() && summary.total > 0) {
+                        val firstFailed = failedPanels.firstOrNull {
+                            it.kind == ProbeKind.LITE && it.refreshError == ProbeError.ACCESS
+                        } ?: failedPanels.firstOrNull()
+                        val canReauth = firstFailed != null &&
+                            firstFailed.kind == ProbeKind.LITE &&
+                            firstFailed.refreshError == ProbeError.ACCESS
+                        if (firstFailed != null && (summary.total > 0 || canReauth)) {
+                            val firstError = requireNotNull(firstFailed.refreshError)
                             item(key = "refresh-error", span = { GridItemSpan(maxLineSpan) }) {
+                                val actionLabel = if (canReauth) {
+                                    stringResource(
+                                        if (firstFailed.authMode == ProbeAuthMode.API_KEY) {
+                                            Res.string.probe_auth_replace_key
+                                        } else {
+                                            Res.string.probe_auth_relogin
+                                        },
+                                    )
+                                } else {
+                                    null
+                                }
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
                                     ProbeErrorBanner(
-                                        error = requireNotNull(failedPanels.first().refreshError),
+                                        error = firstError,
                                         onRetry = onRefresh,
+                                        actionLabel = actionLabel,
+                                        onAction = if (canReauth) ({ onOpenEditor(firstFailed) }) else null,
                                     )
                                 }
                             }
@@ -427,7 +470,7 @@ internal fun ProbeScreen(
                             }
                         }
 
-                        if (activePanels.isNotEmpty() && allEntries.isEmpty()) {
+                        if (activePanels.isNotEmpty() && allEntries.isEmpty() && !canReauth) {
                             item(key = "no-nodes", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
                                     LayerCard(modifier = Modifier.fillMaxWidth()) {
@@ -494,6 +537,7 @@ internal fun ProbeScreen(
                                                 address = entry.panel.address,
                                                 kind = entry.panel.kind,
                                                 nodeId = entry.node.id,
+                                                authMode = entry.panel.authMode,
                                             )
                                             ProbeNodeCard(
                                                 entry = entry,
@@ -577,18 +621,20 @@ private fun ProbeOverviewHero(
     onRetry: () -> Unit,
 ) {
     val single = activePanels.singleOrNull()
-    val latestFetch = activePanels.maxOfOrNull { it.snapshot.fetchedAt }
+    val latestFetch = activePanels.map { it.snapshot.fetchedAt }.filter { it > 0L }.maxOrNull()
     val hasError = activePanels.any { it.refreshError != null }
 
     val title = single?.name ?: stringResource(Res.string.probe_all_panels)
     val subtitle = if (single != null) {
         val kind = probeKindName(single.kind)
         val host = probeHostLabel(single.address)
-        val stamp = stringResource(
-            if (single.refreshError == null) Res.string.probe_updated_at else Res.string.probe_cached_at,
-            TimeFormat.clock(single.snapshot.fetchedAt),
-        )
-        "$kind · $host · $stamp"
+        val stamp = single.snapshot.fetchedAt.takeIf { it > 0L }?.let {
+            stringResource(
+                if (single.refreshError == null) Res.string.probe_updated_at else Res.string.probe_cached_at,
+                TimeFormat.clock(it),
+            )
+        }
+        listOfNotNull(kind, host, stamp).joinToString(" · ")
     } else {
         val count = stringResource(Res.string.probe_panels_summary, activePanels.size)
         val stamp = latestFetch?.let {
@@ -859,7 +905,7 @@ private fun ProbeNodeCard(
     val uptimeShort = if (entry.isOnline && !entry.isStale) probeUptimeShort(node.uptimeSeconds) else null
 
     val shouldFetchLatencies = entry.isOnline && !entry.isStale && when (entry.panel.kind) {
-        ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+        ProbeKind.KOMARI, ProbeKind.LITE -> node.latencies.isNotEmpty()
         ProbeKind.MONITOR -> true
         ProbeKind.CFSM -> false
     }
@@ -868,7 +914,7 @@ private fun ProbeNodeCard(
     if (shouldFetchLatencies) {
         // Key only on node/panel identity so snapshot refreshes re-check TTL via snapshotFlow without
         // cancelling an already-running or queued sparkline request for the same node.
-        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, node.id) {
+        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, entry.panel.authMode, node.id) {
             snapshotFlow { latestFetchedAt }.collect {
                 latestOnLoadLatencies()
             }
@@ -887,6 +933,7 @@ private fun ProbeNodeCard(
         probeOsShort(node.os)?.let(::add)
         node.cpuCores?.let { add(stringResource(Res.string.probe_cores, it)) }
         node.virtualization?.uppercase()?.let(::add)
+        node.bandwidth?.takeIf { it.isNotBlank() }?.let(::add)
         when {
             entry.isOffline -> node.sampledAt?.let {
                 add("${stringResource(Res.string.probe_last_sample)} ${TimeFormat.clock(it)}")
@@ -1026,7 +1073,12 @@ private fun ProbeNodeCard(
         val priceText = plan?.let { probePlanPriceText(it) }
         val trafficUsed = plan?.trafficUsed(node.trafficIn, node.trafficOut)
         val trafficLimit = plan?.trafficLimitBytes?.takeIf { it > 0L }
-        val hasPlanFooter = expiryInfo != null || priceText != null || (trafficUsed != null && trafficLimit != null) || node.tags.isNotEmpty()
+        val hasPlanFooter = expiryInfo != null ||
+            priceText != null ||
+            (trafficUsed != null && trafficLimit != null) ||
+            node.returnRouteLines.isNotEmpty() ||
+            node.suspectedBlocked ||
+            node.tags.isNotEmpty()
         if (hasPlanFooter) {
             HorizontalDivider(color = layers.divider)
             FlowRow(
@@ -1035,6 +1087,16 @@ private fun ProbeNodeCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
+                if (node.suspectedBlocked) {
+                    ProbeSuspectedBlockedBadge(highConfidence = node.suspectedBlockedHighConfidence)
+                }
+                node.returnRouteLines.take(3).forEach { line ->
+                    TonalTag(
+                        text = line,
+                        containerColor = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                    )
+                }
                 expiryInfo?.let { (text, level) ->
                     Text(
                         text = text,
@@ -1302,15 +1364,74 @@ private fun ProbeFilteredEmptyCard(onClear: () -> Unit) {
 internal fun ProbeEditorSheet(
     editor: ProbeEditorState,
     onDismiss: () -> Unit,
-    onSave: (name: String, address: String, kind: ProbeKind) -> Unit,
+    onSave: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemove: () -> Unit,
 ) {
     val panel = editor.panel
+    val layers = LocalPlazaLayers.current
+    val scheme = MaterialTheme.colorScheme
     var name by rememberSaveable(panel?.id) { mutableStateOf(panel?.name.orEmpty()) }
     var address by rememberSaveable(panel?.id) { mutableStateOf(panel?.address.orEmpty()) }
     var kindName by rememberSaveable(panel?.id) { mutableStateOf((panel?.kind ?: ProbeKind.KOMARI).name) }
     val kind = ProbeKind.entries.firstOrNull { it.name == kindName } ?: ProbeKind.KOMARI
+    var authModeName by rememberSaveable(panel?.id) {
+        mutableStateOf((panel?.authMode ?: ProbeAuthMode.PUBLIC).name)
+    }
+    val authMode = ProbeAuthMode.entries.firstOrNull { it.name == authModeName } ?: ProbeAuthMode.PUBLIC
+    var replaceCredential by rememberSaveable(panel?.id) {
+        mutableStateOf(panel?.refreshError == ProbeError.ACCESS)
+    }
+    var username by rememberSaveable(panel?.id) { mutableStateOf("") }
+    var twoFactorCode by rememberSaveable(panel?.id) { mutableStateOf("") }
+    val passwordState = remember(panel?.id) { TextFieldState() }
+    val apiKeyState = remember(panel?.id) { TextFieldState() }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
+
+    val addressMatchesSaved = panel != null && (
+        address.trim().trimEnd('/').equals(panel.address, ignoreCase = true) ||
+            "https://${address.trim()}".trimEnd('/').equals(panel.address, ignoreCase = true)
+        )
+    val keepingExistingCredential = kind == ProbeKind.LITE &&
+        panel != null &&
+        panel.kind == ProbeKind.LITE &&
+        panel.authMode != ProbeAuthMode.PUBLIC &&
+        panel.authMode == authMode &&
+        addressMatchesSaved &&
+        !replaceCredential
+
+    LaunchedEffect(editor.error) {
+        if (editor.error == ProbeError.ACCESS && keepingExistingCredential) {
+            replaceCredential = true
+        }
+    }
+
+    fun currentAuthInput(): ProbeAuthInput = when {
+        kind != ProbeKind.LITE -> ProbeAuthInput.Public
+
+        authMode == ProbeAuthMode.PUBLIC -> ProbeAuthInput.Public
+
+        keepingExistingCredential -> ProbeAuthInput.KeepExisting
+
+        authMode == ProbeAuthMode.SESSION -> ProbeAuthInput.Password(
+            username = username,
+            password = passwordState.text.toString(),
+            twoFactorCode = twoFactorCode,
+        )
+
+        authMode == ProbeAuthMode.API_KEY -> ProbeAuthInput.ApiKey(apiKeyState.text.toString())
+
+        else -> ProbeAuthInput.Public
+    }
+
+    val authReady = when {
+        kind != ProbeKind.LITE -> true
+        authMode == ProbeAuthMode.PUBLIC -> true
+        keepingExistingCredential -> true
+        authMode == ProbeAuthMode.SESSION -> username.isNotBlank() && passwordState.text.isNotEmpty()
+        authMode == ProbeAuthMode.API_KEY -> apiKeyState.text.isNotBlank()
+        else -> true
+    }
+    val canSubmit = address.isNotBlank() && authReady && !editor.busy
 
     if (confirmRemove && panel != null) {
         AdaptiveAlertDialog(
@@ -1371,7 +1492,7 @@ internal fun ProbeEditorSheet(
                 Text(
                     text = probeKindHint(kind),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
 
@@ -1390,7 +1511,7 @@ internal fun ProbeEditorSheet(
                 ),
                 enabled = !editor.busy,
                 singleLine = true,
-                isError = editor.error == io.github.nodyssey.data.probe.ProbeError.ADDRESS,
+                isError = editor.error == ProbeError.ADDRESS,
             )
 
             OutlinedTextField(
@@ -1401,21 +1522,193 @@ internal fun ProbeEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = PlazaFieldDefaults.shape,
                 colors = PlazaFieldDefaults.colors(inCard = false),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (kind == ProbeKind.LITE && authMode != ProbeAuthMode.PUBLIC && !keepingExistingCredential) {
+                        ImeAction.Next
+                    } else {
+                        ImeAction.Done
+                    },
+                ),
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        if (address.isNotBlank() && !editor.busy) onSave(name, address, kind)
+                        if (canSubmit) onSave(name, address, kind, currentAuthInput())
                     },
                 ),
                 enabled = !editor.busy,
                 singleLine = true,
             )
 
+            if (kind == ProbeKind.LITE) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    SectionLabel(
+                        text = stringResource(Res.string.probe_auth_label),
+                        contentPadding = PaddingValues(0.dp),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        val options = listOf(
+                            ProbeAuthMode.PUBLIC to stringResource(Res.string.probe_auth_public),
+                            ProbeAuthMode.SESSION to stringResource(Res.string.probe_auth_password),
+                            ProbeAuthMode.API_KEY to stringResource(Res.string.probe_auth_api_key),
+                        )
+                        options.forEach { (option, label) ->
+                            val selected = authMode == option
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    authModeName = option.name
+                                    replaceCredential = panel?.refreshError == ProbeError.ACCESS && panel.authMode == option
+                                },
+                                label = { Text(label) },
+                                enabled = !editor.busy,
+                                shape = PlazaChipDefaults.shape,
+                                colors = PlazaChipDefaults.filterChipColors(inCard = false),
+                                border = PlazaChipDefaults.border(selected),
+                            )
+                        }
+                    }
+
+                    when (authMode) {
+                        ProbeAuthMode.PUBLIC -> Unit
+
+                        ProbeAuthMode.SESSION -> {
+                            if (keepingExistingCredential) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(layers.inset)
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.probe_auth_session_saved),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { replaceCredential = true },
+                                        enabled = !editor.busy,
+                                    ) {
+                                        Text(stringResource(Res.string.probe_auth_relogin))
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = username,
+                                    onValueChange = { username = it },
+                                    label = { Text(stringResource(Res.string.probe_auth_username)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Username },
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    keyboardOptions = KeyboardOptions(
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                    enabled = !editor.busy,
+                                    singleLine = true,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                )
+                                OutlinedSecureTextField(
+                                    state = passwordState,
+                                    label = { Text(stringResource(Res.string.probe_auth_password_label)) },
+                                    textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    enabled = !editor.busy,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Password },
+                                )
+                                OutlinedTextField(
+                                    value = twoFactorCode,
+                                    onValueChange = { twoFactorCode = it },
+                                    label = { Text(stringResource(Res.string.probe_auth_two_factor)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            if (canSubmit) onSave(name, address, kind, currentAuthInput())
+                                        },
+                                    ),
+                                    enabled = !editor.busy,
+                                    singleLine = true,
+                                    isError = editor.error == ProbeError.TWO_FACTOR_REQUIRED || editor.error == ProbeError.CREDENTIALS,
+                                )
+                                Text(
+                                    text = stringResource(Res.string.probe_auth_password_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        ProbeAuthMode.API_KEY -> {
+                            if (keepingExistingCredential) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(layers.inset)
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.probe_auth_api_key_saved),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { replaceCredential = true },
+                                        enabled = !editor.busy,
+                                    ) {
+                                        Text(stringResource(Res.string.probe_auth_replace_key))
+                                    }
+                                }
+                            } else {
+                                OutlinedSecureTextField(
+                                    state = apiKeyState,
+                                    label = { Text(stringResource(Res.string.probe_auth_api_key_label)) },
+                                    textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    enabled = !editor.busy,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Password },
+                                )
+                                Text(
+                                    text = stringResource(Res.string.probe_auth_api_key_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             editor.error?.let { ProbeErrorBanner(it) }
 
             Button(
-                onClick = { onSave(name, address, kind) },
-                enabled = address.isNotBlank() && !editor.busy,
+                onClick = { onSave(name, address, kind, currentAuthInput()) },
+                enabled = canSubmit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = ButtonDefaults.MediumContainerHeight),

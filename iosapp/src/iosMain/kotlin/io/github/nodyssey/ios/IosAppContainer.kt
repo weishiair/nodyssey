@@ -97,6 +97,7 @@ import io.github.nodyssey.data.offline.OfflineImageSource
 import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OfflineWorkScheduler
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
 import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyClientKind
@@ -368,10 +369,11 @@ class IosAppContainer(
             )
         }
         DefaultProbeRepository(
-            createPreferenceDataStore("server-probes"),
-            NSUrlSessionTransport { session.current },
-            clock,
-            dispatchers,
+            dataStore = createPreferenceDataStore("server-probes"),
+            http = NSUrlSessionTransport { session.current },
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(secretStore("server-probe-credentials"), secretCipher),
         )
     }
 

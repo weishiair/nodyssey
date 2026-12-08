@@ -135,7 +135,7 @@ internal fun ProbeHistorySection(
 ) {
     val range = selectedRange
     val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
-    val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind)
+    val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind, panel.authMode)
     var retry by remember(key, revision) { mutableIntStateOf(0) }
 
     LaunchedEffect(key, revision, retry) {

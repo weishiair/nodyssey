@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.nodyssey.data.probe.ProbeAuthInput
+import io.github.nodyssey.data.probe.ProbeAuthMode
 import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeException
 import io.github.nodyssey.data.probe.ProbeHistory
@@ -49,6 +51,7 @@ data class ProbeHistoryKey(
     val nodeId: String,
     val range: ProbeHistoryRange,
     val kind: ProbeHistoryKind,
+    val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
 )
 
 data class ProbeCardLatencyKey(
@@ -56,6 +59,7 @@ data class ProbeCardLatencyKey(
     val address: String,
     val kind: ProbeKind,
     val nodeId: String,
+    val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
 )
 
 data class ProbeHistoryUiState(
@@ -96,6 +100,7 @@ class ProbeViewModel(
         // CFSM serves both resources and latency from the same `/api/history/all` response.
         val kind: ProbeHistoryKind?,
         val revision: Int,
+        val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
     ) {
         companion object {
             fun from(key: ProbeHistoryKey, revision: Int) = HistoryFetchKey(
@@ -105,6 +110,7 @@ class ProbeViewModel(
                 range = key.range,
                 kind = if (key.provider == ProbeKind.CFSM) null else key.kind,
                 revision = revision,
+                authMode = key.authMode,
             )
         }
     }
@@ -138,7 +144,7 @@ class ProbeViewModel(
                 val validKeys = buildSet {
                     panels.forEach { panel ->
                         panel.snapshot.nodes.forEach { node ->
-                            add(ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id))
+                            add(ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id, panel.authMode))
                         }
                     }
                 }
@@ -325,7 +331,7 @@ class ProbeViewModel(
                 historyTokens[fetchKey] = token
                 state.update { current ->
                     val sameNode = current.history.filterKeys {
-                        it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                        it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId && it.authMode == key.authMode
                     }
                     val updates = buildMap {
                         targetKeys.forEach { targetKey ->
@@ -344,7 +350,7 @@ class ProbeViewModel(
                             if (historyTokens[fetchKey] != token) return@withLock
                             state.update { current ->
                                 val sameNode = current.history.filterKeys {
-                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId && it.authMode == key.authMode
                                 }
                                 val updates = buildMap {
                                     targetKeys.forEach { targetKey ->
@@ -368,7 +374,7 @@ class ProbeViewModel(
                             if (historyTokens[fetchKey] != token) return@withLock
                             state.update { current ->
                                 val sameNode = current.history.filterKeys {
-                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId
+                                    it.address == key.address && it.provider == key.provider && it.nodeId == key.nodeId && it.authMode == key.authMode
                                 }
                                 val updates = buildMap {
                                     targetKeys.forEach { targetKey ->
@@ -431,12 +437,12 @@ class ProbeViewModel(
      */
     suspend fun loadCardLatencySparklines(panel: ProbePanel, node: ProbeNode) {
         val eligible = node.online == true && when (panel.kind) {
-            ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+            ProbeKind.KOMARI, ProbeKind.LITE -> node.latencies.isNotEmpty()
             ProbeKind.MONITOR -> true
             ProbeKind.CFSM -> false // CFSM already embeds recent 2h ping samples inside `/api/servers`.
         }
         if (!eligible) return
-        val cacheKey = ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id)
+        val cacheKey = ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id, panel.authMode)
 
         while (true) {
             val existing: CompletableDeferred<Boolean>?
@@ -475,6 +481,7 @@ class ProbeViewModel(
                     currentPanel.id == panel.id &&
                         currentPanel.address == panel.address &&
                         currentPanel.kind == panel.kind &&
+                        currentPanel.authMode == panel.authMode &&
                         currentPanel.snapshot.nodes.any { it.id == node.id }
                 } != false
                 if (stillCurrent) {
@@ -538,8 +545,13 @@ class ProbeViewModel(
         state.update { if (it.editor?.busy == true) it else it.copy(editor = null) }
     }
 
-    fun savePanel(name: String, address: String, kind: ProbeKind) {
-        editPanel { panel -> repository.save(panel?.id, name, address, kind) }
+    fun savePanel(
+        name: String,
+        address: String,
+        kind: ProbeKind,
+        auth: ProbeAuthInput = ProbeAuthInput.KeepExisting,
+    ) {
+        editPanel { panel -> repository.save(panel?.id, name, address, kind, auth) }
     }
 
     fun removePanel() {
