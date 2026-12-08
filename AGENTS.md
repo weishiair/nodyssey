@@ -10,9 +10,11 @@ preferences — have the detail.
    from `origin/dev`. There is no local integration branch: do not merge feature branches into a
    local `dev`, or into a dated batch branch such as `feature/dev-2026-12-05`, to sync later. A local
    `dev`, if there is one, only ever fast-forwards to `origin/dev`.
-2. **A finished change is pushed and opened as a pull request** unless the user says otherwise, so CI
-   runs while the user checks the change on a phone. It merges only on green CI and the user's
-   go-ahead (Merge gate).
+2. **The user reviews a finished change on its branch before anything leaves the machine.** Hand it
+   over locally — the diff, what was verified, and a `devRelease` build on the phone when it is
+   visible — and wait; do not merge it into a local `dev` meanwhile. Once the user approves the
+   branch, push it and open the pull request: that approval is the go-ahead to merge on green CI
+   (Merge gate). Changes CI asks for afterwards are shown to the user again before merging.
 3. **Iterating on a phone uses the development identity**: `./gradlew :app:installDevRelease` (or
    `installDebug`) installs `io.github.nodyssey.dev` beside the real app. It takes no version.
 4. **A test version is a build handed to somebody else.** Cut `test/<versionName>` from `origin/dev`,
@@ -267,7 +269,7 @@ are disposable.
 ### Push, merge and pull requests
 
 - Push only when the user asks, when the task explicitly includes publishing, or to open the pull
-  request for a finished change (Workflow at a glance, rule 2). Never force-push or
+  request for a branch the user has approved (Workflow at a glance, rule 2). Never force-push or
   rewrite a shared branch; never reset, rename or delete a branch without saying where its commits
   went.
 - **Nothing reaches `dev` or `main` by a direct push** — not a one-line fix, not docs, not a CI
