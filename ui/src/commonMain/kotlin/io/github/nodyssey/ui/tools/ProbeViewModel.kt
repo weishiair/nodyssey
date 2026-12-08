@@ -14,6 +14,8 @@ import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatency
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
+import io.github.nodyssey.data.probe.ProbeListPreferences
+import io.github.nodyssey.data.probe.ProbeListSort
 import io.github.nodyssey.data.probe.ProbeNode
 import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,6 +74,8 @@ data class ProbeHistoryUiState(
 
 data class ProbeUiState(
     val panels: List<ProbePanel>? = null,
+    val listSort: ProbeListSort = ProbeListSort.PROBLEMS_FIRST,
+    val compactOverride: Boolean? = null,
     val refreshing: Boolean = false,
     val userRefreshing: Boolean = false,
     val storageError: Boolean = false,
@@ -120,6 +125,7 @@ class ProbeViewModel(
 
     private val refreshMutex = Mutex()
     private val coordMutex = Mutex()
+    private val prefsWriteMutex = Mutex()
     private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
     private val cardSparklineSemaphore = Semaphore(MAX_CONCURRENT_CARD_SPARKLINES)
     private val cardSparklineLoadedAt = LinkedHashMap<ProbeCardLatencyKey, TimeMark>()
@@ -127,20 +133,32 @@ class ProbeViewModel(
     private val historyInFlight = mutableMapOf<HistoryFetchKey, Job>()
     private val historyTokens = mutableMapOf<HistoryFetchKey, Long>()
     private var historyRequestSeq = 0L
+    private var storedListPreferences = ProbeListPreferences()
+    private var pendingSort: ProbeListSort? = null
+    private var pendingCompactOverride: Boolean? = null
+    private var sortWriteSeq = 0L
+    private var compactWriteSeq = 0L
+    private var activeSortWrites = 0
+    private var activeCompactWrites = 0
     private var pendingUserRefresh = false
     private var completedNodeRefresh = false
     private var observer: Job = observePanels()
 
     private fun observePanels(): Job = viewModelScope.launch {
-        repository.panels
-            .catch {
-                if (it is ProbeException && it.error == ProbeError.STORAGE) {
-                    state.update { current -> current.copy(storageError = true) }
-                } else {
-                    throw it
-                }
+        val panelsFlow = repository.panels.catch {
+            if (it is ProbeException && it.error == ProbeError.STORAGE) {
+                state.update { current -> current.copy(storageError = true) }
+            } else {
+                throw it
             }
-            .collect { panels ->
+        }
+        combine(panelsFlow, repository.listPreferences) { panels, prefs -> panels to prefs }
+            .collect { (panels, prefs) ->
+                storedListPreferences = prefs
+                if (activeSortWrites == 0 && pendingSort == prefs.sort) pendingSort = null
+                if (activeCompactWrites == 0 && pendingCompactOverride == prefs.compactOverride) {
+                    pendingCompactOverride = null
+                }
                 val validKeys = buildSet {
                     panels.forEach { panel ->
                         panel.snapshot.nodes.forEach { node ->
@@ -154,12 +172,78 @@ class ProbeViewModel(
                 state.update { current ->
                     current.copy(
                         panels = panels,
+                        listSort = pendingSort ?: prefs.sort,
+                        compactOverride = pendingCompactOverride ?: prefs.compactOverride,
                         storageError = false,
                         cardLatencyHistory = current.cardLatencyHistory.filterKeys { it in validKeys },
                         cardLatencyFailed = current.cardLatencyFailed.filterTo(mutableSetOf()) { it in validKeys },
                     )
                 }
             }
+    }
+
+    fun setListSort(sort: ProbeListSort) {
+        val token = ++sortWriteSeq
+        activeSortWrites++
+        pendingSort = sort
+        state.update { it.copy(listSort = sort) }
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock {
+                    if (token != sortWriteSeq) return@withLock
+                    try {
+                        repository.setListSort(sort)
+                    } catch (failure: ProbeException) {
+                        if (token == sortWriteSeq) {
+                            pendingSort = null
+                            state.update {
+                                it.copy(
+                                    listSort = storedListPreferences.sort,
+                                    storageError = failure.error == ProbeError.STORAGE || it.storageError,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                activeSortWrites--
+                if (activeSortWrites == 0 && pendingSort == storedListPreferences.sort) {
+                    pendingSort = null
+                }
+            }
+        }
+    }
+
+    fun setCompactOverride(compact: Boolean) {
+        val token = ++compactWriteSeq
+        activeCompactWrites++
+        pendingCompactOverride = compact
+        state.update { it.copy(compactOverride = compact) }
+        viewModelScope.launch {
+            try {
+                prefsWriteMutex.withLock {
+                    if (token != compactWriteSeq) return@withLock
+                    try {
+                        repository.setCompactOverride(compact)
+                    } catch (failure: ProbeException) {
+                        if (token == compactWriteSeq) {
+                            pendingCompactOverride = null
+                            state.update {
+                                it.copy(
+                                    compactOverride = storedListPreferences.compactOverride,
+                                    storageError = failure.error == ProbeError.STORAGE || it.storageError,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                activeCompactWrites--
+                if (activeCompactWrites == 0 && pendingCompactOverride == storedListPreferences.compactOverride) {
+                    pendingCompactOverride = null
+                }
+            }
+        }
     }
 
     fun refreshNow(panelId: String? = null, nodeId: String? = null) {

@@ -1,7 +1,9 @@
 package io.github.nodyssey.data.probe
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.plaza.core.AppClock
@@ -146,8 +148,14 @@ data class ProbePanel(
     val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
 )
 
+data class ProbeListPreferences(
+    val sort: ProbeListSort = ProbeListSort.PROBLEMS_FIRST,
+    val compactOverride: Boolean? = null,
+)
+
 interface ProbeRepository {
     val panels: Flow<List<ProbePanel>>
+    val listPreferences: Flow<ProbeListPreferences>
 
     /** A panel is saved together with its first successful snapshot. */
     suspend fun save(
@@ -162,6 +170,8 @@ interface ProbeRepository {
     suspend fun refresh(panel: ProbePanel)
     suspend fun monitorLatencies(panel: ProbePanel, node: ProbeNode): List<ProbeLatency>
     suspend fun history(panel: ProbePanel, node: ProbeNode, range: ProbeHistoryRange, kind: ProbeHistoryKind): ProbeHistory
+    suspend fun setListSort(sort: ProbeListSort)
+    suspend fun setCompactOverride(compact: Boolean)
 }
 
 class DefaultProbeRepository(
@@ -227,6 +237,21 @@ class DefaultProbeRepository(
         .catch {
             if (it is IOException || it is SerializationException) throw ProbeException(ProbeError.STORAGE)
             throw it
+        }
+
+    override val listPreferences: Flow<ProbeListPreferences> = dataStore.data
+        .map { preferences ->
+            ProbeListPreferences(
+                sort = preferences[LIST_SORT]
+                    ?.let { raw -> ProbeListSort.entries.firstOrNull { it.name == raw } }
+                    ?: ProbeListSort.PROBLEMS_FIRST,
+                compactOverride = preferences[COMPACT_OVERRIDE],
+            )
+        }
+        .distinctUntilChanged()
+        .flowOn(dispatchers.io)
+        .catch {
+            if (it is IOException) emit(ProbeListPreferences()) else throw it
         }
 
     override suspend fun save(
@@ -580,6 +605,25 @@ class DefaultProbeRepository(
             client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames, auth)
         }
 
+    override suspend fun setListSort(sort: ProbeListSort) {
+        editPreferences { it[LIST_SORT] = sort.name }
+    }
+
+    override suspend fun setCompactOverride(compact: Boolean) {
+        editPreferences { it[COMPACT_OVERRIDE] = compact }
+    }
+
+    private suspend fun editPreferences(update: (MutablePreferences) -> Unit) {
+        withContext(NonCancellable + dispatchers.io) {
+            try {
+                dataStore.edit { preferences -> update(preferences) }
+            } catch (_: IOException) {
+                throw ProbeException(ProbeError.STORAGE)
+            }
+        }
+        coroutineContext.ensureActive()
+    }
+
     private suspend fun fetch(
         origin: String,
         kind: ProbeKind,
@@ -717,6 +761,8 @@ class DefaultProbeRepository(
     private companion object {
         val PANELS = stringPreferencesKey("panels")
         val AUTH_REVISIONS = stringPreferencesKey("auth-revisions")
+        val LIST_SORT = stringPreferencesKey("list-sort")
+        val COMPACT_OVERRIDE = booleanPreferencesKey("compact-override")
         val EMPTY_SNAPSHOT = ProbeSnapshot(emptyList(), 0L)
         const val SESSION_TOUCH_INTERVAL_MILLIS = 15L * 60L * 1_000L
         val storageJson = Json {

@@ -1818,6 +1818,31 @@ class ProbeRepositoryTest {
         )
     }
 
+    @Test
+    fun `list sort and compact preferences persist across instances, survive panel saves, and ignore unknown sort values`() = runTest {
+        val transport = RecordingTransport(httpResponse(KOMARI_NODES), httpResponse(Fixtures.load("probe/komari-latest.json")))
+        val fixture = Fixture(this, transport)
+        val repo = fixture.repository()
+
+        assertEquals(ProbeListPreferences(sort = ProbeListSort.PROBLEMS_FIRST, compactOverride = null), repo.listPreferences.first())
+
+        repo.setListSort(ProbeListSort.PANEL_ORDER)
+        repo.setCompactOverride(true)
+        assertEquals(ProbeListPreferences(sort = ProbeListSort.PANEL_ORDER, compactOverride = true), repo.listPreferences.first())
+
+        // Saving a panel rewrites panels JSON without disturbing persisted list preferences.
+        repo.save(null, "Komari", "komari.example", ProbeKind.KOMARI)
+        val reopened = Fixture(this, transport, initial = fixture.panelStoreSnapshot()).repository()
+        assertEquals(ProbeListPreferences(sort = ProbeListSort.PANEL_ORDER, compactOverride = true), reopened.listPreferences.first())
+
+        reopened.setCompactOverride(false)
+        assertEquals(ProbeListPreferences(sort = ProbeListSort.PANEL_ORDER, compactOverride = false), reopened.listPreferences.first())
+
+        val unknownSortPrefs = preferencesOf(stringPreferencesKey("list-sort") to "UNKNOWN_FUTURE_SORT")
+        val fallbackRepo = Fixture(this, transport, initial = unknownSortPrefs).repository()
+        assertEquals(ProbeListPreferences(sort = ProbeListSort.PROBLEMS_FIRST, compactOverride = null), fallbackRepo.listPreferences.first())
+    }
+
     private class TestCipher : SecretCipher {
         override fun encrypt(plaintext: String): String = SecretCipher.MARKER + plaintext.reversed()
 
