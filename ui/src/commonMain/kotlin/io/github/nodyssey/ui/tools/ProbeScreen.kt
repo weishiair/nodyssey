@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -56,10 +57,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -68,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
@@ -85,6 +89,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.nodyssey.ui.login.LocalTurnstileOrigin
+import io.github.nodyssey.ui.login.TurnstileWidget
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeListEngine
@@ -111,6 +117,7 @@ import io.github.nodyssey.ui.resources.probe_disk
 import io.github.nodyssey.ui.resources.probe_edit
 import io.github.nodyssey.ui.resources.probe_empty_description
 import io.github.nodyssey.ui.resources.probe_empty_title
+import io.github.nodyssey.ui.resources.probe_error_turnstile
 import io.github.nodyssey.ui.resources.probe_filter_alert
 import io.github.nodyssey.ui.resources.probe_filter_all
 import io.github.nodyssey.ui.resources.probe_filter_offline
@@ -144,10 +151,15 @@ import io.github.nodyssey.ui.resources.probe_status_alert_count
 import io.github.nodyssey.ui.resources.probe_test_and_save
 import io.github.nodyssey.ui.resources.probe_testing
 import io.github.nodyssey.ui.resources.probe_title
+import io.github.nodyssey.ui.resources.probe_turnstile_load_failed
+import io.github.nodyssey.ui.resources.probe_turnstile_title
+import io.github.nodyssey.ui.resources.probe_turnstile_verified
 import io.github.nodyssey.ui.resources.probe_updated_at
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.nodyssey.ui.resources.probe_view_cards
 import io.github.nodyssey.ui.resources.probe_view_compact
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.UserAgent
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
@@ -177,28 +189,153 @@ import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.nativeControls
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 @Composable
 internal fun ProbeRoute(
     viewModel: ProbeViewModel,
+    turnstileEnabled: Boolean = false,
+    userAgent: UserAgent? = null,
     onBack: () -> Unit,
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var turnstileRequest by remember { mutableStateOf<ProbeTurnstileRequest?>(null) }
     ProbeForegroundRefresh(viewModel)
 
     ProbeScreen(
         state = state,
         onBack = onBack,
         onRefresh = { viewModel.refreshNow() },
+        onRefreshPanel = { viewModel.refreshNow(panelId = it) },
         onOpenNode = onOpenNode,
         onOpenEditor = viewModel::openEditor,
         onDismissEditor = viewModel::closeEditor,
         onSavePanel = viewModel::savePanel,
         onRemovePanel = viewModel::removePanel,
         onLoadCardLatencies = viewModel::loadCardLatencySparklines,
+        onOpenTurnstile = if (turnstileEnabled && userAgent != null) { address, kind, afterVerified ->
+            turnstileRequest = ProbeTurnstileRequest(address, kind, afterVerified)
+        } else {
+            null
+        },
+        turnstileUserAgent = userAgent.takeIf { turnstileEnabled },
+        onLoadTurnstileChallenge = if (turnstileEnabled) viewModel::loadTurnstileChallenge else null,
+        onSubmitTurnstileToken = if (turnstileEnabled) viewModel::submitTurnstileToken else null,
+    )
+
+    turnstileRequest?.let { request ->
+        userAgent?.let { agent ->
+            ProbeTurnstileDialog(
+                request = request,
+                userAgent = agent,
+                onLoadChallenge = viewModel::loadTurnstileChallenge,
+                onSubmitToken = viewModel::submitTurnstileToken,
+                onVerified = {
+                    turnstileRequest = null
+                    request.afterVerified()
+                },
+                onDismiss = { turnstileRequest = null },
+            )
+        }
+    }
+}
+
+private data class ProbeTurnstileRequest(
+    val address: String,
+    val kind: ProbeKind,
+    val afterVerified: () -> Unit,
+)
+
+@Composable
+private fun ProbeTurnstileDialog(
+    request: ProbeTurnstileRequest,
+    userAgent: UserAgent,
+    onLoadChallenge: suspend (String, ProbeKind) -> ProbeTurnstileInfo?,
+    onSubmitToken: suspend (String, ProbeKind, String) -> Unit,
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var challenge by remember(request.address, request.kind) { mutableStateOf<ProbeTurnstileInfo?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var verifying by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var resetSignal by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(request.address, request.kind) {
+        loading = true
+        failed = false
+        try {
+            challenge = onLoadChallenge(request.address, request.kind)
+            failed = challenge == null
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!verifying) onDismiss() },
+        title = { Text(stringResource(Res.string.probe_turnstile_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Text(stringResource(Res.string.probe_error_turnstile))
+                if (failed && challenge != null) {
+                    Text(stringResource(Res.string.probe_turnstile_load_failed))
+                }
+                when {
+                    loading -> Text(stringResource(Res.string.probe_testing))
+                    verifying -> Text(stringResource(Res.string.probe_testing))
+                    challenge != null -> {
+                        val widget = requireNotNull(challenge)
+                        CompositionLocalProvider(LocalTurnstileOrigin provides widget.origin) {
+                            TurnstileWidget(
+                                sitekey = widget.siteKey,
+                                darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                                userAgent = userAgent,
+                                resetSignal = resetSignal,
+                                onToken = { token ->
+                                    if (!verifying) {
+                                        verifying = true
+                                        failed = false
+                                        scope.launch {
+                                            try {
+                                                onSubmitToken(request.address, request.kind, token)
+                                                onVerified()
+                                            } catch (_: Exception) {
+                                                failed = true
+                                                resetSignal += 1
+                                            } finally {
+                                                verifying = false
+                                            }
+                                        }
+                                    }
+                                },
+                                onExpired = {
+                                    if (!verifying) {
+                                        failed = true
+                                        resetSignal += 1
+                                    }
+                                },
+                                onUnavailable = { if (!verifying) failed = true },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                            )
+                        }
+                    }
+                    failed -> Text(stringResource(Res.string.probe_turnstile_load_failed))
+                    else -> Text(stringResource(Res.string.probe_testing))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !verifying) {
+                Text(stringResource(Res.string.action_cancel))
+            }
+        },
     )
 }
 
@@ -208,6 +345,7 @@ internal fun ProbeScreen(
     state: ProbeUiState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshPanel: (String) -> Unit = {},
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
     onOpenEditor: (ProbePanel?) -> Unit,
     onDismissEditor: () -> Unit,
@@ -215,6 +353,10 @@ internal fun ProbeScreen(
     onRemovePanel: () -> Unit,
     initialCompactOverride: Boolean? = null,
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
+    onOpenTurnstile: ((String, ProbeKind, () -> Unit) -> Unit)? = null,
+    turnstileUserAgent: UserAgent? = null,
+    onLoadTurnstileChallenge: (suspend (String, ProbeKind) -> ProbeTurnstileInfo?)? = null,
+    onSubmitTurnstileToken: (suspend (String, ProbeKind, String) -> Unit)? = null,
 ) {
     val panels = state.panels
     val appBarState = rememberOneHandAppBarState()
@@ -387,12 +529,30 @@ internal fun ProbeScreen(
                         }
 
                         val failedPanels = activePanels.filter { it.refreshError != null }
-                        if (failedPanels.isNotEmpty() && summary.total > 0) {
+                        if (failedPanels.isNotEmpty()) {
                             item(key = "refresh-error", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
+                                    val failedPanel = failedPanels.first()
+                                    val error = requireNotNull(failedPanel.refreshError)
+                                    val turnstileAction = if (
+                                        error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
+                                    ) {
+                                        onOpenTurnstile?.let { open ->
+                                            {
+                                                open(failedPanel.address, failedPanel.kind) {
+                                                    onRefreshPanel(failedPanel.id)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    }
                                     ProbeErrorBanner(
-                                        error = requireNotNull(failedPanels.first().refreshError),
-                                        onRetry = onRefresh,
+                                        error = error,
+                                        onRetry = if (
+                                            error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
+                                        ) null else onRefresh,
+                                        onVerifyTurnstile = turnstileAction,
                                     )
                                 }
                             }
@@ -520,6 +680,9 @@ internal fun ProbeScreen(
             onDismiss = onDismissEditor,
             onSave = onSavePanel,
             onRemove = onRemovePanel,
+            turnstileUserAgent = turnstileUserAgent,
+            onLoadTurnstileChallenge = onLoadTurnstileChallenge,
+            onSubmitTurnstileToken = onSubmitTurnstileToken,
         )
     }
 }
@@ -1304,6 +1467,9 @@ internal fun ProbeEditorSheet(
     onDismiss: () -> Unit,
     onSave: (name: String, address: String, kind: ProbeKind) -> Unit,
     onRemove: () -> Unit,
+    onLoadTurnstileChallenge: (suspend (String, ProbeKind) -> ProbeTurnstileInfo?)? = null,
+    onSubmitTurnstileToken: (suspend (String, ProbeKind, String) -> Unit)? = null,
+    turnstileUserAgent: UserAgent? = null,
 ) {
     val panel = editor.panel
     var name by rememberSaveable(panel?.id) { mutableStateOf(panel?.name.orEmpty()) }
@@ -1311,6 +1477,33 @@ internal fun ProbeEditorSheet(
     var kindName by rememberSaveable(panel?.id) { mutableStateOf((panel?.kind ?: ProbeKind.KOMARI).name) }
     val kind = ProbeKind.entries.firstOrNull { it.name == kindName } ?: ProbeKind.KOMARI
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    val turnstileAvailable = kind == ProbeKind.CFSM &&
+        turnstileUserAgent != null && onLoadTurnstileChallenge != null && onSubmitTurnstileToken != null
+    var turnstileChallenge by remember(address, kind) { mutableStateOf<ProbeTurnstileInfo?>(null) }
+    var turnstileLoading by remember(address, kind) { mutableStateOf(false) }
+    var turnstileSubmitting by remember(address, kind) { mutableStateOf(false) }
+    var turnstileVerified by remember(address, kind) { mutableStateOf(false) }
+    var turnstileFailed by remember(address, kind) { mutableStateOf(false) }
+    var turnstileResetSignal by remember(address, kind) { mutableStateOf(0) }
+    val turnstileScope = rememberCoroutineScope()
+
+    fun loadTurnstileChallenge() {
+        val load = onLoadTurnstileChallenge ?: return
+        if (!turnstileAvailable || address.isBlank() || turnstileLoading || turnstileSubmitting) return
+        turnstileLoading = true
+        turnstileFailed = false
+        turnstileChallenge = null
+        turnstileScope.launch {
+            try {
+                turnstileChallenge = load(address, kind)
+                turnstileFailed = turnstileChallenge == null
+            } catch (_: Exception) {
+                turnstileFailed = true
+            } finally {
+                turnstileLoading = false
+            }
+        }
+    }
 
     if (confirmRemove && panel != null) {
         AdaptiveAlertDialog(
@@ -1331,7 +1524,7 @@ internal fun ProbeEditorSheet(
         onDismiss = onDismiss,
         title = stringResource(if (panel == null) Res.string.probe_add else Res.string.probe_edit),
         fitNativeSheetContent = true,
-        dismissible = !editor.busy,
+        dismissible = !editor.busy && !turnstileSubmitting,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -1361,7 +1554,7 @@ internal fun ProbeEditorSheet(
                             selected = selected,
                             onClick = { kindName = option.name },
                             label = { Text(probeKindName(option)) },
-                            enabled = !editor.busy,
+                            enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
                             shape = PlazaChipDefaults.shape,
                             colors = PlazaChipDefaults.filterChipColors(inCard = false),
                             border = PlazaChipDefaults.border(selected),
@@ -1388,7 +1581,7 @@ internal fun ProbeEditorSheet(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Next,
                 ),
-                enabled = !editor.busy,
+                enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
                 singleLine = true,
                 isError = editor.error == io.github.nodyssey.data.probe.ProbeError.ADDRESS,
             )
@@ -1404,18 +1597,114 @@ internal fun ProbeEditorSheet(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        if (address.isNotBlank() && !editor.busy) onSave(name, address, kind)
+                        if (address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting) {
+                            onSave(name, address, kind)
+                        }
                     },
                 ),
-                enabled = !editor.busy,
+                enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
                 singleLine = true,
             )
 
-            editor.error?.let { ProbeErrorBanner(it) }
+            if (turnstileAvailable && !turnstileVerified && turnstileChallenge == null &&
+                editor.error != io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
+            ) {
+                TextButton(
+                    onClick = ::loadTurnstileChallenge,
+                    enabled = address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(Res.string.probe_verify_turnstile))
+                }
+            }
+
+            if (turnstileLoading || turnstileSubmitting) {
+                Text(
+                    text = stringResource(Res.string.probe_testing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (turnstileFailed) {
+                Text(
+                    text = stringResource(Res.string.probe_turnstile_load_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                if (editor.error != io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED) {
+                    TextButton(
+                        onClick = ::loadTurnstileChallenge,
+                        enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.probe_verify_turnstile))
+                    }
+                }
+            }
+            turnstileChallenge?.takeUnless { turnstileVerified }?.let { challenge ->
+                if (!turnstileSubmitting) {
+                    CompositionLocalProvider(LocalTurnstileOrigin provides challenge.origin) {
+                        TurnstileWidget(
+                            sitekey = challenge.siteKey,
+                            darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                            userAgent = requireNotNull(turnstileUserAgent),
+                            resetSignal = turnstileResetSignal,
+                            onToken = { token ->
+                                if (!turnstileSubmitting) {
+                                    turnstileSubmitting = true
+                                    turnstileFailed = false
+                                    turnstileScope.launch {
+                                        try {
+                                            onSubmitTurnstileToken?.invoke(address, kind, token)
+                                            turnstileChallenge = null
+                                            turnstileVerified = true
+                                        } catch (_: Exception) {
+                                            turnstileFailed = true
+                                            turnstileResetSignal += 1
+                                        } finally {
+                                            turnstileSubmitting = false
+                                        }
+                                    }
+                                }
+                            },
+                            onExpired = {
+                                if (!turnstileSubmitting) {
+                                    turnstileFailed = true
+                                    turnstileResetSignal += 1
+                                }
+                            },
+                            onUnavailable = { if (!turnstileSubmitting) turnstileFailed = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                        )
+                    }
+                }
+            }
+            if (turnstileVerified) {
+                Text(
+                    text = stringResource(Res.string.probe_turnstile_verified),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            editor.error?.takeUnless {
+                it == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED && turnstileVerified
+            }?.let { error ->
+                ProbeErrorBanner(
+                    error = error,
+                    onVerifyTurnstile = if (error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED &&
+                        turnstileAvailable && !turnstileVerified
+                    ) {
+                        ::loadTurnstileChallenge
+                    } else {
+                        null
+                    },
+                )
+            }
 
             Button(
                 onClick = { onSave(name, address, kind) },
-                enabled = address.isNotBlank() && !editor.busy,
+                enabled = address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = ButtonDefaults.MediumContainerHeight),
@@ -1436,7 +1725,7 @@ internal fun ProbeEditorSheet(
             if (panel != null) {
                 TextButton(
                     onClick = { confirmRemove = true },
-                    enabled = !editor.busy,
+                    enabled = !editor.busy && !turnstileSubmitting,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(

@@ -85,6 +85,7 @@ import io.github.nodyssey.ui.resources.probe_error_challenge
 import io.github.nodyssey.ui.resources.probe_error_format
 import io.github.nodyssey.ui.resources.probe_error_network
 import io.github.nodyssey.ui.resources.probe_error_storage
+import io.github.nodyssey.ui.resources.probe_error_turnstile
 import io.github.nodyssey.ui.resources.probe_kind_cfsm_hint
 import io.github.nodyssey.ui.resources.probe_kind_komari_hint
 import io.github.nodyssey.ui.resources.probe_kind_monitor_hint
@@ -123,6 +124,7 @@ import io.github.nodyssey.ui.resources.probe_uptime_minutes
 import io.github.nodyssey.ui.resources.probe_uptime_short_days
 import io.github.nodyssey.ui.resources.probe_uptime_short_hours
 import io.github.nodyssey.ui.resources.probe_uptime_short_minutes
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.LayerCard
@@ -1272,12 +1274,19 @@ internal fun ProbeErrorBanner(
     error: ProbeError,
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
+    onVerifyTurnstile: (() -> Unit)? = null,
 ) {
     InlineBanner(
         text = probeErrorMessage(error),
         icon = PlazaIcons.ErrorCircle,
         modifier = modifier,
-        action = onRetry?.let { retry ->
+        action = onVerifyTurnstile?.let { verify ->
+            {
+                TextButton(onClick = verify) {
+                    Text(stringResource(Res.string.probe_verify_turnstile))
+                }
+            }
+        } ?: onRetry?.let { retry ->
             {
                 TextButton(onClick = retry) {
                     Text(stringResource(Res.string.action_retry))
@@ -1302,6 +1311,7 @@ internal fun probeErrorMessage(error: ProbeError): String = stringResource(
         ProbeError.ADDRESS -> Res.string.probe_error_address
         ProbeError.ACCESS -> Res.string.probe_error_access
         ProbeError.CHALLENGE -> Res.string.probe_error_challenge
+        ProbeError.TURNSTILE_REQUIRED -> Res.string.probe_error_turnstile
         ProbeError.UNSUPPORTED -> Res.string.probe_error_format
         ProbeError.NETWORK -> Res.string.probe_error_network
         ProbeError.STORAGE -> Res.string.probe_error_storage

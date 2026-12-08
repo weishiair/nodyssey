@@ -73,6 +73,8 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
         container.probeRepository?.let { repository ->
             ProbeRoute(
                 viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
+                turnstileEnabled = container.probeTurnstileEnabled,
+                userAgent = container.userAgent,
                 onBack = { backStack.removeLastOrNull() },
                 onOpenNode = { panelId, nodeId -> backStack.add(ServerProbeNodeKey(panelId, nodeId)) },
             )

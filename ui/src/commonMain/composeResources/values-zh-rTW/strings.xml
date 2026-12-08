@@ -1055,6 +1055,11 @@
     <string name="probe_error_address">請輸入 HTTPS 面板的首頁地址。</string>
     <string name="probe_error_access">面板拒絕存取，請確認已開啟公開存取。</string>
     <string name="probe_error_challenge">面板開啟了人機驗證（Turnstile），無法直接讀取公開介面。</string>
+    <string name="probe_error_turnstile">此面板需要完成一次 Turnstile 驗證後才能讀取受保護的資料。</string>
+    <string name="probe_verify_turnstile">手動驗證</string>
+    <string name="probe_turnstile_title">驗證此面板</string>
+    <string name="probe_turnstile_verified">驗證已完成；如需儲存，請點「測試並儲存」。</string>
+    <string name="probe_turnstile_load_failed">無法載入驗證元件，請檢查地址後重試。</string>
     <string name="probe_error_format">無法讀取面板資料，請檢查面板類型、地址或版本。</string>
     <string name="probe_error_network">暫時無法連上面板，請稍後重新整理。</string>
     <string name="probe_error_storage">無法讀寫本機面板資料。</string>

@@ -37,6 +37,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
+data class ProbeTurnstileInfo(val origin: String, val siteKey: String)
+
 data class ProbeEditorState(
     val panel: ProbePanel? = null,
     val busy: Boolean = false,
@@ -545,6 +547,15 @@ class ProbeViewModel(
     fun removePanel() {
         editPanel { panel -> repository.remove(requireNotNull(panel).id) }
     }
+
+    suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind): ProbeTurnstileInfo? = try {
+        repository.loadTurnstileChallenge(address, kind).let { ProbeTurnstileInfo(it.origin, it.siteKey) }
+    } catch (failure: ProbeException) {
+        if (failure.error == ProbeError.UNSUPPORTED) null else throw failure
+    }
+
+    suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String) =
+        repository.submitTurnstileToken(address, kind, token)
 
     private fun editPanel(edit: suspend (ProbePanel?) -> Unit) {
         val editor = state.value.editor ?: return

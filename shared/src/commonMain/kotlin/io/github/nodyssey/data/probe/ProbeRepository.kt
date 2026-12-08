@@ -38,6 +38,7 @@ enum class ProbeError {
     ADDRESS,
     ACCESS,
     CHALLENGE,
+    TURNSTILE_REQUIRED,
     UNSUPPORTED,
     NETWORK,
     STORAGE,
@@ -124,6 +125,9 @@ data class ProbeSnapshot(
     val latencyTargetNames: Map<Long, String> = emptyMap(),
 )
 
+/** Public CFSM metadata required to render its real, origin-bound Turnstile widget. */
+data class ProbeTurnstileChallenge(val origin: String, val siteKey: String)
+
 @Serializable
 data class ProbePanel(
     val id: String,
@@ -136,6 +140,15 @@ data class ProbePanel(
 
 interface ProbeRepository {
     val panels: Flow<List<ProbePanel>>
+
+    /** Fetch the CFSM panel's public Turnstile site key from the panel's own origin. */
+    suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind): ProbeTurnstileChallenge =
+        throw ProbeException(ProbeError.UNSUPPORTED)
+
+    /** Exchange a real one-time widget token for a short-lived server-issued credential. */
+    suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String) {
+        throw ProbeException(ProbeError.UNSUPPORTED)
+    }
 
     /** A panel is saved together with its first successful snapshot. */
     suspend fun save(id: String?, name: String, address: String, kind: ProbeKind)
@@ -151,6 +164,8 @@ class DefaultProbeRepository(
     private val clock: AppClock,
     private val dispatchers: AppDispatchers,
 ) : ProbeRepository {
+    private data class NormalizedPanelAddress(val host: String, val origin: String)
+
     private data class RefreshKey(val id: String, val address: String, val kind: ProbeKind, val epoch: Long)
 
     private sealed interface RefreshCompletion {
@@ -162,6 +177,18 @@ class DefaultProbeRepository(
     }
 
     private val client = ProbePanelClient(http)
+
+    override suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind): ProbeTurnstileChallenge {
+        if (kind != ProbeKind.CFSM) throw ProbeException(ProbeError.UNSUPPORTED)
+        val origin = normalizePanelAddress(address).origin
+        return withContext(dispatchers.io) { client.loadCfsmTurnstileChallenge(origin) }
+    }
+
+    override suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String) {
+        if (kind != ProbeKind.CFSM) throw ProbeException(ProbeError.UNSUPPORTED)
+        val origin = normalizePanelAddress(address).origin
+        withContext(dispatchers.io) { client.submitCfsmTurnstileToken(origin, token, clock.nowMillis()) }
+    }
 
     // Lock order is strictly writeMutex -> stateMutex (or stateMutex alone) to guarantee deadlock freedom.
     private val writeMutex = Mutex()
@@ -180,10 +207,11 @@ class DefaultProbeRepository(
             throw it
         }
 
-    override suspend fun save(id: String?, name: String, address: String, kind: ProbeKind) {
+    private fun normalizePanelAddress(address: String): NormalizedPanelAddress {
         val input = address.trim()
         val url = WebUrl.parse(if ("://" in input) input else "https://$input")
-        val host = url?.host?.lowercase() ?: throw ProbeException(ProbeError.ADDRESS)
+            ?: throw ProbeException(ProbeError.ADDRESS)
+        val host = url.host?.lowercase() ?: throw ProbeException(ProbeError.ADDRESS)
         if (url.scheme != "https" || url.userInfo != null || url.rawQuery != null || url.fragment != null ||
             url.path.orEmpty() !in setOf("", "/") || url.port !in -1..65535 || url.port == 0 ||
             !isValidHost(host)
@@ -191,6 +219,13 @@ class DefaultProbeRepository(
             throw ProbeException(ProbeError.ADDRESS)
         }
         val origin = "https://$host" + (if (url.port != -1 && url.port != 443) ":${url.port}" else "")
+        return NormalizedPanelAddress(host, origin)
+    }
+
+    override suspend fun save(id: String?, name: String, address: String, kind: ProbeKind) {
+        val normalizedAddress = normalizePanelAddress(address)
+        val host = normalizedAddress.host
+        val origin = normalizedAddress.origin
         val snapshot = fetch(origin, kind)
         val panel = ProbePanel(id ?: Uuid.random().toString(), name.trim().ifBlank { host }, origin, kind, snapshot)
         writeMutex.withLock {
