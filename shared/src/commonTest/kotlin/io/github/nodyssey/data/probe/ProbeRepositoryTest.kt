@@ -1819,7 +1819,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `list sort and compact preferences persist across instances, survive panel saves, and ignore unknown sort values`() = runTest {
+    fun `list sort and compact preferences persist across instances and ignore unknown sort values`() = runTest {
         val transport = RecordingTransport(httpResponse(KOMARI_NODES), httpResponse(Fixtures.load("probe/komari-latest.json")))
         val fixture = Fixture(this, transport)
         val repo = fixture.repository()

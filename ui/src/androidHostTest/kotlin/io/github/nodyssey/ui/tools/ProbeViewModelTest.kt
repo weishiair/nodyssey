@@ -1,5 +1,7 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import io.github.nodyssey.data.probe.ProbeAuthInput
 import io.github.nodyssey.data.probe.ProbeAuthMode
 import io.github.nodyssey.data.probe.ProbeError
@@ -21,7 +23,9 @@ import io.github.nodyssey.data.probe.ProbeSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -303,7 +307,7 @@ class ProbeViewModelTest {
             assertFalse(key1 in viewModel.uiState.value.cardLatencyFailed)
 
             // Editing panel address evicts old key and isolates cache for new address.
-            repo.panels.value = listOf(panelB, monitorPanel)
+            repo.panelsFlow.value = listOf(panelB, monitorPanel)
             advanceUntilIdle()
             assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(key1))
 
@@ -358,7 +362,7 @@ class ProbeViewModelTest {
 
             // Switching the panel from PUBLIC to SESSION must evict the old key and allow a fresh load under SESSION.
             val authPanel = publicPanel.copy(authMode = ProbeAuthMode.SESSION)
-            repo.panels.value = listOf(authPanel)
+            repo.panelsFlow.value = listOf(authPanel)
             advanceUntilIdle()
             assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(publicKey))
 
@@ -375,14 +379,16 @@ class ProbeViewModelTest {
         }
 
     @Test
-    fun `list sort and compact preferences persist across view models, resist mid-write panel updates, and roll back on storage error`() =
+    fun `list sort and compact preferences persist across view models and retry storage errors`() =
         runTest(mainDispatcher) {
             val writeStarted = CompletableDeferred<Unit>()
             val releaseWrite = CompletableDeferred<Unit>()
             var failWrite = false
+            var refreshCalls = 0
             val panel = samplePanel(ProbeKind.LITE)
             val repo = FakeProbeRepository(
                 initial = listOf(panel),
+                onRefresh = { refreshCalls++ },
                 onSetListSort = { sort, store ->
                     if (failWrite) throw ProbeException(ProbeError.STORAGE)
                     if (sort == ProbeListSort.PANEL_ORDER) {
@@ -405,7 +411,7 @@ class ProbeViewModelTest {
             firstVm.setListSort(ProbeListSort.PANEL_ORDER)
             assertEquals(ProbeListSort.PANEL_ORDER, firstVm.uiState.value.listSort)
             writeStarted.await()
-            repo.panels.value = listOf(panel.copy(name = "Panel Refreshed"))
+            repo.panelsFlow.value = listOf(panel.copy(name = "Panel Refreshed"))
             advanceUntilIdle()
             assertEquals(ProbeListSort.PANEL_ORDER, firstVm.uiState.value.listSort)
 
@@ -421,7 +427,7 @@ class ProbeViewModelTest {
             assertEquals(ProbeListSort.PANEL_ORDER, reopenedVm.uiState.value.listSort)
             assertEquals(true, reopenedVm.uiState.value.compactOverride)
 
-            // Storage write failures roll back to the last persisted preference and surface storageError.
+            // Storage write failures roll back to the last persisted preference and keep storageError across panel ticks.
             failWrite = true
             reopenedVm.setListSort(ProbeListSort.CPU)
             reopenedVm.setCompactOverride(false)
@@ -429,6 +435,83 @@ class ProbeViewModelTest {
             assertEquals(ProbeListSort.PANEL_ORDER, reopenedVm.uiState.value.listSort)
             assertEquals(true, reopenedVm.uiState.value.compactOverride)
             assertTrue(reopenedVm.uiState.value.storageError)
+
+            repo.panelsFlow.value = listOf(panel.copy(name = "Panel Tick"))
+            advanceUntilIdle()
+            assertTrue(reopenedVm.uiState.value.storageError)
+
+            // Retrying from the storage banner retries the failed preference saves instead of only refreshing panels.
+            failWrite = false
+            reopenedVm.retryStorage()
+            advanceUntilIdle()
+            assertEquals(ProbeListSort.CPU, reopenedVm.uiState.value.listSort)
+            assertEquals(false, reopenedVm.uiState.value.compactOverride)
+            assertEquals(ProbeListPreferences(sort = ProbeListSort.CPU, compactOverride = false), repo.listPreferences.value)
+            assertFalse(reopenedVm.uiState.value.storageError)
+            assertEquals(0, refreshCalls)
+        }
+
+    @Test
+    fun `panel storage read failure terminates observer so retry recovers instead of staying stuck loading`() =
+        runTest(mainDispatcher) {
+            val panel = samplePanel(ProbeKind.LITE)
+            var failPanelsRead = true
+            val repo = FakeProbeRepository(
+                initial = listOf(panel),
+                initialPreferences = ProbeListPreferences(sort = ProbeListSort.PANEL_ORDER, compactOverride = true),
+                panelsSource = { backing ->
+                    flow {
+                        if (failPanelsRead) throw ProbeException(ProbeError.STORAGE)
+                        backing.collect { emit(it) }
+                    }
+                },
+            )
+            val viewModel = ProbeViewModel(repo)
+            advanceUntilIdle()
+            assertEquals(null, viewModel.uiState.value.panels)
+            assertTrue(viewModel.uiState.value.storageError)
+
+            failPanelsRead = false
+            viewModel.retryStorage()
+            advanceUntilIdle()
+            assertEquals(listOf(panel), viewModel.uiState.value.panels)
+            assertEquals(ProbeListSort.PANEL_ORDER, viewModel.uiState.value.listSort)
+            assertEquals(true, viewModel.uiState.value.compactOverride)
+            assertFalse(viewModel.uiState.value.storageError)
+        }
+
+    @Test
+    fun `queued preference writes survive ViewModel clearing on back navigation`() =
+        runTest(mainDispatcher) {
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val releaseFirstWrite = CompletableDeferred<Unit>()
+            val repo = FakeProbeRepository(
+                initial = listOf(samplePanel(ProbeKind.LITE)),
+                onSetListSort = { sort, store ->
+                    if (sort == ProbeListSort.PANEL_ORDER) {
+                        firstWriteStarted.complete(Unit)
+                        releaseFirstWrite.await()
+                    }
+                    store.value = store.value.copy(sort = sort)
+                },
+            )
+            val store = ViewModelStore()
+            val viewModel = ViewModelProvider.create(store, ProbeViewModel.factory(repo))[ProbeViewModel::class]
+            advanceUntilIdle()
+
+            // First write holds prefsWriteMutex; queued sort and compact updates must still commit after onCleared.
+            viewModel.setListSort(ProbeListSort.PANEL_ORDER)
+            firstWriteStarted.await()
+            viewModel.setListSort(ProbeListSort.CPU)
+            viewModel.setCompactOverride(true)
+            store.clear()
+
+            releaseFirstWrite.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                ProbeListPreferences(sort = ProbeListSort.CPU, compactOverride = true),
+                repo.listPreferences.value,
+            )
         }
 
     private fun samplePanel(kind: ProbeKind) = ProbePanel(
@@ -461,6 +544,7 @@ class ProbeViewModelTest {
     private class FakeProbeRepository(
         initial: List<ProbePanel>,
         initialPreferences: ProbeListPreferences = ProbeListPreferences(),
+        private val panelsSource: (MutableStateFlow<List<ProbePanel>>) -> Flow<List<ProbePanel>> = { it },
         private val onSave: suspend (String?, String, String, ProbeKind, ProbeAuthInput) -> Unit = { _, _, _, _, _ -> },
         private val onRefresh: suspend (ProbePanel) -> Unit = {},
         private val onMonitorLatencies: suspend (ProbePanel, ProbeNode) -> List<ProbeLatency> = { _, _ -> emptyList() },
@@ -474,7 +558,9 @@ class ProbeViewModelTest {
             store.value = store.value.copy(compactOverride = compact)
         },
     ) : ProbeRepository {
-        override val panels = MutableStateFlow(initial)
+        val panelsFlow = MutableStateFlow(initial)
+        override val panels: Flow<List<ProbePanel>>
+            get() = panelsSource(panelsFlow)
         override val listPreferences = MutableStateFlow(initialPreferences)
 
         override suspend fun save(

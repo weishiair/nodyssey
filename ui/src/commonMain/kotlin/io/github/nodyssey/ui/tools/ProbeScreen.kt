@@ -221,6 +221,7 @@ internal fun ProbeRoute(
         onDismissEditor = viewModel::closeEditor,
         onSavePanel = viewModel::savePanel,
         onRemovePanel = viewModel::removePanel,
+        onRetryStorage = viewModel::retryStorage,
         onSortChange = viewModel::setListSort,
         onCompactChange = viewModel::setCompactOverride,
         onLoadCardLatencies = viewModel::loadCardLatencySparklines,
@@ -238,6 +239,7 @@ internal fun ProbeScreen(
     onDismissEditor: () -> Unit,
     onSavePanel: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemovePanel: () -> Unit,
+    onRetryStorage: () -> Unit = onRefresh,
     onSortChange: (ProbeListSort) -> Unit = {},
     onCompactChange: (Boolean) -> Unit = {},
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
@@ -378,7 +380,7 @@ internal fun ProbeScreen(
                         if (state.storageError) {
                             item(key = "storage-error", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
-                                    ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRefresh)
+                                    ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRetryStorage)
                                 }
                             }
                         }
