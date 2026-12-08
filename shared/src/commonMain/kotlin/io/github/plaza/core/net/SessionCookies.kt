@@ -47,6 +47,15 @@ class SessionCookies(
                 .sortedBy { (name, _) -> name }
                 .joinToString(";") { (name, value) -> "$name=$value" }
                 .hashCode(),
+            // Scoped strictly to the signed-in session cookies across all session hosts so renewing
+            // `cf_clearance` for the same account does not look like switching accounts.
+            accountFingerprint =
+            pairs
+                .filter { (name, value) -> name in config.sessionCookieNames && value.isNotBlank() }
+                .distinct()
+                .sortedWith(compareBy({ it.first }, { it.second }))
+                .joinToString(";") { (name, value) -> "$name=$value" }
+                .hashCode(),
         )
     }
 
@@ -156,4 +165,6 @@ data class CookieSnapshot(
     val hasClearance: Boolean,
     /** Changes whenever a deciding cookie is issued, renewed or cleared. */
     val fingerprint: Int,
+    /** Changes only when the signed-in session cookies change; ignores `cf_clearance` renewals. */
+    val accountFingerprint: Int = fingerprint,
 )
