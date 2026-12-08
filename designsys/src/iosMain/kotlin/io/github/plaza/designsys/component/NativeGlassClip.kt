@@ -77,34 +77,61 @@ internal class NativeClipContainer(val content: UIView) : UIView(frame = CGRectZ
         height: Double = 0.0,
         gone: Boolean = false,
     ) {
+        var layoutChanged = false
         if (clipped) {
-            clipLeft.constant = x
-            clipTop.constant = y
-            clipWidth.constant = width.coerceAtLeast(0.0)
-            clipHeight.constant = height.coerceAtLeast(0.0)
+            val w = width.coerceAtLeast(0.0)
+            val h = height.coerceAtLeast(0.0)
+            if (clipLeft.constant != x) {
+                clipLeft.constant = x
+                layoutChanged = true
+            }
+            if (clipTop.constant != y) {
+                clipTop.constant = y
+                layoutChanged = true
+            }
+            if (clipWidth.constant != w) {
+                clipWidth.constant = w
+                layoutChanged = true
+            }
+            if (clipHeight.constant != h) {
+                clipHeight.constant = h
+                layoutChanged = true
+            }
             if (!this.clipped) {
                 clipRight.active = false
                 clipBottom.active = false
                 clipWidth.active = true
                 clipHeight.active = true
                 this.clipped = true
+                layoutChanged = true
             }
             clipView.clipsToBounds = true
         } else {
-            clipLeft.constant = 0.0
-            clipTop.constant = 0.0
+            if (clipLeft.constant != 0.0) {
+                clipLeft.constant = 0.0
+                layoutChanged = true
+            }
+            if (clipTop.constant != 0.0) {
+                clipTop.constant = 0.0
+                layoutChanged = true
+            }
             if (this.clipped) {
                 clipWidth.active = false
                 clipHeight.active = false
                 clipRight.active = true
                 clipBottom.active = true
                 this.clipped = false
+                layoutChanged = true
             }
             clipView.clipsToBounds = false
         }
         clipView.hidden = gone
         userInteractionEnabled = !gone
         accessibilityElementsHidden = gone
+        if (layoutChanged) {
+            setNeedsLayout()
+            clipView.setNeedsLayout()
+        }
     }
 
     override fun hitTest(point: CValue<CGPoint>, withEvent: UIEvent?): UIView? =
