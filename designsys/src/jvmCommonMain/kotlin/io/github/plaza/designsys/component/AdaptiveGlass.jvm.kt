@@ -6,7 +6,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
 @Composable
-actual fun AdaptiveGlassButton(action: GlassAction, modifier: Modifier, fallback: @Composable () -> Unit) = fallback()
+actual fun AdaptiveGlassButton(
+    action: GlassAction,
+    modifier: Modifier,
+    floating: Boolean,
+    fallback: @Composable () -> Unit,
+) = fallback()
 
 @Composable
 actual fun AdaptiveGlassToolbar(

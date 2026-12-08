@@ -36,11 +36,18 @@ data class GlassMenuAction(
     val destructive: Boolean = false,
 )
 
-/** Native Liquid Glass on supported iOS, the original component everywhere else. */
+/**
+ * Native Liquid Glass on supported iOS, the original component everywhere else.
+ *
+ * Set [floating] when a non-prominent button hovers over scrolling content rather than resting on
+ * a solid bar or page surface: before iOS 26, bare system-gray buttons use translucent `systemFill`
+ * without blur, so floating controls need a system material backdrop to stay legible.
+ */
 @Composable
 expect fun AdaptiveGlassButton(
     action: GlassAction,
     modifier: Modifier = Modifier,
+    floating: Boolean = false,
     fallback: @Composable () -> Unit,
 )
 
