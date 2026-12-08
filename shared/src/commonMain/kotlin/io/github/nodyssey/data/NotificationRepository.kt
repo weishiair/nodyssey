@@ -166,8 +166,8 @@ data class ForumNotification(
  */
 class ConversationReadSnapshot internal constructor(
     val version: Long = 0L,
-    internal val allMessagesReadVersion: Long = 0L,
-    internal val markAllMessagesInFlight: Boolean = false,
+    val allMessagesReadVersion: Long = 0L,
+    val markAllMessagesInFlight: Boolean = false,
     internal val marks: Map<Long, ConversationReadMark> = emptyMap(),
 ) {
     /** True when a `message/list` snapshot from [fetchStartVersion] is still suppressed by mark-all. */

@@ -493,15 +493,15 @@ class NotificationsViewModelTest {
             advanceUntilIdle()
             assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
 
-            // A later count poll reports a new unread message while the conversation list has not
-            // reloaded yet; the second mark-all fails, and the follow-up refresh also fails.
+            // A later count poll reports a new unread message while the conversation list fails to
+            // reload; the second mark-all fails, and the follow-up refresh also fails.
+            messages.fails = true
             api.counts = """{"message":1}"""
             repository.refreshCounts()
             runCurrent()
             assertTrue(viewModel.uiState.value.hasUnread)
 
             messages.markAllError = SiteException(SiteError.Network)
-            messages.fails = true
             viewModel.markAllRead()
             advanceUntilIdle()
 
@@ -640,7 +640,8 @@ class NotificationsViewModelTest {
             assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
 
             // Clean second mark-all (counts drops to 0), then a later background count poll reports
-            // message 102 within the 30s throttle: returning via refreshIfStale must reload rows.
+            // message 102 within the 30s throttle while the auto-reload transiently fails:
+            // returning via refreshIfStale must retry and reload rows without waiting 30s.
             messages.markAllGate = null
             api.counts = """{"message":0}"""
             viewModel.markAllRead()
@@ -651,15 +652,168 @@ class NotificationsViewModelTest {
             now += 5_000L
             messages.latestMessageId = 102L
             messages.updatedAtMillis = now
+            messages.fails = true
             api.counts = """{"message":1}"""
             repository.refreshCounts()
-            runCurrent()
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            messages.fails = false
             viewModel.refreshIfStale()
             advanceUntilIdle()
 
             assertEquals(1, viewModel.uiState.value.counts.messages)
             assertEquals(102L, viewModel.uiState.value.conversations.single().latestMessageId)
             assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `overlapping markAllRead and another conversation read still surfaces a new conversation's red dot`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val now = 1_785_000_000_000L
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { now },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+
+            // Start markAllRead; while it is in flight, two new messages arrive (conv 8 & conv 9)
+            // and conv 8 starts its own single-conversation markRead.
+            val markAllGate = CompletableDeferred<Unit>()
+            messages.markAllGate = markAllGate
+            viewModel.markAllRead()
+            runCurrent()
+
+            val conv8Claim =
+                requireNotNull(
+                    repository.beginConversationMarkRead(
+                        uid = 8L,
+                        messageIds = listOf(200L),
+                        lastMessageId = 200L,
+                        lastTimestampMillis = now + 10_000L,
+                    ),
+                )
+
+            // markAllRead confirms while conv 8's single read is still in flight: the immediate
+            // refreshCounts() after confirmMarkAllMessagesRead() is blocked by conv 8's in-flight
+            // read and stays 0.
+            api.counts = """{"message":2}"""
+            markAllGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Conv 8 finishes its single read and refreshes counts -> server answers 1 (conv 9).
+            // The ViewModel must automatically reload conversations so conv 9 shows its red dot.
+            messages.customConversations =
+                listOf(
+                    MessageConversation(
+                        uid = 9L,
+                        userName = "peer9",
+                        avatarUrl = null,
+                        snippet = contentPreview("新消息"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 20_000L,
+                        updatedAtText = null,
+                        unreadCount = 1,
+                        isSystem = false,
+                        latestMessageId = 201L,
+                    ),
+                    MessageConversation(
+                        uid = 8L,
+                        userName = "peer8",
+                        avatarUrl = null,
+                        snippet = contentPreview("已读"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 10_000L,
+                        updatedAtText = null,
+                        unreadCount = 0,
+                        isSystem = false,
+                        latestMessageId = 200L,
+                    ),
+                    MessageConversation(
+                        uid = 7L,
+                        userName = "nssk",
+                        avatarUrl = null,
+                        snippet = contentPreview("在的"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now,
+                        updatedAtText = null,
+                        unreadCount = 0,
+                        isSystem = false,
+                        latestMessageId = 100L,
+                    ),
+                )
+            api.counts = """{"message":1}"""
+            repository.confirmConversationRead(
+                uid = 8L,
+                lastMessageId = 200L,
+                lastTimestampMillis = now + 10_000L,
+                callId = conv8Claim.callId,
+            )
+            repository.refreshCounts()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            val rows = viewModel.uiState.value.conversations.associateBy { it.uid }
+            assertEquals(1, rows.getValue(9L).unreadCount)
+            assertEquals(0, rows.getValue(8L).unreadCount)
+            assertEquals(0, rows.getValue(7L).unreadCount)
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            // Also verify the failure path: a second markAllRead overlaps with conv 10's single
+            // read, which fails after markAllRead confirms -> conv 10's red dot must appear once
+            // its failure releases refreshCounts().
+            val secondGate = CompletableDeferred<Unit>()
+            messages.markAllGate = secondGate
+            viewModel.markAllRead()
+            runCurrent()
+            val conv10Claim =
+                requireNotNull(
+                    repository.beginConversationMarkRead(
+                        uid = 10L,
+                        messageIds = listOf(300L),
+                        lastMessageId = 300L,
+                        lastTimestampMillis = now + 30_000L,
+                    ),
+                )
+            secondGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            messages.customConversations =
+                listOf(
+                    MessageConversation(
+                        uid = 10L,
+                        userName = "peer10",
+                        avatarUrl = null,
+                        snippet = contentPreview("未读"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 30_000L,
+                        updatedAtText = null,
+                        unreadCount = 1,
+                        isSystem = false,
+                        latestMessageId = 300L,
+                    ),
+                )
+            api.counts = """{"message":1}"""
+            repository.failConversationRead(uid = 10L, callId = conv10Claim.callId)
+            repository.refreshCounts()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(1, viewModel.uiState.value.conversations.single { it.uid == 10L }.unreadCount)
         }
 
     private fun viewModel(
@@ -690,10 +844,12 @@ private class FakeMessages(
     var conversationsGate: CompletableDeferred<Unit>? = null
     var markAllGate: CompletableDeferred<Unit>? = null
     var markAllError: Throwable? = null
+    var customConversations: List<MessageConversation>? = null
 
     override suspend fun conversations(): List<MessageConversation> {
         conversationsGate?.await()
         if (fails) throw SiteException(SiteError.Network)
+        customConversations?.let { return it }
         return listOf(
             MessageConversation(
                 uid = 7,

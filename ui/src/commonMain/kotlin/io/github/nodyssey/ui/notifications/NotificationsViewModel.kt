@@ -50,6 +50,12 @@ class NotificationsViewModel(
         MutableStateFlow(NotificationsUiState(isSignedIn = session.state.value.isSignedIn))
     val uiState: StateFlow<NotificationsUiState> = _uiState.asStateFlow()
     private var loadJob: Job? = null
+    private var loadJobStartReadVersion = 0L
+    private var loadJobStartInteractionVersion = 0L
+    private var markAllConversationsReloadJob: Job? = null
+    private var markAllConversationsReloadedVersion = 0L
+    private var markAllInteractionsReloadJob: Job? = null
+    private var markAllInteractionsReloadedVersion = 0L
     private var pickerJob: Job? = null
     private var rawItems: List<ForumNotification> = emptyList()
     private var rawItemsVersion = 0L
@@ -78,6 +84,12 @@ class NotificationsViewModel(
                 repository.reconcileSession(value.isSignedIn, value.accountFingerprint)
                 if (!value.isSignedIn || switchedAccount) {
                     loadJob?.cancel()
+                    loadJobStartReadVersion = 0L
+                    loadJobStartInteractionVersion = 0L
+                    markAllConversationsReloadJob?.cancel()
+                    markAllConversationsReloadedVersion = 0L
+                    markAllInteractionsReloadJob?.cancel()
+                    markAllInteractionsReloadedVersion = 0L
                     pickerJob?.cancel()
                     rawItems = emptyList()
                     rawItemsVersion = 0L
@@ -104,13 +116,17 @@ class NotificationsViewModel(
         // The badges are the repository's, not this screen's: a conversation read on board 7f has to
         // move them too, and that happens while this view model is doing nothing at all.
         repository.counts
-            .onEach { counts -> _uiState.update { it.copy(counts = counts) } }
-            .launchIn(viewModelScope)
+            .onEach { counts ->
+                _uiState.update { it.copy(counts = counts) }
+                maybeReloadConversationsAfterMarkAll()
+                maybeReloadInteractionsAfterMarkAll()
+            }.launchIn(viewModelScope)
         repository.conversationReads
             .onEach { reads ->
                 _uiState.update { state ->
                     state.copy(conversations = reads.reconcile(rawConversations, rawConversationsVersion))
                 }
+                maybeReloadConversationsAfterMarkAll()
             }.launchIn(viewModelScope)
         if (drafts != null) {
             viewModelScope.launch {
@@ -157,12 +173,22 @@ class NotificationsViewModel(
     fun refresh() {
         if (!session.state.value.isSignedIn) return
         val account = session.state.value
+        loadJobStartReadVersion = repository.conversationReads.value.version
+        loadJobStartInteractionVersion = interactionMutationVersion
         loadJob?.cancel()
+        if (loadJobStartReadVersion >= repository.conversationReads.value.allMessagesReadVersion) {
+            markAllConversationsReloadJob?.cancel()
+        }
+        if (loadJobStartInteractionVersion >= confirmedAllInteractionsReadVersion) {
+            markAllInteractionsReloadJob?.cancel()
+        }
         loadJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoading = true, errors = emptyMap()) }
                 val startReadVersion = repository.conversationReads.value.version
                 val startInteractionVersion = interactionMutationVersion
+                loadJobStartReadVersion = startReadVersion
+                loadJobStartInteractionVersion = startInteractionVersion
                 val itemsRequestId = ++nextItemsRequestId
                 val conversationsRequestId = ++nextConversationsRequestId
                 // The counts land on screen through the repository's own flow, which is also what
@@ -258,6 +284,7 @@ class NotificationsViewModel(
         var pendingMarkAllCallId = 0L
         var pendingInteractionsReadVersion = 0L
         if (tab == NotificationTab.MESSAGES) {
+            markAllConversationsReloadJob?.cancel()
             pendingMarkAllCallId = repository.beginMarkAllMessagesRead()
             _uiState.update {
                 it.copy(
@@ -268,6 +295,7 @@ class NotificationsViewModel(
                 )
             }
         } else {
+            markAllInteractionsReloadJob?.cancel()
             interactionMutationVersion++
             pendingInteractionsReadVersion = interactionMutationVersion
             allInteractionsReadVersion = pendingInteractionsReadVersion
@@ -295,41 +323,8 @@ class NotificationsViewModel(
                                     repository.confirmMarkAllMessagesRead(pendingMarkAllCallId)
                                     // A failing follow-up count read must not roll back a write that
                                     // already succeeded server-side.
-                                    val freshCounts = runCatchingExceptCancellation { repository.refreshCounts() }.getOrNull()
-                                    if (
-                                        freshCounts != null &&
-                                        freshCounts.messages > 0 &&
-                                        session.state.value.isSignedIn &&
-                                        session.state.value.accountFingerprint == account.accountFingerprint
-                                    ) {
-                                        val startReadVersion = repository.conversationReads.value.version
-                                        val conversationsRequestId = ++nextConversationsRequestId
-                                        runCatchingExceptCancellation { messages.conversations() }
-                                            .onSuccess { freshConversations ->
-                                                if (
-                                                    session.state.value.isSignedIn &&
-                                                    session.state.value.accountFingerprint == account.accountFingerprint &&
-                                                    conversationsRequestId >= appliedConversationsRequestId &&
-                                                    startReadVersion >= rawConversationsVersion
-                                                ) {
-                                                    appliedConversationsRequestId = conversationsRequestId
-                                                    rawConversations = freshConversations
-                                                    rawConversationsVersion = startReadVersion
-                                                    _uiState.update { current ->
-                                                        current.copy(
-                                                            conversations =
-                                                            repository.conversationReads.value.reconcile(
-                                                                rawConversations,
-                                                                rawConversationsVersion,
-                                                            ),
-                                                            errors = current.errors - NotificationTab.MESSAGES,
-                                                        )
-                                                    }
-                                                }
-                                            }.onFailure {
-                                                _uiState.update { current -> current.copy(nowMillis = 0L) }
-                                            }
-                                    }
+                                    runCatchingExceptCancellation { repository.refreshCounts() }
+                                    maybeReloadConversationsAfterMarkAll()
                                 }.onFailure {
                                     repository.failMarkAllMessagesRead(pendingMarkAllCallId)
                                     refresh()
@@ -353,31 +348,7 @@ class NotificationsViewModel(
                             if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
                                 confirmedAllInteractionsReadVersion =
                                     maxOf(confirmedAllInteractionsReadVersion, pendingInteractionsReadVersion)
-                                if (repository.counts.value.interactions > 0) {
-                                    val startInteractionVersion = interactionMutationVersion
-                                    val itemsRequestId = ++nextItemsRequestId
-                                    runCatchingExceptCancellation { repository.interactions() }
-                                        .onSuccess { freshItems ->
-                                            if (
-                                                session.state.value.isSignedIn &&
-                                                session.state.value.accountFingerprint == account.accountFingerprint &&
-                                                itemsRequestId >= appliedItemsRequestId &&
-                                                startInteractionVersion >= rawItemsVersion
-                                            ) {
-                                                appliedItemsRequestId = itemsRequestId
-                                                rawItems = freshItems
-                                                rawItemsVersion = startInteractionVersion
-                                                _uiState.update { current ->
-                                                    current.copy(
-                                                        items = reconcileInteractions(rawItems, rawItemsVersion),
-                                                        errors = current.errors - NotificationTab.INTERACTIONS,
-                                                    )
-                                                }
-                                            }
-                                        }.onFailure {
-                                            _uiState.update { current -> current.copy(nowMillis = 0L) }
-                                        }
-                                }
+                                maybeReloadInteractionsAfterMarkAll()
                             }
                         }.onFailure {
                             settled = true
@@ -486,6 +457,106 @@ class NotificationsViewModel(
                 repository.conversationReads.value.reconcile(rawConversations, rawConversationsVersion),
             )
         }
+    }
+
+    /**
+     * Reloads the conversation list whenever a post-mark-all count becomes positive while the
+     * cached rows are still suppressed under `allMessagesReadVersion` — whether that count rises
+     * right after `confirmMarkAllMessagesRead()` or later once an overlapping single-conversation
+     * read finishes and releases `refreshCounts()`.
+     */
+    private fun maybeReloadConversationsAfterMarkAll() {
+        if (!viewModelScope.isActive) return
+        val account = session.state.value
+        if (!account.isSignedIn) return
+        val counts = repository.counts.value
+        val reads = repository.conversationReads.value
+        if (counts.messages <= 0 || reads.markAllMessagesInFlight) return
+        if (!reads.isSuppressedByMarkAll(rawConversationsVersion)) return
+        val markAllVersion = reads.allMessagesReadVersion
+        if (markAllVersion <= 0L || markAllConversationsReloadedVersion >= markAllVersion) return
+        if (loadJob?.isActive == true && loadJobStartReadVersion >= markAllVersion) return
+        if (markAllConversationsReloadJob?.isActive == true) return
+        markAllConversationsReloadJob =
+            viewModelScope.launch {
+                val startReadVersion = repository.conversationReads.value.version
+                val conversationsRequestId = ++nextConversationsRequestId
+                runCatchingExceptCancellation { messages.conversations() }
+                    .onSuccess { freshConversations ->
+                        if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            markAllConversationsReloadedVersion =
+                                maxOf(markAllConversationsReloadedVersion, markAllVersion)
+                            if (
+                                conversationsRequestId >= appliedConversationsRequestId &&
+                                startReadVersion >= rawConversationsVersion
+                            ) {
+                                appliedConversationsRequestId = conversationsRequestId
+                                rawConversations = freshConversations
+                                rawConversationsVersion = startReadVersion
+                                _uiState.update { current ->
+                                    current.copy(
+                                        conversations =
+                                        repository.conversationReads.value.reconcile(
+                                            rawConversations,
+                                            rawConversationsVersion,
+                                        ),
+                                        errors = current.errors - NotificationTab.MESSAGES,
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure {
+                        if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            markAllConversationsReloadedVersion =
+                                maxOf(markAllConversationsReloadedVersion, markAllVersion)
+                            _uiState.update { current -> current.copy(nowMillis = 0L) }
+                        }
+                    }
+            }
+    }
+
+    private fun maybeReloadInteractionsAfterMarkAll() {
+        if (!viewModelScope.isActive) return
+        val account = session.state.value
+        if (!account.isSignedIn) return
+        val counts = repository.counts.value
+        val markAllVersion = confirmedAllInteractionsReadVersion
+        if (counts.interactions <= 0 || markAllVersion <= 0L || allInteractionsReadVersion > markAllVersion) return
+        if (rawItemsVersion >= markAllVersion || markAllInteractionsReloadedVersion >= markAllVersion) return
+        if (loadJob?.isActive == true && loadJobStartInteractionVersion >= markAllVersion) return
+        if (markAllInteractionsReloadJob?.isActive == true) return
+        markAllInteractionsReloadJob =
+            viewModelScope.launch {
+                val startInteractionVersion = interactionMutationVersion
+                val itemsRequestId = ++nextItemsRequestId
+                runCatchingExceptCancellation { repository.interactions() }
+                    .onSuccess { freshItems ->
+                        if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            markAllInteractionsReloadedVersion =
+                                maxOf(markAllInteractionsReloadedVersion, markAllVersion)
+                            if (
+                                itemsRequestId >= appliedItemsRequestId &&
+                                startInteractionVersion >= rawItemsVersion
+                            ) {
+                                appliedItemsRequestId = itemsRequestId
+                                rawItems = freshItems
+                                rawItemsVersion = startInteractionVersion
+                                _uiState.update { current ->
+                                    current.copy(
+                                        items = reconcileInteractions(rawItems, rawItemsVersion),
+                                        errors = current.errors - NotificationTab.INTERACTIONS,
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure {
+                        if (session.state.value.isSignedIn && session.state.value.accountFingerprint == account.accountFingerprint) {
+                            markAllInteractionsReloadedVersion =
+                                maxOf(markAllInteractionsReloadedVersion, markAllVersion)
+                            _uiState.update { current -> current.copy(nowMillis = 0L) }
+                        }
+                    }
+            }
     }
 
     private fun reconcileInteractions(
