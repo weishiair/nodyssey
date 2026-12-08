@@ -13,7 +13,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +31,7 @@ import kotlin.uuid.Uuid
 @Serializable
 enum class ProbeKind {
     KOMARI,
+    LITE,
     MONITOR,
     CFSM,
 }
@@ -37,6 +40,9 @@ enum class ProbeKind {
 enum class ProbeError {
     ADDRESS,
     ACCESS,
+    CREDENTIALS,
+    TWO_FACTOR_REQUIRED,
+    PASSWORD_LOGIN_DISABLED,
     CHALLENGE,
     UNSUPPORTED,
     NETWORK,
@@ -82,6 +88,10 @@ data class ProbeNode(
     val tags: List<String> = emptyList(),
     val remark: String? = null,
     val plan: ProbePlan? = null,
+    val bandwidth: String? = null,
+    val returnRouteLines: List<String> = emptyList(),
+    val suspectedBlocked: Boolean = false,
+    val suspectedBlockedHighConfidence: Boolean = false,
 ) {
     val memoryPercent: Double?
         get() = usagePercent(memoryUsed, memoryTotal)
@@ -115,6 +125,7 @@ data class ProbeLatency(
     val lossPercent: Double?,
     val targetId: Long? = null,
     val recentSamples: List<ProbeLatencyRecord> = emptyList(),
+    val routeLine: String? = null,
 )
 
 @Serializable
@@ -132,13 +143,21 @@ data class ProbePanel(
     val kind: ProbeKind,
     val snapshot: ProbeSnapshot,
     val refreshError: ProbeError? = null,
+    val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
 )
 
 interface ProbeRepository {
     val panels: Flow<List<ProbePanel>>
 
     /** A panel is saved together with its first successful snapshot. */
-    suspend fun save(id: String?, name: String, address: String, kind: ProbeKind)
+    suspend fun save(
+        id: String?,
+        name: String,
+        address: String,
+        kind: ProbeKind,
+        auth: ProbeAuthInput = ProbeAuthInput.KeepExisting,
+    )
+
     suspend fun remove(id: String)
     suspend fun refresh(panel: ProbePanel)
     suspend fun monitorLatencies(panel: ProbePanel, node: ProbeNode): List<ProbeLatency>
@@ -150,8 +169,15 @@ class DefaultProbeRepository(
     http: HttpTransport,
     private val clock: AppClock,
     private val dispatchers: AppDispatchers,
+    private val credentials: ProbeCredentialStore = InMemoryProbeCredentialStore(),
 ) : ProbeRepository {
-    private data class RefreshKey(val id: String, val address: String, val kind: ProbeKind, val epoch: Long)
+    private data class RefreshKey(
+        val id: String,
+        val address: String,
+        val kind: ProbeKind,
+        val authMode: ProbeAuthMode,
+        val epoch: Long,
+    )
 
     private sealed interface RefreshCompletion {
         data object Done : RefreshCompletion
@@ -160,6 +186,11 @@ class DefaultProbeRepository(
 
         data object Cancelled : RefreshCompletion
     }
+
+    private data class StoredPanelsState(
+        val panels: List<ProbePanel>,
+        val authRevisions: Map<String, Long>,
+    )
 
     private val client = ProbePanelClient(http)
 
@@ -171,8 +202,26 @@ class DefaultProbeRepository(
     private val lastSuccessSeq = mutableMapOf<String, Long>()
     private var seqCounter = 0L
 
-    override val panels: Flow<List<ProbePanel>> = dataStore.data
-        .map { it.readPanels() }
+    override val panels: Flow<List<ProbePanel>> = combine(
+        dataStore.data.map { it.readState() },
+        credentials.snapshots,
+    ) { state, authSnapshots ->
+        state.panels.map { panel ->
+            if (panel.authMode == ProbeAuthMode.PUBLIC) {
+                panel
+            } else {
+                val revision = state.authRevisions[panel.id]
+                val matched = revision?.let { authSnapshots[ProbeAuthSlot(panel.id, it)] }
+                    ?.takeIf {
+                        it.origin == panel.address &&
+                            it.kind == panel.kind &&
+                            it.authMode == panel.authMode
+                    }
+                    ?.snapshot
+                panel.copy(snapshot = matched ?: EMPTY_SNAPSHOT)
+            }
+        }
+    }
         .distinctUntilChanged()
         .flowOn(dispatchers.io)
         .catch {
@@ -180,7 +229,13 @@ class DefaultProbeRepository(
             throw it
         }
 
-    override suspend fun save(id: String?, name: String, address: String, kind: ProbeKind) {
+    override suspend fun save(
+        id: String?,
+        name: String,
+        address: String,
+        kind: ProbeKind,
+        auth: ProbeAuthInput,
+    ) {
         val input = address.trim()
         val url = WebUrl.parse(if ("://" in input) input else "https://$input")
         val host = url?.host?.lowercase() ?: throw ProbeException(ProbeError.ADDRESS)
@@ -191,12 +246,92 @@ class DefaultProbeRepository(
             throw ProbeException(ProbeError.ADDRESS)
         }
         val origin = "https://$host" + (if (url.port != -1 && url.port != 443) ":${url.port}" else "")
-        val snapshot = fetch(origin, kind)
-        val panel = ProbePanel(id ?: Uuid.random().toString(), name.trim().ifBlank { host }, origin, kind, snapshot)
+        val initialState = if (id != null) readStateSnapshot() else null
+        val existingPanel = initialState?.panels?.firstOrNull { it.id == id }
+        val existingRevision = if (id != null) initialState?.authRevisions?.get(id) else null
+        val resolvedCredential = resolveCredentialForSave(
+            id = id,
+            existingPanel = existingPanel,
+            existingRevision = existingRevision,
+            origin = origin,
+            kind = kind,
+            auth = auth,
+        )
+        val authMode = resolvedCredential?.mode ?: ProbeAuthMode.PUBLIC
+        val verifyAuth = resolvedCredential != null && auth is ProbeAuthInput.KeepExisting
+        val snapshot = fetch(origin, kind, resolvedCredential, verifyAuth = verifyAuth)
+        val panelId = id ?: Uuid.random().toString()
+        val panel = ProbePanel(
+            id = panelId,
+            name = name.trim().ifBlank { host },
+            address = origin,
+            kind = kind,
+            snapshot = snapshot,
+            authMode = authMode,
+        )
+        val storedPanel = panel.forBackupSafeStorage()
         writeMutex.withLock {
             withContext(NonCancellable) {
-                updatePanels { current ->
-                    if (id == null) current + panel else current.map { if (it.id == id) panel else it }
+                val latestState = readStateSnapshot()
+                val stagedRevision = if (resolvedCredential != null) {
+                    (latestState.authRevisions[panel.id] ?: 0L) + 1L
+                } else {
+                    null
+                }
+                if (resolvedCredential != null && stagedRevision != null) {
+                    withContext(dispatchers.io) {
+                        credentials.save(
+                            panelId = panel.id,
+                            revision = stagedRevision,
+                            credential = resolvedCredential,
+                            snapshot = StoredProbeSnapshot(
+                                origin = origin,
+                                kind = kind,
+                                authMode = authMode,
+                                snapshot = snapshot,
+                            ),
+                        )
+                    }
+                }
+                var persisted = false
+                try {
+                    updateState { current ->
+                        val nextPanels = if (id == null) {
+                            persisted = true
+                            current.panels + storedPanel
+                        } else {
+                            current.panels.map { existing ->
+                                if (existing.id == id) {
+                                    persisted = true
+                                    storedPanel
+                                } else {
+                                    existing
+                                }
+                            }
+                        }
+                        val nextRevisions = when {
+                            !persisted -> current.authRevisions
+                            stagedRevision != null -> current.authRevisions + (panel.id to stagedRevision)
+                            else -> current.authRevisions - panel.id
+                        }
+                        StoredPanelsState(nextPanels, nextRevisions)
+                    }
+                } catch (failure: Throwable) {
+                    if (stagedRevision != null) {
+                        runCatching {
+                            withContext(dispatchers.io) { credentials.removeSlot(panel.id, stagedRevision) }
+                        }
+                    }
+                    throw failure
+                }
+                if (stagedRevision != null && persisted) {
+                    runCatching {
+                        withContext(dispatchers.io) { credentials.pruneOtherSlots(panel.id, keepRevision = stagedRevision) }
+                    }
+                } else if (resolvedCredential == null || !persisted) {
+                    runCatching {
+                        withContext(dispatchers.io) { credentials.removeAll(panel.id) }
+                    }
                 }
                 stateMutex.withLock {
                     configEpochs[panel.id] = (configEpochs[panel.id] ?: 0L) + 1L
@@ -210,7 +345,15 @@ class DefaultProbeRepository(
     override suspend fun remove(id: String) {
         writeMutex.withLock {
             withContext(NonCancellable) {
-                updatePanels { current -> current.filterNot { it.id == id } }
+                updateState { current ->
+                    StoredPanelsState(
+                        panels = current.panels.filterNot { it.id == id },
+                        authRevisions = current.authRevisions - id,
+                    )
+                }
+                runCatching {
+                    withContext(dispatchers.io) { credentials.removeAll(id) }
+                }
                 stateMutex.withLock {
                     configEpochs[id] = (configEpochs[id] ?: 0L) + 1L
                     lastSuccessSeq.remove(id)
@@ -227,7 +370,7 @@ class DefaultProbeRepository(
             // queuing behind writeMutex and issuing a duplicate HTTP call.
             val fastJoin = stateMutex.withLock {
                 val epoch = configEpochs[panel.id] ?: 0L
-                inFlight[RefreshKey(panel.id, panel.address, panel.kind, epoch)]
+                inFlight[RefreshKey(panel.id, panel.address, panel.kind, panel.authMode, epoch)]
             }
             if (fastJoin != null) {
                 when (val completion = fastJoin.await()) {
@@ -246,7 +389,7 @@ class DefaultProbeRepository(
             writeMutex.withLock {
                 stateMutex.withLock {
                     val epoch = configEpochs[panel.id] ?: 0L
-                    key = RefreshKey(panel.id, panel.address, panel.kind, epoch)
+                    key = RefreshKey(panel.id, panel.address, panel.kind, panel.authMode, epoch)
                     val running = inFlight[key]
                     if (running != null) {
                         existing = running
@@ -272,10 +415,42 @@ class DefaultProbeRepository(
             val signal = requireNotNull(owned)
             var completion: RefreshCompletion = RefreshCompletion.Cancelled
             try {
+                var auth: ProbeCredential? = null
+                var activeRevision: Long? = null
                 val outcome = try {
-                    Result.success(fetch(panel.address, panel.kind))
+                    if (panel.kind == ProbeKind.LITE && panel.authMode != ProbeAuthMode.PUBLIC) {
+                        val state = readStateSnapshot()
+                        val matchesCommitted = state.panels.any { stored ->
+                            stored.id == panel.id &&
+                                stored.address == panel.address &&
+                                stored.kind == panel.kind &&
+                                stored.authMode == panel.authMode
+                        }
+                        activeRevision = if (matchesCommitted) state.authRevisions[panel.id] else null
+                    }
+                    auth = requireAuthForPanel(panel, activeRevision)
+                    Result.success(fetch(panel.address, panel.kind, auth, verifyAuth = auth != null))
                 } catch (failure: ProbeException) {
                     Result.failure(failure)
+                }
+                val touchedCredential = if (
+                    outcome.isSuccess &&
+                    panel.kind == ProbeKind.LITE &&
+                    auth?.mode == ProbeAuthMode.SESSION &&
+                    clock.nowMillis() - auth.lastTouchedAt >= SESSION_TOUCH_INTERVAL_MILLIS
+                ) {
+                    val refreshedToken = runCatching {
+                        withContext(dispatchers.io) {
+                            client.touchLiteSession(panel.address, auth.secret)
+                        }
+                    }.getOrNull()
+                    if (!refreshedToken.isNullOrBlank()) {
+                        auth.copy(secret = refreshedToken, lastTouchedAt = clock.nowMillis())
+                    } else {
+                        null
+                    }
+                } else {
+                    null
                 }
                 writeMutex.withLock {
                     withContext(NonCancellable) {
@@ -285,28 +460,73 @@ class DefaultProbeRepository(
                             epochChanged || supersededFailure
                         }
                         if (!shouldSkip) {
-                            updatePanels { current ->
-                                current.map { stored ->
-                                    if (stored.id != panel.id || stored.address != panel.address || stored.kind != panel.kind) {
-                                        stored
-                                    } else {
-                                        outcome.fold(
-                                            onSuccess = { snapshot ->
-                                                stored.copy(snapshot = snapshot, refreshError = null)
-                                            },
-                                            onFailure = { failure ->
-                                                val error = (failure as ProbeException).error
-                                                stored.copy(refreshError = error)
-                                            },
-                                        )
+                            val isAuthPanel = panel.authMode != ProbeAuthMode.PUBLIC
+                            if (outcome.isSuccess) {
+                                val freshSnapshot = outcome.getOrThrow()
+                                val committedState = readStateSnapshot()
+                                val panelStillMatches = committedState.panels.any { stored ->
+                                    stored.id == panel.id &&
+                                        stored.address == panel.address &&
+                                        stored.kind == panel.kind &&
+                                        stored.authMode == panel.authMode
+                                } && (!isAuthPanel || committedState.authRevisions[panel.id] == activeRevision)
+                                if (panelStillMatches) {
+                                    if (isAuthPanel && activeRevision != null) {
+                                        withContext(dispatchers.io) {
+                                            credentials.saveSnapshot(
+                                                panelId = panel.id,
+                                                revision = activeRevision,
+                                                snapshot = StoredProbeSnapshot(
+                                                    origin = panel.address,
+                                                    kind = panel.kind,
+                                                    authMode = panel.authMode,
+                                                    snapshot = freshSnapshot,
+                                                ),
+                                                credential = touchedCredential,
+                                            )
+                                        }
+                                    }
+                                    updateState { current ->
+                                        val nextPanels = current.panels.map { stored ->
+                                            if (
+                                                stored.id != panel.id ||
+                                                stored.address != panel.address ||
+                                                stored.kind != panel.kind ||
+                                                stored.authMode != panel.authMode
+                                            ) {
+                                                stored
+                                            } else if (isAuthPanel) {
+                                                stored.copy(snapshot = EMPTY_SNAPSHOT, refreshError = null)
+                                            } else {
+                                                stored.copy(snapshot = freshSnapshot, refreshError = null)
+                                            }
+                                        }
+                                        current.copy(panels = nextPanels)
                                     }
                                 }
-                            }
-                            if (outcome.isSuccess) {
                                 stateMutex.withLock {
                                     if ((configEpochs[panel.id] ?: 0L) <= startedEpoch) {
                                         lastSuccessSeq[panel.id] = maxOf(lastSuccessSeq[panel.id] ?: 0L, seq)
                                     }
+                                }
+                            } else {
+                                val error = (outcome.exceptionOrNull() as ProbeException).error
+                                updateState { current ->
+                                    val nextPanels = current.panels.map { stored ->
+                                        if (
+                                            stored.id != panel.id ||
+                                            stored.address != panel.address ||
+                                            stored.kind != panel.kind ||
+                                            stored.authMode != panel.authMode
+                                        ) {
+                                            stored
+                                        } else if (isAuthPanel) {
+                                            stored.copy(snapshot = EMPTY_SNAPSHOT, refreshError = error)
+                                        } else {
+                                            stored.copy(refreshError = error)
+                                        }
+                                    }
+                                    current.copy(panels = nextPanels)
                                 }
                             }
                         }
@@ -340,25 +560,143 @@ class DefaultProbeRepository(
 
     override suspend fun history(panel: ProbePanel, node: ProbeNode, range: ProbeHistoryRange, kind: ProbeHistoryKind): ProbeHistory =
         withContext(dispatchers.io) {
+            val auth = if (panel.kind == ProbeKind.LITE && panel.authMode != ProbeAuthMode.PUBLIC) {
+                val state = readStateSnapshot()
+                val matchesCommitted = state.panels.any { stored ->
+                    stored.id == panel.id &&
+                        stored.address == panel.address &&
+                        stored.kind == panel.kind &&
+                        stored.authMode == panel.authMode
+                }
+                val revision = if (matchesCommitted) state.authRevisions[panel.id] else null
+                requireAuthForPanel(panel, revision)
+            } else {
+                null
+            }
             val knownTargetNames = panel.snapshot.latencyTargetNames +
                 node.latencies.mapNotNull { latency ->
                     latency.targetId?.let { id -> id to latency.target }
                 }.toMap()
-            client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames)
+            client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames, auth)
         }
 
-    private suspend fun fetch(origin: String, kind: ProbeKind): ProbeSnapshot = withContext(dispatchers.io) {
+    private suspend fun fetch(
+        origin: String,
+        kind: ProbeKind,
+        auth: ProbeCredential? = null,
+        verifyAuth: Boolean = false,
+    ): ProbeSnapshot = withContext(dispatchers.io) {
         val now = clock.nowMillis()
-        val fetched = client.snapshot(origin, kind, now)
+        val fetched = client.snapshot(origin, kind, now, auth, verifyAuth)
         ProbeSnapshot(fetched.nodes, now, fetched.latencyTargetNames)
     }
 
-    private suspend fun updatePanels(update: (List<ProbePanel>) -> List<ProbePanel>) = withContext(dispatchers.io) {
+    private suspend fun resolveCredentialForSave(
+        id: String?,
+        existingPanel: ProbePanel?,
+        existingRevision: Long?,
+        origin: String,
+        kind: ProbeKind,
+        auth: ProbeAuthInput,
+    ): ProbeCredential? {
+        if (kind != ProbeKind.LITE) return null
+        return when (auth) {
+            ProbeAuthInput.Public -> null
+
+            ProbeAuthInput.KeepExisting -> {
+                val canReuse = id != null &&
+                    existingPanel != null &&
+                    existingPanel.kind == ProbeKind.LITE &&
+                    existingPanel.address == origin &&
+                    existingPanel.authMode != ProbeAuthMode.PUBLIC
+                if (!canReuse) {
+                    null
+                } else {
+                    val revision = existingRevision ?: throw ProbeException(ProbeError.ACCESS)
+                    withContext(dispatchers.io) { credentials.read(id, revision) }
+                        ?.takeIf {
+                            it.mode == existingPanel.authMode &&
+                                it.origin == origin &&
+                                it.secret.isNotBlank()
+                        }
+                        ?: throw ProbeException(ProbeError.ACCESS)
+                }
+            }
+
+            is ProbeAuthInput.ApiKey -> {
+                val token = auth.token.trim()
+                if (token.isEmpty() || token.any { it == '\r' || it == '\n' }) {
+                    throw ProbeException(ProbeError.CREDENTIALS)
+                }
+                withContext(dispatchers.io) {
+                    client.verifyLiteApiKey(origin, token)
+                }
+                ProbeCredential(
+                    mode = ProbeAuthMode.API_KEY,
+                    secret = token,
+                    origin = origin,
+                    lastTouchedAt = clock.nowMillis(),
+                )
+            }
+
+            is ProbeAuthInput.Password -> {
+                val username = auth.username.trim()
+                val twoFa = auth.twoFactorCode.trim()
+                if (username.isEmpty() || auth.password.isEmpty()) {
+                    throw ProbeException(ProbeError.CREDENTIALS)
+                }
+                val sessionToken = withContext(dispatchers.io) {
+                    client.loginLite(origin, username, auth.password, twoFa)
+                }
+                ProbeCredential(
+                    mode = ProbeAuthMode.SESSION,
+                    secret = sessionToken,
+                    origin = origin,
+                    lastTouchedAt = clock.nowMillis(),
+                )
+            }
+        }
+    }
+
+    private suspend fun requireAuthForPanel(panel: ProbePanel, revision: Long?): ProbeCredential? {
+        if (panel.kind != ProbeKind.LITE || panel.authMode == ProbeAuthMode.PUBLIC) return null
+        val activeRevision = revision ?: throw ProbeException(ProbeError.ACCESS)
+        val stored = withContext(dispatchers.io) { credentials.read(panel.id, activeRevision) }
+        return stored?.takeIf {
+            it.mode == panel.authMode && it.origin == panel.address && it.secret.isNotBlank()
+        } ?: throw ProbeException(ProbeError.ACCESS)
+    }
+
+    private suspend fun readStateSnapshot(): StoredPanelsState = withContext(dispatchers.io) {
+        try {
+            dataStore.data.first().readState()
+        } catch (_: IOException) {
+            throw ProbeException(ProbeError.STORAGE)
+        } catch (_: SerializationException) {
+            throw ProbeException(ProbeError.STORAGE)
+        }
+    }
+
+    private suspend fun updateState(update: (StoredPanelsState) -> StoredPanelsState) = withContext(dispatchers.io) {
         try {
             dataStore.edit { preferences ->
-                val current = preferences.readPanels()
-                val next = update(current)
-                if (next != current) preferences[PANELS] = storageJson.encodeToString(next)
+                val current = preferences.readState()
+                val updated = update(current)
+                val normalizedPanels = updated.panels.map { it.forBackupSafeStorage() }
+                val authenticatedIds = normalizedPanels
+                    .filter { it.authMode != ProbeAuthMode.PUBLIC }
+                    .mapTo(hashSetOf()) { it.id }
+                val normalizedRevisions = updated.authRevisions.filterKeys { it in authenticatedIds }
+                if (normalizedPanels != current.panels) {
+                    preferences[PANELS] = storageJson.encodeToString(normalizedPanels)
+                }
+                if (normalizedRevisions != current.authRevisions) {
+                    if (normalizedRevisions.isEmpty()) {
+                        preferences.remove(AUTH_REVISIONS)
+                    } else {
+                        preferences[AUTH_REVISIONS] = storageJson.encodeToString(normalizedRevisions)
+                    }
+                }
             }
         } catch (_: IOException) {
             throw ProbeException(ProbeError.STORAGE)
@@ -367,11 +705,20 @@ class DefaultProbeRepository(
         }
     }
 
-    private fun Preferences.readPanels(): List<ProbePanel> =
-        get(PANELS)?.let { storageJson.decodeFromString<List<ProbePanel>>(it) }.orEmpty()
+    private fun ProbePanel.forBackupSafeStorage(): ProbePanel =
+        if (authMode == ProbeAuthMode.PUBLIC) this else copy(snapshot = EMPTY_SNAPSHOT)
+
+    private fun Preferences.readState(): StoredPanelsState {
+        val panels = get(PANELS)?.let { storageJson.decodeFromString<List<ProbePanel>>(it) }.orEmpty()
+        val revisions = get(AUTH_REVISIONS)?.let { storageJson.decodeFromString<Map<String, Long>>(it) }.orEmpty()
+        return StoredPanelsState(panels, revisions)
+    }
 
     private companion object {
         val PANELS = stringPreferencesKey("panels")
+        val AUTH_REVISIONS = stringPreferencesKey("auth-revisions")
+        val EMPTY_SNAPSHOT = ProbeSnapshot(emptyList(), 0L)
+        const val SESSION_TOUCH_INTERVAL_MILLIS = 15L * 60L * 1_000L
         val storageJson = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true

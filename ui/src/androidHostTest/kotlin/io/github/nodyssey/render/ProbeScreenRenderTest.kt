@@ -75,7 +75,7 @@ class ProbeScreenRenderTest {
             onOpenNode = { _, _ -> },
             onOpenEditor = {},
             onDismissEditor = {},
-            onSavePanel = { _, _, _ -> },
+            onSavePanel = { _, _, _, _ -> },
             onRemovePanel = {},
         )
     }
@@ -128,7 +128,7 @@ class ProbeScreenRenderTest {
             onOpenNode = { _, _ -> },
             onOpenEditor = {},
             onDismissEditor = {},
-            onSavePanel = { _, _, _ -> },
+            onSavePanel = { _, _, _, _ -> },
             onRemovePanel = {},
         )
     }
@@ -148,7 +148,7 @@ class ProbeScreenRenderTest {
             onOpenNode = { _, _ -> },
             onOpenEditor = {},
             onDismissEditor = {},
-            onSavePanel = { _, _, _ -> },
+            onSavePanel = { _, _, _, _ -> },
             onRemovePanel = {},
             initialCompactOverride = compact,
         )

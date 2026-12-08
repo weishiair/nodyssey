@@ -274,8 +274,10 @@ object ProbeListEngine {
         }
         node.group?.let(::add)
         node.os?.let(::add)
+        node.bandwidth?.let(::add)
         node.remark?.let(::add)
         addAll(node.tags)
+        addAll(node.returnRouteLines)
     }
 
     private fun comparator(sort: ProbeListSort): Comparator<ProbeNodeEntry> = Comparator { left, right ->

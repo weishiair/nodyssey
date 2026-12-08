@@ -118,6 +118,7 @@ import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OkHttpOfflineImageSource
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
 import io.github.nodyssey.data.offline.WorkManagerOfflineScheduler
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
 import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.NetworkProxyConnectionTester
@@ -996,7 +997,13 @@ class DefaultAppContainer(
                 .retryOnConnectionFailure(false)
                 .build(),
         )
-        DefaultProbeRepository(appContext.probeDataStore, lifetime.guard(OkHttpTransport(client)), clock, dispatchers)
+        DefaultProbeRepository(
+            dataStore = appContext.probeDataStore,
+            http = lifetime.guard(OkHttpTransport(client)),
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(appContext.probeCredentialsDataStore, KeystoreSecretCipher()),
+        )
     }
 
     override val mailRepository: MailRepository by lazy {
