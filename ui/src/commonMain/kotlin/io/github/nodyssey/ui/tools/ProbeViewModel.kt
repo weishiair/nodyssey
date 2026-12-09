@@ -126,7 +126,6 @@ class ProbeViewModel(
 
     private val refreshMutex = Mutex()
     private val coordMutex = Mutex()
-    private val prefsWriteMutex = Mutex()
     private val refreshSemaphore = Semaphore(MAX_CONCURRENT_PANEL_REFRESHES)
     private val cardSparklineSemaphore = Semaphore(MAX_CONCURRENT_CARD_SPARKLINES)
     private val cardSparklineLoadedAt = LinkedHashMap<ProbeCardLatencyKey, TimeMark>()
@@ -200,23 +199,18 @@ class ProbeViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
                 try {
-                    prefsWriteMutex.withLock {
-                        if (token != sortWriteSeq) return@withLock
-                        try {
-                            repository.setListSort(sort)
-                        } catch (failure: ProbeException) {
-                            if (token == sortWriteSeq) {
-                                pendingSort = null
-                                if (failure.error == ProbeError.STORAGE) {
-                                    failedSort = sort
-                                }
-                                state.update {
-                                    it.copy(
-                                        listSort = storedListPreferences.sort,
-                                        storageError = hasStorageError,
-                                    )
-                                }
-                            }
+                    repository.setListSort(sort)
+                } catch (failure: ProbeException) {
+                    if (token == sortWriteSeq) {
+                        pendingSort = null
+                        if (failure.error == ProbeError.STORAGE) {
+                            failedSort = sort
+                        }
+                        state.update {
+                            it.copy(
+                                listSort = storedListPreferences.sort,
+                                storageError = hasStorageError,
+                            )
                         }
                     }
                 } finally {
@@ -238,23 +232,18 @@ class ProbeViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
                 try {
-                    prefsWriteMutex.withLock {
-                        if (token != compactWriteSeq) return@withLock
-                        try {
-                            repository.setCompactOverride(compact)
-                        } catch (failure: ProbeException) {
-                            if (token == compactWriteSeq) {
-                                pendingCompactOverride = null
-                                if (failure.error == ProbeError.STORAGE) {
-                                    failedCompactOverride = compact
-                                }
-                                state.update {
-                                    it.copy(
-                                        compactOverride = storedListPreferences.compactOverride,
-                                        storageError = hasStorageError,
-                                    )
-                                }
-                            }
+                    repository.setCompactOverride(compact)
+                } catch (failure: ProbeException) {
+                    if (token == compactWriteSeq) {
+                        pendingCompactOverride = null
+                        if (failure.error == ProbeError.STORAGE) {
+                            failedCompactOverride = compact
+                        }
+                        state.update {
+                            it.copy(
+                                compactOverride = storedListPreferences.compactOverride,
+                                storageError = hasStorageError,
+                            )
                         }
                     }
                 } finally {
@@ -356,7 +345,10 @@ class ProbeViewModel(
                     refreshMonitorLatencies(refreshedPanel, refreshedNode, effectiveHistoryRevision)
                 }
             }
-            if (!observer.isActive) observer = observePanels()
+            if (!observer.isActive) {
+                repository.listPreferences.first()
+                observer = observePanels()
+            }
             panelStorageError = false
             state.update { it.copy(storageError = hasStorageError) }
         } catch (_: ProbeException) {

@@ -1,7 +1,14 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.probe.ProbeAuthInput
 import io.github.nodyssey.data.probe.ProbeAuthMode
 import io.github.nodyssey.data.probe.ProbeError
@@ -20,18 +27,27 @@ import io.github.nodyssey.data.probe.ProbePanel
 import io.github.nodyssey.data.probe.ProbeRepository
 import io.github.nodyssey.data.probe.ProbeResourceRecord
 import io.github.nodyssey.data.probe.ProbeSnapshot
+import io.github.plaza.core.AppClock
+import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.net.HttpRequest
+import io.github.plaza.core.net.HttpResponse
+import io.github.plaza.core.net.HttpTransport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okio.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -481,37 +497,99 @@ class ProbeViewModelTest {
         }
 
     @Test
-    fun `queued preference writes survive ViewModel clearing on back navigation`() =
+    fun `queued preference writes survive ViewModel clearing and never overwrite a reopened ViewModel selection`() =
         runTest(mainDispatcher) {
             val firstWriteStarted = CompletableDeferred<Unit>()
             val releaseFirstWrite = CompletableDeferred<Unit>()
-            val repo = FakeProbeRepository(
-                initial = listOf(samplePanel(ProbeKind.LITE)),
-                onSetListSort = { sort, store ->
-                    if (sort == ProbeListSort.PANEL_ORDER) {
+            var updateCalls = 0
+            val backingStore = object : DataStore<Preferences> {
+                override val data = MutableStateFlow(emptyPreferences())
+                private val mutex = Mutex()
+
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = mutex.withLock {
+                    updateCalls++
+                    if (updateCalls == 1) {
                         firstWriteStarted.complete(Unit)
                         releaseFirstWrite.await()
                     }
-                    store.value = store.value.copy(sort = sort)
+                    transform(data.value).also { data.value = it }
+                }
+            }
+            val repo = DefaultProbeRepository(
+                dataStore = backingStore,
+                http = object : HttpTransport {
+                    override suspend fun execute(request: HttpRequest, onUploadProgress: ((Float) -> Unit)?) =
+                        HttpResponse(200, request.url, emptyMap(), "")
                 },
+                clock = AppClock { 10_000L },
+                dispatchers = AppDispatchers(mainDispatcher, mainDispatcher, mainDispatcher),
             )
-            val store = ViewModelStore()
-            val viewModel = ViewModelProvider.create(store, ProbeViewModel.factory(repo))[ProbeViewModel::class]
-            advanceUntilIdle()
 
-            // First write holds prefsWriteMutex; queued sort and compact updates must still commit after onCleared.
-            viewModel.setListSort(ProbeListSort.PANEL_ORDER)
+            // First screen queues sort and compact updates while the first DataStore edit is in flight, then navigates back.
+            val oldStore = ViewModelStore()
+            val oldViewModel = ViewModelProvider.create(oldStore, ProbeViewModel.factory(repo))[ProbeViewModel::class]
+            advanceUntilIdle()
+            oldViewModel.setListSort(ProbeListSort.PANEL_ORDER)
             firstWriteStarted.await()
-            viewModel.setListSort(ProbeListSort.CPU)
-            viewModel.setCompactOverride(true)
-            store.clear()
+            oldViewModel.setListSort(ProbeListSort.CPU)
+            oldViewModel.setCompactOverride(true)
+            oldStore.clear()
+
+            // Reopening the screen and choosing NAME must beat the old screen's queued CPU write while preserving compact=true.
+            val newStore = ViewModelStore()
+            val newViewModel = ViewModelProvider.create(newStore, ProbeViewModel.factory(repo))[ProbeViewModel::class]
+            newViewModel.setListSort(ProbeListSort.NAME)
 
             releaseFirstWrite.complete(Unit)
             advanceUntilIdle()
             assertEquals(
-                ProbeListPreferences(sort = ProbeListSort.CPU, compactOverride = true),
-                repo.listPreferences.value,
+                ProbeListPreferences(sort = ProbeListSort.NAME, compactOverride = true),
+                repo.listPreferences.first(),
             )
+            assertEquals(ProbeListSort.NAME, newViewModel.uiState.value.listSort)
+            assertEquals(true, newViewModel.uiState.value.compactOverride)
+            newStore.clear()
+        }
+
+    @Test
+    fun `preference read IOException surfaces storage error and refresh restores saved preferences`() =
+        runTest(mainDispatcher) {
+            var failRead = true
+            val savedPrefs = preferencesOf(
+                stringPreferencesKey("list-sort") to ProbeListSort.PANEL_ORDER.name,
+                booleanPreferencesKey("compact-override") to true,
+            )
+            val flakyStore = object : DataStore<Preferences> {
+                private val state = MutableStateFlow(savedPrefs)
+
+                override val data: Flow<Preferences>
+                    get() = flow {
+                        if (failRead) throw IOException("simulated preference read error")
+                        state.collect { emit(it) }
+                    }
+
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                    transform(state.value).also { state.value = it }
+            }
+            val repo = DefaultProbeRepository(
+                dataStore = flakyStore,
+                http = object : HttpTransport {
+                    override suspend fun execute(request: HttpRequest, onUploadProgress: ((Float) -> Unit)?) =
+                        HttpResponse(200, request.url, emptyMap(), "")
+                },
+                clock = AppClock { 10_000L },
+                dispatchers = AppDispatchers(mainDispatcher, mainDispatcher, mainDispatcher),
+            )
+            val viewModel = ProbeViewModel(repo)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.storageError)
+
+            failRead = false
+            viewModel.refreshNow()
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.storageError)
+            assertEquals(ProbeListSort.PANEL_ORDER, viewModel.uiState.value.listSort)
+            assertEquals(true, viewModel.uiState.value.compactOverride)
         }
 
     private fun samplePanel(kind: ProbeKind) = ProbePanel(

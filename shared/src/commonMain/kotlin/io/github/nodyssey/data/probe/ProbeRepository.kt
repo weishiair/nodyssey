@@ -14,12 +14,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -207,6 +209,9 @@ class DefaultProbeRepository(
     // Lock order is strictly writeMutex -> stateMutex (or stateMutex alone) to guarantee deadlock freedom.
     private val writeMutex = Mutex()
     private val stateMutex = Mutex()
+    private val prefsWriteMutex = Mutex()
+    private val sortWriteSeq = MutableStateFlow(0L)
+    private val compactWriteSeq = MutableStateFlow(0L)
     private val inFlight = mutableMapOf<RefreshKey, CompletableDeferred<RefreshCompletion>>()
     private val configEpochs = mutableMapOf<String, Long>()
     private val lastSuccessSeq = mutableMapOf<String, Long>()
@@ -251,7 +256,8 @@ class DefaultProbeRepository(
         .distinctUntilChanged()
         .flowOn(dispatchers.io)
         .catch {
-            if (it is IOException) emit(ProbeListPreferences()) else throw it
+            if (it is IOException) throw ProbeException(ProbeError.STORAGE)
+            throw it
         }
 
     override suspend fun save(
@@ -606,19 +612,28 @@ class DefaultProbeRepository(
         }
 
     override suspend fun setListSort(sort: ProbeListSort) {
-        editPreferences { it[LIST_SORT] = sort.name }
+        editPreference(sortWriteSeq) { it[LIST_SORT] = sort.name }
     }
 
     override suspend fun setCompactOverride(compact: Boolean) {
-        editPreferences { it[COMPACT_OVERRIDE] = compact }
+        editPreference(compactWriteSeq) { it[COMPACT_OVERRIDE] = compact }
     }
 
-    private suspend fun editPreferences(update: (MutablePreferences) -> Unit) {
+    private suspend fun editPreference(
+        sequence: MutableStateFlow<Long>,
+        update: (MutablePreferences) -> Unit,
+    ) {
+        val token = sequence.updateAndGet { it + 1L }
         withContext(NonCancellable + dispatchers.io) {
-            try {
-                dataStore.edit { preferences -> update(preferences) }
-            } catch (_: IOException) {
-                throw ProbeException(ProbeError.STORAGE)
+            prefsWriteMutex.withLock {
+                if (token != sequence.value) return@withLock
+                try {
+                    dataStore.edit { preferences ->
+                        if (token == sequence.value) update(preferences)
+                    }
+                } catch (_: IOException) {
+                    throw ProbeException(ProbeError.STORAGE)
+                }
             }
         }
         coroutineContext.ensureActive()

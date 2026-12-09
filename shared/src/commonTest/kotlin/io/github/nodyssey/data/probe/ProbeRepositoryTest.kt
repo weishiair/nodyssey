@@ -2,6 +2,7 @@ package io.github.nodyssey.data.probe
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,8 +18,11 @@ import io.github.plaza.core.net.RecordingTransport
 import io.github.plaza.core.net.UploadProgress
 import io.github.plaza.core.net.httpResponse
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1841,6 +1845,78 @@ class ProbeRepositoryTest {
         val unknownSortPrefs = preferencesOf(stringPreferencesKey("list-sort") to "UNKNOWN_FUTURE_SORT")
         val fallbackRepo = Fixture(this, transport, initial = unknownSortPrefs).repository()
         assertEquals(ProbeListPreferences(sort = ProbeListSort.PROBLEMS_FIRST, compactOverride = null), fallbackRepo.listPreferences.first())
+    }
+
+    @Test
+    fun `newer preference write supersedes queued earlier writes without losing independent preferences`() = runTest {
+        val firstUpdateStarted = CompletableDeferred<Unit>()
+        val releaseFirstUpdate = CompletableDeferred<Unit>()
+        var updateCalls = 0
+        val fixture = Fixture(
+            scope = this,
+            transport = RecordingTransport(httpResponse("")),
+            onBeforeUpdate = {
+                updateCalls++
+                if (updateCalls == 1) {
+                    firstUpdateStarted.complete(Unit)
+                    releaseFirstUpdate.await()
+                }
+            },
+        )
+        val repo = fixture.repository()
+
+        val firstSort = launch(start = CoroutineStart.UNDISPATCHED) { repo.setListSort(ProbeListSort.PANEL_ORDER) }
+        firstUpdateStarted.await()
+        val staleQueuedSort = launch(start = CoroutineStart.UNDISPATCHED) { repo.setListSort(ProbeListSort.CPU) }
+        val queuedCompact = launch(start = CoroutineStart.UNDISPATCHED) { repo.setCompactOverride(true) }
+        val newerSort = launch(start = CoroutineStart.UNDISPATCHED) { repo.setListSort(ProbeListSort.NAME) }
+
+        releaseFirstUpdate.complete(Unit)
+        firstSort.join()
+        staleQueuedSort.join()
+        queuedCompact.join()
+        newerSort.join()
+
+        assertEquals(
+            ProbeListPreferences(sort = ProbeListSort.NAME, compactOverride = true),
+            repo.listPreferences.first(),
+        )
+    }
+
+    @Test
+    fun `listPreferences surfaces storage error on IOException and recovers on re-collection`() = runTest {
+        var failRead = true
+        val saved = preferencesOf(
+            stringPreferencesKey("list-sort") to ProbeListSort.PANEL_ORDER.name,
+            booleanPreferencesKey("compact-override") to true,
+        )
+        val flakyStore = object : DataStore<Preferences> {
+            override val data: Flow<Preferences>
+                get() = flow {
+                    if (failRead) throw IOException("transient read failure")
+                    emit(saved)
+                }
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = transform(saved)
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = DefaultProbeRepository(
+            dataStore = flakyStore,
+            http = RecordingTransport(httpResponse("")),
+            clock = AppClock { 10_000L },
+            dispatchers = AppDispatchers(dispatcher, dispatcher, dispatcher),
+        )
+
+        assertEquals(
+            ProbeError.STORAGE,
+            assertFailsWith<ProbeException> { repo.listPreferences.first() }.error,
+        )
+
+        failRead = false
+        assertEquals(
+            ProbeListPreferences(sort = ProbeListSort.PANEL_ORDER, compactOverride = true),
+            repo.listPreferences.first(),
+        )
     }
 
     private class TestCipher : SecretCipher {
