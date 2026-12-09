@@ -1,9 +1,14 @@
 package io.github.nodyssey.ui.login
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.plaza.core.net.UserAgent
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Origin used to host the widget document; CFSM panels override it with their own site origin. */
+internal val LocalTurnstileOrigin = compositionLocalOf { NodeSeekSite.BASE_URL }
 
 /**
  * h1's 人机验证 block, which is a web page however much the rest of the screen is not.
@@ -40,9 +45,10 @@ expect fun TurnstileWidget(
 /**
  * The page both actuals load.
  *
- * Loaded with [NodeSeekSite.BASE_URL] as its base URL rather than from a file or `about:blank`, and
+ * Loaded with [LocalTurnstileOrigin] as its base URL rather than from a file or `about:blank`, and
  * that is load-bearing: a sitekey is bound to the hostnames it may be rendered on, so a widget whose
- * document has no origin — or the wrong one — is refused before the user sees a checkbox.
+ * document has no origin — or the wrong one — is refused before the user sees a checkbox. The local
+ * defaults to [NodeSeekSite.BASE_URL] for sign-in; CFSM supplies its own panel origin.
  *
  * `render=explicit` with an `onload` callback, which is how the site's own page does it: the script
  * is `async`, so the callback has to exist before it arrives rather than after.
@@ -53,6 +59,7 @@ expect fun TurnstileWidget(
  */
 internal fun turnstileDocument(sitekey: String, darkTheme: Boolean): String {
     val theme = if (darkTheme) "dark" else "light"
+    val siteKeyLiteral = JsonPrimitive(sitekey).toString().replace("<", "\\u003c")
     return """
         <!doctype html>
         <html><head><meta charset="utf-8">
@@ -75,7 +82,7 @@ internal fun turnstileDocument(sitekey: String, darkTheme: Boolean): String {
             clearTimeout(nsTurnstileLoadTimer);
             try {
               turnstile.render('#w', {
-                sitekey: '$sitekey',
+                sitekey: $siteKeyLiteral,
                 theme: '$theme',
                 callback: function (t) { __nsBridge.post('token', t); },
                 'expired-callback': function () { __nsBridge.post('expired', ''); },

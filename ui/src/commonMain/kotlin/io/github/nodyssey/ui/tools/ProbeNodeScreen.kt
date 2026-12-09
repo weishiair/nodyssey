@@ -108,7 +108,9 @@ import io.github.nodyssey.ui.resources.probe_system_facts
 import io.github.nodyssey.ui.resources.probe_title
 import io.github.nodyssey.ui.resources.probe_updated_at
 import io.github.nodyssey.ui.resources.probe_uptime
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.UserAgent
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.BadgeChip
@@ -140,20 +142,24 @@ internal fun ProbeNodeRoute(
     viewModel: ProbeViewModel,
     panelId: String,
     nodeId: String,
+    turnstileUserAgent: UserAgent?,
     onBack: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ProbeForegroundRefresh(viewModel, panelId, nodeId)
 
-    ProbeNodeScreen(
-        state = state,
-        panelId = panelId,
-        nodeId = nodeId,
-        historyRevision = state.historyRevision,
-        onBack = onBack,
-        onRefresh = { viewModel.refreshNow(panelId, nodeId) },
-        onLoadHistory = viewModel::loadHistory,
-    )
+    ProbeTurnstileHost(viewModel, turnstileUserAgent) { openTurnstile ->
+        ProbeNodeScreen(
+            state = state,
+            panelId = panelId,
+            nodeId = nodeId,
+            historyRevision = state.historyRevision,
+            onBack = onBack,
+            onRefresh = { viewModel.refreshNow(panelId, nodeId) },
+            onLoadHistory = viewModel::loadHistory,
+            onOpenTurnstile = openTurnstile,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -167,6 +173,7 @@ internal fun ProbeNodeScreen(
     onRefresh: () -> Unit,
     onLoadHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
     initialChartMetric: ProbeChartMetric = ProbeChartMetric.CPU,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panel = state.panels?.firstOrNull { it.id == panelId }
     val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
@@ -305,7 +312,7 @@ internal fun ProbeNodeScreen(
                         if (state.storageError) {
                             ProbeErrorBanner(ProbeError.STORAGE, onRetry = onRefresh)
                         }
-                        ProbeDetailStatusBanner(panel, node, onRefresh)
+                        ProbeDetailStatusBanner(panel, node, onRefresh, onOpenTurnstile)
                         if (node.suspectedBlocked) {
                             ProbeSuspectedBlockedBanner(highConfidence = node.suspectedBlockedHighConfidence)
                         }
@@ -352,6 +359,7 @@ internal fun ProbeNodeScreen(
                                 latencyCompareAll = false
                             },
                             onLoad = onLoadHistory,
+                            onOpenTurnstile = onOpenTurnstile,
                         )
                     }
                 }
@@ -444,10 +452,19 @@ private fun ProbeDetailStatusBanner(
     panel: ProbePanel,
     node: ProbeNode,
     onRetry: () -> Unit,
+    onOpenTurnstile: ProbeTurnstileAction?,
 ) {
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
     when {
+        panel.refreshError == ProbeError.TURNSTILE_REQUIRED && onOpenTurnstile != null -> {
+            ProbeErrorBanner(
+                error = ProbeError.TURNSTILE_REQUIRED,
+                actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                onAction = { onOpenTurnstile(panel.address, onRetry) },
+            )
+        }
+
         panel.refreshError != null -> {
             InlineBanner(
                 text = stringResource(Res.string.probe_detail_stale_banner, TimeFormat.absolute(panel.snapshot.fetchedAt)),

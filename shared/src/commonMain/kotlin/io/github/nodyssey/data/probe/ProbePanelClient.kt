@@ -4,9 +4,12 @@ import io.github.nodyssey.core.urlEncode
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.HttpBody
 import io.github.plaza.core.net.HttpRequest
+import io.github.plaza.core.net.HttpResponse
 import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -30,12 +33,51 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
+private const val CFSM_TURNSTILE_VERIFIED_TTL_MILLIS = 3_600_000L
+private val CFSM_SITE_KEY_FORMAT = Regex("[A-Za-z0-9_-]+")
+private val CFSM_TURNSTILE_HEADER_FORMAT = Regex("[!-~]+")
+
 /** Adapts each panel's public wire format to the same node model. */
 internal class ProbePanelClient(private val http: HttpTransport) {
+    private data class VerifiedTurnstileCredential(val value: String, val expiresAtMillis: Long)
+
+    private val turnstileMutex = Mutex()
+    private val turnstileCredentials = mutableMapOf<String, VerifiedTurnstileCredential>()
+
     internal data class FetchedSnapshot(
         val nodes: List<ProbeNode>,
         val latencyTargetNames: Map<Long, String> = emptyMap(),
     )
+
+    suspend fun loadCfsmTurnstileChallenge(origin: String): ProbeTurnstileChallenge = panelRequest {
+        val config = read<CfsmConfigResponse>(HttpRequest("$origin/api/config"), cfsm = true)
+        val siteKey = config.turnstileSiteKey?.trim()?.takeIf(CFSM_SITE_KEY_FORMAT::matches)
+        if (config.turnstileEnabled != true || siteKey == null) {
+            throw ProbeException(ProbeError.UNSUPPORTED)
+        }
+        ProbeTurnstileChallenge(origin = origin, siteKey = siteKey)
+    }
+
+    suspend fun submitCfsmTurnstileToken(origin: String, token: String, nowMillis: Long): Unit = panelRequest {
+        if (!CFSM_TURNSTILE_HEADER_FORMAT.matches(token)) {
+            throw ProbeException(ProbeError.TURNSTILE_REQUIRED)
+        }
+        val config = read<CfsmConfigResponse>(
+            HttpRequest(
+                url = "$origin/api/config",
+                headers = mapOf("X-Turnstile-Token" to token),
+            ),
+            cfsm = true,
+        )
+        val verified = config.turnstileVerified?.takeIf(CFSM_TURNSTILE_HEADER_FORMAT::matches)
+            ?: throw ProbeException(ProbeError.TURNSTILE_REQUIRED)
+        turnstileMutex.withLock {
+            turnstileCredentials[origin] = VerifiedTurnstileCredential(
+                value = verified,
+                expiresAtMillis = nowMillis + CFSM_TURNSTILE_VERIFIED_TTL_MILLIS,
+            )
+        }
+    }
 
     suspend fun snapshot(
         origin: String,
@@ -197,7 +239,11 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             // CFSM's /api/history/all returns both resource and latency columns in a single payload;
             // decode rows as JsonObject so explicit JSON `null` timeouts stay distinct from omitted keys.
             val response = read<List<JsonObject>>(
-                HttpRequest("$origin/api/history/all?id=${nodeId.urlEncode()}&hours=${range.hours}"),
+                HttpRequest(
+                    url = "$origin/api/history/all?id=${nodeId.urlEncode()}&hours=${range.hours}",
+                    headers = turnstileVerifiedHeaders(origin, endAt),
+                ),
+                cfsm = true,
             )
             return@panelRequest ProbeHistory(
                 endAt = endAt,
@@ -607,7 +653,10 @@ internal class ProbePanelClient(private val http: HttpTransport) {
             .map { it.second }
 
     private suspend fun cfsmSnapshot(origin: String, nowMillis: Long): FetchedSnapshot {
-        val response = read<CfsmServersResponse>(HttpRequest("$origin/api/servers"))
+        val response = read<CfsmServersResponse>(
+            HttpRequest("$origin/api/servers", headers = turnstileVerifiedHeaders(origin, nowMillis)),
+            cfsm = true,
+        )
         val visibility = response.sysConfig
         val visibleServers = response.servers
             .map { raw -> raw to json.decodeFromJsonElement<CfsmServer>(raw) }
@@ -632,25 +681,56 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         },
     )
 
-    private suspend inline fun <reified T> read(request: HttpRequest): T {
+    private suspend inline fun <reified T> read(request: HttpRequest, cfsm: Boolean = false): T {
         val response = http.execute(request.copy(headers = request.headers + ("Cache-Control" to "no-cache, no-store")))
-        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true) {
+        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true ||
+            (cfsm && response.isCloudflareChallengePage())
+        ) {
             throw ProbeException(ProbeError.CHALLENGE)
         }
         when (response.code) {
             401 -> throw ProbeException(ProbeError.ACCESS)
 
             403 -> {
-                if (response.body.contains("turnstile", ignoreCase = true)) {
-                    throw ProbeException(ProbeError.CHALLENGE)
+                val error = when {
+                    cfsm && response.isTurnstileVerificationFailure() -> ProbeError.TURNSTILE_REQUIRED
+                    response.body.contains("turnstile", ignoreCase = true) -> ProbeError.CHALLENGE
+                    else -> ProbeError.ACCESS
                 }
-                throw ProbeException(ProbeError.ACCESS)
+                throw ProbeException(error)
             }
 
             408, 429, in 500..599 -> throw ProbeException(ProbeError.NETWORK)
         }
         if (!response.isSuccessful) throw ProbeException(ProbeError.UNSUPPORTED)
         return json.decodeFromString(response.body)
+    }
+
+    private suspend fun turnstileVerifiedHeaders(origin: String, nowMillis: Long): Map<String, String> =
+        turnstileMutex.withLock {
+            val credential = turnstileCredentials[origin] ?: return@withLock emptyMap()
+            if (credential.expiresAtMillis <= nowMillis) {
+                turnstileCredentials.remove(origin)
+                emptyMap()
+            } else {
+                mapOf("X-Turnstile-Verified" to credential.value)
+            }
+        }
+
+    private fun HttpResponse.isTurnstileVerificationFailure(): Boolean {
+        val payload = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
+        val error = (payload["error"] as? JsonPrimitive)?.contentOrNull ?: return false
+        return error.contains("turnstile", ignoreCase = true)
+    }
+
+    private fun HttpResponse.isCloudflareChallengePage(): Boolean {
+        val html = header("content-type")?.contains("text/html", ignoreCase = true) == true ||
+            body.trimStart().startsWith('<')
+        return html && (
+            body.contains("cf-chl-", ignoreCase = true) ||
+                body.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
+                (body.contains("turnstile", ignoreCase = true) && body.contains("cloudflare", ignoreCase = true))
+            )
     }
 
     @Serializable
@@ -1024,6 +1104,13 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val procs: Int? = null,
         val tcp: Int? = null,
         val udp: Int? = null,
+    )
+
+    @Serializable
+    private data class CfsmConfigResponse(
+        @SerialName("turnstile_enabled") val turnstileEnabled: Boolean? = null,
+        @SerialName("turnstile_site_key") val turnstileSiteKey: String? = null,
+        @SerialName("turnstile_verified") val turnstileVerified: String? = null,
     )
 
     @Serializable

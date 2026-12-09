@@ -87,6 +87,7 @@ import io.github.nodyssey.ui.resources.probe_error_format
 import io.github.nodyssey.ui.resources.probe_error_network
 import io.github.nodyssey.ui.resources.probe_error_password_login_disabled
 import io.github.nodyssey.ui.resources.probe_error_storage
+import io.github.nodyssey.ui.resources.probe_error_turnstile
 import io.github.nodyssey.ui.resources.probe_error_two_factor_required
 import io.github.nodyssey.ui.resources.probe_kind_cfsm_hint
 import io.github.nodyssey.ui.resources.probe_kind_komari_hint
@@ -1281,6 +1282,7 @@ internal fun ProbeErrorBanner(
     onRetry: (() -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    title: String? = null,
 ) {
     val actionSlot: (@Composable () -> Unit)? = when {
         onAction != null && !actionLabel.isNullOrBlank() -> {
@@ -1305,6 +1307,7 @@ internal fun ProbeErrorBanner(
         text = probeErrorMessage(error),
         icon = PlazaIcons.ErrorCircle,
         modifier = modifier,
+        title = title,
         action = actionSlot,
     )
 }
@@ -1338,6 +1341,7 @@ internal fun probeErrorMessage(error: ProbeError): String = stringResource(
         ProbeError.TWO_FACTOR_REQUIRED -> Res.string.probe_error_two_factor_required
         ProbeError.PASSWORD_LOGIN_DISABLED -> Res.string.probe_error_password_login_disabled
         ProbeError.CHALLENGE -> Res.string.probe_error_challenge
+        ProbeError.TURNSTILE_REQUIRED -> Res.string.probe_error_turnstile
         ProbeError.UNSUPPORTED -> Res.string.probe_error_format
         ProbeError.NETWORK -> Res.string.probe_error_network
         ProbeError.STORAGE -> Res.string.probe_error_storage

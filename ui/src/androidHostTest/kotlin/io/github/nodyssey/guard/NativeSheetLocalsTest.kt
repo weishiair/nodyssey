@@ -35,6 +35,7 @@ class NativeSheetLocalsTest {
             "LocalKeepBottomBarVisibleOnScroll" to "tab bar under the presenting screen",
             // Split-pane squeeze animation state of the presenting iPad tab root.
             "LocalIosPadSqueezing" to "split-pane squeeze state of the presenting tab root",
+            "LocalTurnstileOrigin" to "set by the probe verification dialog around its own widget",
         )
 
     private val designsysNotForwarded =

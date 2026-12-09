@@ -75,6 +75,7 @@ interface AppContainer {
     val lotteryRepository: LotteryRepository? get() = null
     val vpsCalculatorRepository: VpsCalculatorRepository? get() = null
     val probeRepository: ProbeRepository? get() = null
+    val probeTurnstileEnabled: Boolean get() = false
 
     val mailRepository: MailRepository
     val dispatchers: AppDispatchers

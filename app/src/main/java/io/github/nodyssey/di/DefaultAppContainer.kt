@@ -248,6 +248,7 @@ class DefaultAppContainer(
     private val lifetime = SiteTransportLifetime()
     private val accountRequests = AccountRequestGate()
     override val isActive: Boolean get() = lifetime.isActive
+    override val probeTurnstileEnabled: Boolean get() = true
     private val clients = mutableListOf<OkHttpClient>()
 
     override suspend fun <T> runSiteWork(block: suspend () -> T): T {

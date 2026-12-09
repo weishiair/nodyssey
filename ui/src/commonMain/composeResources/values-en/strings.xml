@@ -1064,6 +1064,11 @@
     <string name="probe_error_two_factor_required">Two-factor authentication is enabled on this account. Enter your 6-digit code.</string>
     <string name="probe_error_password_login_disabled">Password login is disabled on this site. Use an API key instead.</string>
     <string name="probe_error_challenge">This panel requires a Turnstile challenge and cannot be read directly.</string>
+    <string name="probe_error_turnstile">Complete a Turnstile check to read this panel’s protected data.</string>
+    <string name="probe_verify_turnstile">Verify manually</string>
+    <string name="probe_turnstile_title">Verify this panel</string>
+    <string name="probe_turnstile_verified">Verification complete. Tap “Test and save” if you want to save the panel.</string>
+    <string name="probe_turnstile_load_failed">Couldn’t load the verification widget. Check the address and try again.</string>
     <string name="probe_error_format">Couldn’t read panel data. Check the panel type, address, or version.</string>
     <string name="probe_error_network">Couldn’t reach the panel. Try refreshing later.</string>
     <string name="probe_error_storage">Couldn’t access saved panel data.</string>

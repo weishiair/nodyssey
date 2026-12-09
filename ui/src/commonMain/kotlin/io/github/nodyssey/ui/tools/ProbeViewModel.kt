@@ -667,6 +667,11 @@ class ProbeViewModel(
         editPanel { panel -> repository.remove(requireNotNull(panel).id) }
     }
 
+    suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind) = repository.loadTurnstileChallenge(address, kind)
+
+    suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String) =
+        repository.submitTurnstileToken(address, kind, token)
+
     private fun editPanel(edit: suspend (ProbePanel?) -> Unit) {
         val editor = state.value.editor ?: return
         if (editor.busy) return

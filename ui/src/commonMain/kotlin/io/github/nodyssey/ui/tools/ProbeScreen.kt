@@ -167,10 +167,13 @@ import io.github.nodyssey.ui.resources.probe_status_alert_count
 import io.github.nodyssey.ui.resources.probe_test_and_save
 import io.github.nodyssey.ui.resources.probe_testing
 import io.github.nodyssey.ui.resources.probe_title
+import io.github.nodyssey.ui.resources.probe_turnstile_verified
 import io.github.nodyssey.ui.resources.probe_updated_at
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.nodyssey.ui.resources.probe_view_cards
 import io.github.nodyssey.ui.resources.probe_view_compact
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.UserAgent
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
@@ -206,26 +209,32 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ProbeRoute(
     viewModel: ProbeViewModel,
+    turnstileEnabled: Boolean = false,
+    userAgent: UserAgent? = null,
     onBack: () -> Unit,
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ProbeForegroundRefresh(viewModel)
 
-    ProbeScreen(
-        state = state,
-        onBack = onBack,
-        onRefresh = { viewModel.refreshNow() },
-        onOpenNode = onOpenNode,
-        onOpenEditor = viewModel::openEditor,
-        onDismissEditor = viewModel::closeEditor,
-        onSavePanel = viewModel::savePanel,
-        onRemovePanel = viewModel::removePanel,
-        onRetryStorage = viewModel::retryStorage,
-        onSortChange = viewModel::setListSort,
-        onCompactChange = viewModel::setCompactOverride,
-        onLoadCardLatencies = viewModel::loadCardLatencySparklines,
-    )
+    ProbeTurnstileHost(viewModel, userAgent.takeIf { turnstileEnabled }) { openTurnstile ->
+        ProbeScreen(
+            state = state,
+            onBack = onBack,
+            onRefresh = { viewModel.refreshNow() },
+            onRefreshPanel = { viewModel.refreshNow(panelId = it) },
+            onOpenNode = onOpenNode,
+            onOpenEditor = viewModel::openEditor,
+            onDismissEditor = viewModel::closeEditor,
+            onSavePanel = viewModel::savePanel,
+            onRemovePanel = viewModel::removePanel,
+            onRetryStorage = viewModel::retryStorage,
+            onSortChange = viewModel::setListSort,
+            onCompactChange = viewModel::setCompactOverride,
+            onLoadCardLatencies = viewModel::loadCardLatencySparklines,
+            onOpenTurnstile = openTurnstile,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -234,6 +243,7 @@ internal fun ProbeScreen(
     state: ProbeUiState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshPanel: (String) -> Unit = {},
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
     onOpenEditor: (ProbePanel?) -> Unit,
     onDismissEditor: () -> Unit,
@@ -243,6 +253,7 @@ internal fun ProbeScreen(
     onSortChange: (ProbeListSort) -> Unit = {},
     onCompactChange: (Boolean) -> Unit = {},
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panels = state.panels
     val appBarState = rememberOneHandAppBarState()
@@ -412,7 +423,22 @@ internal fun ProbeScreen(
                             }
                         }
 
-                        val failedPanels = activePanels.filter { it.refreshError != null }
+                        val turnstilePanels = activePanels.filter { it.refreshError == ProbeError.TURNSTILE_REQUIRED }
+                        items(turnstilePanels, key = { "turnstile-error:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { panel ->
+                            ProbeErrorBanner(
+                                error = ProbeError.TURNSTILE_REQUIRED,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = itemBottomGap),
+                                title = panel.name,
+                                actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                                onAction = onOpenTurnstile?.let { open ->
+                                    { open(panel.address) { onRefreshPanel(panel.id) } }
+                                },
+                            )
+                        }
+
+                        val failedPanels = activePanels.filter {
+                            it.refreshError != null && it.refreshError != ProbeError.TURNSTILE_REQUIRED
+                        }
                         val firstFailed = failedPanels.firstOrNull {
                             it.kind == ProbeKind.LITE && it.refreshError == ProbeError.ACCESS
                         } ?: failedPanels.firstOrNull()
@@ -567,6 +593,7 @@ internal fun ProbeScreen(
             onDismiss = onDismissEditor,
             onSave = onSavePanel,
             onRemove = onRemovePanel,
+            onOpenTurnstile = onOpenTurnstile,
         )
     }
 }
@@ -1369,6 +1396,7 @@ internal fun ProbeEditorSheet(
     onDismiss: () -> Unit,
     onSave: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemove: () -> Unit,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panel = editor.panel
     val layers = LocalPlazaLayers.current
@@ -1389,6 +1417,12 @@ internal fun ProbeEditorSheet(
     val passwordState = remember(panel?.id) { TextFieldState() }
     val apiKeyState = remember(panel?.id) { TextFieldState() }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    var turnstileVerified by remember(address, kind) { mutableStateOf(false) }
+    val verifyTurnstile = onOpenTurnstile?.takeIf {
+        kind == ProbeKind.CFSM && address.isNotBlank() && !editor.busy
+    }?.let { open ->
+        { open(address) { turnstileVerified = true } }
+    }
 
     val addressMatchesSaved = panel != null && (
         address.trim().trimEnd('/').equals(panel.address, ignoreCase = true) ||
@@ -1435,6 +1469,12 @@ internal fun ProbeEditorSheet(
         else -> true
     }
     val canSubmit = address.isNotBlank() && authReady && !editor.busy
+
+    fun submit() {
+        if (!canSubmit) return
+        turnstileVerified = false
+        onSave(name, address, kind, currentAuthInput())
+    }
 
     if (confirmRemove && panel != null) {
         AdaptiveAlertDialog(
@@ -1534,7 +1574,7 @@ internal fun ProbeEditorSheet(
                 ),
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        if (canSubmit) onSave(name, address, kind, currentAuthInput())
+                        submit()
                     },
                 ),
                 enabled = !editor.busy,
@@ -1644,7 +1684,7 @@ internal fun ProbeEditorSheet(
                                     ),
                                     keyboardActions = KeyboardActions(
                                         onDone = {
-                                            if (canSubmit) onSave(name, address, kind, currentAuthInput())
+                                            submit()
                                         },
                                     ),
                                     enabled = !editor.busy,
@@ -1707,10 +1747,29 @@ internal fun ProbeEditorSheet(
                 }
             }
 
-            editor.error?.let { ProbeErrorBanner(it) }
+            if (turnstileVerified) {
+                Text(
+                    text = stringResource(Res.string.probe_turnstile_verified),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.primary,
+                )
+            }
+            val error = editor.error
+            if (error != null && !(error == ProbeError.TURNSTILE_REQUIRED && turnstileVerified)) {
+                ProbeErrorBanner(
+                    error = error,
+                    actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                    onAction = verifyTurnstile.takeIf { error == ProbeError.TURNSTILE_REQUIRED },
+                )
+            }
+            if (!turnstileVerified && error != ProbeError.TURNSTILE_REQUIRED && verifyTurnstile != null) {
+                TextButton(onClick = verifyTurnstile, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(Res.string.probe_verify_turnstile))
+                }
+            }
 
             Button(
-                onClick = { onSave(name, address, kind, currentAuthInput()) },
+                onClick = ::submit,
                 enabled = canSubmit,
                 modifier = Modifier
                     .fillMaxWidth()

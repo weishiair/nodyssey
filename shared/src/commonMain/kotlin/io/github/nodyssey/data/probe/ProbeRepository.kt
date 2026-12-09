@@ -48,6 +48,7 @@ enum class ProbeError {
     TWO_FACTOR_REQUIRED,
     PASSWORD_LOGIN_DISABLED,
     CHALLENGE,
+    TURNSTILE_REQUIRED,
     UNSUPPORTED,
     NETWORK,
     STORAGE,
@@ -139,6 +140,9 @@ data class ProbeSnapshot(
     val latencyTargetNames: Map<Long, String> = emptyMap(),
 )
 
+/** Public CFSM metadata required to render its real, origin-bound Turnstile widget. */
+data class ProbeTurnstileChallenge(val origin: String, val siteKey: String)
+
 @Serializable
 data class ProbePanel(
     val id: String,
@@ -158,6 +162,13 @@ data class ProbeListPreferences(
 interface ProbeRepository {
     val panels: Flow<List<ProbePanel>>
     val listPreferences: Flow<ProbeListPreferences>
+
+    /** Fetch the CFSM panel's public Turnstile site key from the panel's own origin. */
+    suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind): ProbeTurnstileChallenge =
+        throw ProbeException(ProbeError.UNSUPPORTED)
+
+    /** Exchange a real one-time widget token for a short-lived server-issued credential. */
+    suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String): Unit = throw ProbeException(ProbeError.UNSUPPORTED)
 
     /** A panel is saved together with its first successful snapshot. */
     suspend fun save(
@@ -183,6 +194,8 @@ class DefaultProbeRepository(
     private val dispatchers: AppDispatchers,
     private val credentials: ProbeCredentialStore = InMemoryProbeCredentialStore(),
 ) : ProbeRepository {
+    private data class NormalizedPanelAddress(val host: String, val origin: String)
+
     private data class RefreshKey(
         val id: String,
         val address: String,
@@ -205,6 +218,18 @@ class DefaultProbeRepository(
     )
 
     private val client = ProbePanelClient(http)
+
+    override suspend fun loadTurnstileChallenge(address: String, kind: ProbeKind): ProbeTurnstileChallenge {
+        if (kind != ProbeKind.CFSM) throw ProbeException(ProbeError.UNSUPPORTED)
+        val origin = normalizePanelAddress(address).origin
+        return withContext(dispatchers.io) { client.loadCfsmTurnstileChallenge(origin) }
+    }
+
+    override suspend fun submitTurnstileToken(address: String, kind: ProbeKind, token: String) {
+        if (kind != ProbeKind.CFSM) throw ProbeException(ProbeError.UNSUPPORTED)
+        val origin = normalizePanelAddress(address).origin
+        withContext(dispatchers.io) { client.submitCfsmTurnstileToken(origin, token, clock.nowMillis()) }
+    }
 
     // Lock order is strictly writeMutex -> stateMutex (or stateMutex alone) to guarantee deadlock freedom.
     private val writeMutex = Mutex()
@@ -260,16 +285,11 @@ class DefaultProbeRepository(
             throw it
         }
 
-    override suspend fun save(
-        id: String?,
-        name: String,
-        address: String,
-        kind: ProbeKind,
-        auth: ProbeAuthInput,
-    ) {
+    private fun normalizePanelAddress(address: String): NormalizedPanelAddress {
         val input = address.trim()
         val url = WebUrl.parse(if ("://" in input) input else "https://$input")
-        val host = url?.host?.lowercase() ?: throw ProbeException(ProbeError.ADDRESS)
+            ?: throw ProbeException(ProbeError.ADDRESS)
+        val host = url.host?.lowercase() ?: throw ProbeException(ProbeError.ADDRESS)
         if (url.scheme != "https" || url.userInfo != null || url.rawQuery != null || url.fragment != null ||
             url.path.orEmpty() !in setOf("", "/") || url.port !in -1..65535 || url.port == 0 ||
             !isValidHost(host)
@@ -277,6 +297,17 @@ class DefaultProbeRepository(
             throw ProbeException(ProbeError.ADDRESS)
         }
         val origin = "https://$host" + (if (url.port != -1 && url.port != 443) ":${url.port}" else "")
+        return NormalizedPanelAddress(host, origin)
+    }
+
+    override suspend fun save(
+        id: String?,
+        name: String,
+        address: String,
+        kind: ProbeKind,
+        auth: ProbeAuthInput,
+    ) {
+        val (host, origin) = normalizePanelAddress(address)
         val initialState = if (id != null) readStateSnapshot() else null
         val existingPanel = initialState?.panels?.firstOrNull { it.id == id }
         val existingRevision = if (id != null) initialState?.authRevisions?.get(id) else null

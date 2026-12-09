@@ -291,11 +291,11 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `Turnstile 403 maps to challenge error without saving the panel`() = runTest {
+    fun `Turnstile JSON 403 requests manual verification without saving the panel`() = runTest {
         val transport = RecordingTransport(httpResponse("""{"error":"Turnstile verification required"}""", 403))
         val repo = Fixture(this, transport).repository()
         val failure = assertFailsWith<ProbeException> { repo.save(null, "", "cf.example", ProbeKind.CFSM) }
-        assertEquals(ProbeError.CHALLENGE, failure.error)
+        assertEquals(ProbeError.TURNSTILE_REQUIRED, failure.error)
         assertTrue(repo.panels.first().isEmpty())
     }
 
@@ -1924,6 +1924,89 @@ class ProbeRepositoryTest {
 
         override fun decrypt(stored: String): String =
             if (SecretCipher.isEncrypted(stored)) stored.removePrefix(SecretCipher.MARKER).reversed() else ""
+    }
+
+    @Test
+    fun `CFSM separates JSON Turnstile denials from browser challenges`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse("""{"error":"Turnstile verification required"}""", 403),
+            httpResponse("<html>cf-chl-widget Cloudflare challenge</html>", 403),
+        )
+        val repository = Fixture(this, transport).repository()
+
+        val jsonFailure = assertFailsWith<ProbeException> {
+            repository.save(null, "", "json.example", ProbeKind.CFSM)
+        }
+        assertEquals(ProbeError.TURNSTILE_REQUIRED, jsonFailure.error)
+
+        val browserFailure = assertFailsWith<ProbeException> {
+            repository.save(null, "", "browser.example", ProbeKind.CFSM)
+        }
+        assertEquals(ProbeError.CHALLENGE, browserFailure.error)
+        assertEquals(
+            listOf("https://json.example/api/servers", "https://browser.example/api/servers"),
+            transport.requests.map { it.url },
+        )
+    }
+
+    @Test
+    fun `CFSM rejects site keys with characters outside the Turnstile format`() = runTest {
+        val transport = RecordingTransport(httpResponse("""{"turnstile_enabled":true,"turnstile_site_key":"not a site key"}"""))
+        val repository = Fixture(this, transport).repository()
+
+        val failure = assertFailsWith<ProbeException> {
+            repository.loadTurnstileChallenge("cf.example", ProbeKind.CFSM)
+        }
+
+        assertEquals(ProbeError.UNSUPPORTED, failure.error)
+    }
+
+    @Test
+    fun `CFSM Turnstile exchanges a real token and scopes its expiring proof to the panel origin`() = runTest {
+        val servers = """{"servers":[{"id":"node-1","name":"Node","last_updated":1800000000}]}"""
+        val transport = RecordingTransport(
+            httpResponse("""{"turnstile_enabled":true,"turnstile_site_key":"site-key"}"""),
+            httpResponse("""{"turnstile_enabled":true,"turnstile_verified":"server-proof"}"""),
+            httpResponse(servers),
+            httpResponse("[]"),
+            httpResponse(servers),
+            httpResponse(servers),
+        )
+        val fixture = Fixture(this, transport).apply { now = 1_800_000_000_000L }
+        val repository = fixture.repository()
+
+        val challenge = repository.loadTurnstileChallenge("CF.EXAMPLE:443/", ProbeKind.CFSM)
+        assertEquals("https://cf.example", challenge.origin)
+        assertEquals("site-key", challenge.siteKey)
+        repository.submitTurnstileToken("https://Cf.Example/", ProbeKind.CFSM, "real-one-time-token")
+        assertTrue(repository.panels.first().isEmpty())
+
+        repository.save(null, "CF panel", "https://CF.EXAMPLE/", ProbeKind.CFSM)
+        val panel = repository.panels.first().single()
+        repository.history(panel, panel.snapshot.nodes.single(), ProbeHistoryRange.SIX_HOURS, ProbeHistoryKind.RESOURCES)
+
+        repository.save(null, "Other panel", "other.example", ProbeKind.CFSM)
+
+        assertEquals(
+            listOf(
+                "https://cf.example/api/config",
+                "https://cf.example/api/config",
+                "https://cf.example/api/servers",
+                "https://cf.example/api/history/all?id=node-1&hours=6",
+            ),
+            transport.requests.take(4).map { it.url },
+        )
+        assertNull(transport.requests[0].headers["X-Turnstile-Token"])
+        assertEquals("real-one-time-token", transport.requests[1].headers["X-Turnstile-Token"])
+        assertEquals("server-proof", transport.requests[2].headers["X-Turnstile-Verified"])
+        assertEquals("server-proof", transport.requests[3].headers["X-Turnstile-Verified"])
+        assertNull(transport.requests[2].headers["X-Turnstile-Token"])
+        assertNull(transport.requests[3].headers["X-Turnstile-Token"])
+        assertNull(transport.requests[4].headers["X-Turnstile-Verified"])
+
+        fixture.now += 3_600_001L
+        repository.refresh(panel)
+        assertNull(transport.requests[5].headers["X-Turnstile-Verified"])
     }
 
     private class Fixture(

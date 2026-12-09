@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.nodyssey.data.probe.ProbeBillingCycle
+import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeHistory
 import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
@@ -26,10 +28,13 @@ import io.github.nodyssey.data.probe.ProbeResourceRecord
 import io.github.nodyssey.data.probe.ProbeSnapshot
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.probe_history_latency
+import io.github.nodyssey.ui.resources.probe_history_range_short
 import io.github.nodyssey.ui.resources.probe_history_title
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -151,5 +156,71 @@ class ProbeNodeScreenTest {
         compose.onNodeWithText(historyTitle).assertIsDisplayed()
         compose.onAllNodes(hasText(latencyTab) and isSelectable()).onFirst().assertIsSelected()
         compose.onAllNodes(hasText("Unicom") and isSelectable()).onFirst().assertIsSelected()
+    }
+
+    @Test
+    fun `verifying a denied chart retries the selected range even after a background refresh`() {
+        val node = ProbeNode(
+            id = "node",
+            name = "Node",
+            region = null,
+            group = null,
+            online = true,
+            sampledAt = null,
+            cpuPercent = null,
+            memoryUsed = null,
+            memoryTotal = null,
+            diskUsed = null,
+            diskTotal = null,
+            downloadRate = null,
+            uploadRate = null,
+        )
+        val panel = ProbePanel(
+            id = "panel",
+            name = "CFSM",
+            address = "https://cf.example",
+            kind = ProbeKind.CFSM,
+            snapshot = ProbeSnapshot(listOf(node), 1_796_050_000_000L),
+        )
+        val key = ProbeHistoryKey(panel.address, panel.kind, node.id, ProbeHistoryRange.SIX_HOURS, ProbeHistoryKind.RESOURCES)
+        val revision = mutableIntStateOf(0)
+        val forcedRequests = mutableListOf<Pair<ProbeHistoryKey, Int>>()
+        var verification: (() -> Unit)? = null
+        var verificationAddress: String? = null
+
+        compose.setContent {
+            PlazaTheme {
+                ProbeNodeScreen(
+                    state = ProbeUiState(
+                        panels = listOf(panel),
+                        history = mapOf(key to ProbeHistoryUiState(revision.intValue, error = ProbeError.TURNSTILE_REQUIRED)),
+                    ),
+                    panelId = panel.id,
+                    nodeId = node.id,
+                    historyRevision = revision.intValue,
+                    onBack = {},
+                    onRefresh = {},
+                    onLoadHistory = { _, _, requestedKey, requestedRevision, force ->
+                        if (force) forcedRequests += requestedKey to requestedRevision
+                    },
+                    onOpenTurnstile = { address, verified ->
+                        verificationAddress = address
+                        verification = verified
+                    },
+                )
+            }
+        }
+
+        val rangeLabel = runBlocking { getString(Res.string.probe_history_range_short, 6) }
+        val verifyLabel = runBlocking { getString(Res.string.probe_verify_turnstile) }
+        compose.onNode(hasText(rangeLabel) and isSelectable()).performScrollTo().performClick()
+        compose.onNodeWithText(verifyLabel).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(panel.address, verificationAddress)
+            assertEquals(emptyList<Pair<ProbeHistoryKey, Int>>(), forcedRequests)
+            revision.intValue = 1
+        }
+        compose.runOnIdle { requireNotNull(verification).invoke() }
+        compose.runOnIdle { assertEquals(listOf(key to 1), forcedRequests) }
     }
 }

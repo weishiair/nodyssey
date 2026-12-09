@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeHistoryKind
 import io.github.nodyssey.data.probe.ProbeHistoryRange
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
@@ -86,6 +88,7 @@ import io.github.nodyssey.ui.resources.probe_latency_all_targets
 import io.github.nodyssey.ui.resources.probe_latency_avg_short
 import io.github.nodyssey.ui.resources.probe_memory
 import io.github.nodyssey.ui.resources.probe_upload
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.AdaptiveSegmentedTabRow
 import io.github.plaza.designsys.component.ChoiceSegments
@@ -132,11 +135,13 @@ internal fun ProbeHistorySection(
     onSelectCompareAllLatencies: () -> Unit,
     onSelectLatencyTarget: (targetId: Long?, targetName: String) -> Unit,
     onLoad: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val range = selectedRange
     val kind = if (selectedMetric == ProbeChartMetric.LATENCY) ProbeHistoryKind.LATENCY else ProbeHistoryKind.RESOURCES
     val key = ProbeHistoryKey(panel.address, panel.kind, node.id, range, kind, panel.authMode)
     var retry by remember(key, revision) { mutableIntStateOf(0) }
+    val retryCurrent by rememberUpdatedState<() -> Unit> { retry++ }
 
     LaunchedEffect(key, revision, retry) {
         onLoad(panel, node, key, revision, retry > 0)
@@ -228,7 +233,13 @@ internal fun ProbeHistorySection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f)) { ProbeErrorText(error) }
-                TextButton(onClick = { retry++ }) { Text(stringResource(Res.string.action_retry)) }
+                if (error == ProbeError.TURNSTILE_REQUIRED && onOpenTurnstile != null) {
+                    TextButton(onClick = { onOpenTurnstile(panel.address) { retryCurrent() } }) {
+                        Text(stringResource(Res.string.probe_verify_turnstile))
+                    }
+                } else {
+                    TextButton(onClick = retryCurrent) { Text(stringResource(Res.string.action_retry)) }
+                }
             }
         }
 
