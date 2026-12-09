@@ -221,6 +221,9 @@ internal fun ProbeRoute(
         onDismissEditor = viewModel::closeEditor,
         onSavePanel = viewModel::savePanel,
         onRemovePanel = viewModel::removePanel,
+        onRetryStorage = viewModel::retryStorage,
+        onSortChange = viewModel::setListSort,
+        onCompactChange = viewModel::setCompactOverride,
         onLoadCardLatencies = viewModel::loadCardLatencySparklines,
     )
 }
@@ -236,21 +239,21 @@ internal fun ProbeScreen(
     onDismissEditor: () -> Unit,
     onSavePanel: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemovePanel: () -> Unit,
-    initialCompactOverride: Boolean? = null,
+    onRetryStorage: () -> Unit = onRefresh,
+    onSortChange: (ProbeListSort) -> Unit = {},
+    onCompactChange: (Boolean) -> Unit = {},
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
 ) {
     val panels = state.panels
     val appBarState = rememberOneHandAppBarState()
     var selectedPanelId by rememberSaveable { mutableStateOf<String?>(null) }
     var filterName by rememberSaveable { mutableStateOf(ProbeListFilter.ALL.name) }
-    var sortName by rememberSaveable { mutableStateOf(ProbeListSort.PROBLEMS_FIRST.name) }
     var query by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var compactOverride by rememberSaveable { mutableStateOf(initialCompactOverride) }
     var collapsedSectionKeys by rememberSaveable { mutableStateOf("") }
 
     val filter = ProbeListFilter.entries.firstOrNull { it.name == filterName } ?: ProbeListFilter.ALL
-    val sort = ProbeListSort.entries.firstOrNull { it.name == sortName } ?: ProbeListSort.PROBLEMS_FIRST
+    val sort = state.listSort
     val collapsedSections = remember(collapsedSectionKeys) {
         if (collapsedSectionKeys.isEmpty()) emptySet() else collapsedSectionKeys.split('\n').toSet()
     }
@@ -270,7 +273,7 @@ internal fun ProbeScreen(
     val sections = remember(allEntries, filter, sort, query) {
         ProbeListEngine.arrange(allEntries, filter, sort, query)
     }
-    val compactMode = compactOverride ?: (allEntries.size > ProbeListEngine.COMPACT_THRESHOLD)
+    val compactMode = state.compactOverride ?: (allEntries.size > ProbeListEngine.COMPACT_THRESHOLD)
     val hasNodes = allEntries.isNotEmpty()
 
     val actions = buildList {
@@ -296,7 +299,7 @@ internal fun ProbeScreen(
                 TopBarAction(
                     glass = GlassAction(
                         label = stringResource(if (compactMode) Res.string.probe_view_cards else Res.string.probe_view_compact),
-                        onClick = { compactOverride = !compactMode },
+                        onClick = { onCompactChange(!compactMode) },
                         symbol = if (compactMode) "square.grid.2x2" else "list.bullet",
                     ),
                     icon = if (compactMode) PlazaIcons.Apps else PlazaIcons.FormatListBulleted,
@@ -377,7 +380,7 @@ internal fun ProbeScreen(
                         if (state.storageError) {
                             item(key = "storage-error", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
-                                    ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRefresh)
+                                    ProbeErrorBanner(io.github.nodyssey.data.probe.ProbeError.STORAGE, onRetry = onRetryStorage)
                                 }
                             }
                         }
@@ -464,7 +467,7 @@ internal fun ProbeScreen(
                                         filter = filter,
                                         sort = sort,
                                         onFilterChange = { filterName = it.name },
-                                        onSortChange = { sortName = it.name },
+                                        onSortChange = onSortChange,
                                     )
                                 }
                             }

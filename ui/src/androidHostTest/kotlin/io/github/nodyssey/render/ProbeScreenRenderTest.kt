@@ -138,6 +138,7 @@ class ProbeScreenRenderTest {
         ProbeScreen(
             state = ProbeUiState(
                 panels = PANELS,
+                compactOverride = compact,
                 cardLatencyHistory = mapOf(
                     ProbeCardLatencyKey("komari-1", "https://status.example.com", ProbeKind.KOMARI, "hk-01") to HK_LATENCY_SERIES,
                     ProbeCardLatencyKey("komari-1", "https://status.example.com", ProbeKind.KOMARI, "jp-02") to JP_LATENCY_SERIES,
@@ -150,7 +151,6 @@ class ProbeScreenRenderTest {
             onDismissEditor = {},
             onSavePanel = { _, _, _, _ -> },
             onRemovePanel = {},
-            initialCompactOverride = compact,
         )
     }
 

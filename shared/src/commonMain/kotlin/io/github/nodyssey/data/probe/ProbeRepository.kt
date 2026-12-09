@@ -1,7 +1,9 @@
 package io.github.nodyssey.data.probe
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.plaza.core.AppClock
@@ -12,12 +14,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -146,8 +150,14 @@ data class ProbePanel(
     val authMode: ProbeAuthMode = ProbeAuthMode.PUBLIC,
 )
 
+data class ProbeListPreferences(
+    val sort: ProbeListSort = ProbeListSort.PROBLEMS_FIRST,
+    val compactOverride: Boolean? = null,
+)
+
 interface ProbeRepository {
     val panels: Flow<List<ProbePanel>>
+    val listPreferences: Flow<ProbeListPreferences>
 
     /** A panel is saved together with its first successful snapshot. */
     suspend fun save(
@@ -162,6 +172,8 @@ interface ProbeRepository {
     suspend fun refresh(panel: ProbePanel)
     suspend fun monitorLatencies(panel: ProbePanel, node: ProbeNode): List<ProbeLatency>
     suspend fun history(panel: ProbePanel, node: ProbeNode, range: ProbeHistoryRange, kind: ProbeHistoryKind): ProbeHistory
+    suspend fun setListSort(sort: ProbeListSort)
+    suspend fun setCompactOverride(compact: Boolean)
 }
 
 class DefaultProbeRepository(
@@ -197,6 +209,9 @@ class DefaultProbeRepository(
     // Lock order is strictly writeMutex -> stateMutex (or stateMutex alone) to guarantee deadlock freedom.
     private val writeMutex = Mutex()
     private val stateMutex = Mutex()
+    private val prefsWriteMutex = Mutex()
+    private val sortWriteSeq = MutableStateFlow(0L)
+    private val compactWriteSeq = MutableStateFlow(0L)
     private val inFlight = mutableMapOf<RefreshKey, CompletableDeferred<RefreshCompletion>>()
     private val configEpochs = mutableMapOf<String, Long>()
     private val lastSuccessSeq = mutableMapOf<String, Long>()
@@ -226,6 +241,22 @@ class DefaultProbeRepository(
         .flowOn(dispatchers.io)
         .catch {
             if (it is IOException || it is SerializationException) throw ProbeException(ProbeError.STORAGE)
+            throw it
+        }
+
+    override val listPreferences: Flow<ProbeListPreferences> = dataStore.data
+        .map { preferences ->
+            ProbeListPreferences(
+                sort = preferences[LIST_SORT]
+                    ?.let { raw -> ProbeListSort.entries.firstOrNull { it.name == raw } }
+                    ?: ProbeListSort.PROBLEMS_FIRST,
+                compactOverride = preferences[COMPACT_OVERRIDE],
+            )
+        }
+        .distinctUntilChanged()
+        .flowOn(dispatchers.io)
+        .catch {
+            if (it is IOException) throw ProbeException(ProbeError.STORAGE)
             throw it
         }
 
@@ -580,6 +611,34 @@ class DefaultProbeRepository(
             client.history(panel.address, panel.kind, node.id, range, kind, clock.nowMillis(), knownTargetNames, auth)
         }
 
+    override suspend fun setListSort(sort: ProbeListSort) {
+        editPreference(sortWriteSeq) { it[LIST_SORT] = sort.name }
+    }
+
+    override suspend fun setCompactOverride(compact: Boolean) {
+        editPreference(compactWriteSeq) { it[COMPACT_OVERRIDE] = compact }
+    }
+
+    private suspend fun editPreference(
+        sequence: MutableStateFlow<Long>,
+        update: (MutablePreferences) -> Unit,
+    ) {
+        val token = sequence.updateAndGet { it + 1L }
+        withContext(NonCancellable + dispatchers.io) {
+            prefsWriteMutex.withLock {
+                if (token != sequence.value) return@withLock
+                try {
+                    dataStore.edit { preferences ->
+                        if (token == sequence.value) update(preferences)
+                    }
+                } catch (_: IOException) {
+                    throw ProbeException(ProbeError.STORAGE)
+                }
+            }
+        }
+        coroutineContext.ensureActive()
+    }
+
     private suspend fun fetch(
         origin: String,
         kind: ProbeKind,
@@ -717,6 +776,8 @@ class DefaultProbeRepository(
     private companion object {
         val PANELS = stringPreferencesKey("panels")
         val AUTH_REVISIONS = stringPreferencesKey("auth-revisions")
+        val LIST_SORT = stringPreferencesKey("list-sort")
+        val COMPACT_OVERRIDE = booleanPreferencesKey("compact-override")
         val EMPTY_SNAPSHOT = ProbeSnapshot(emptyList(), 0L)
         const val SESSION_TOUCH_INTERVAL_MILLIS = 15L * 60L * 1_000L
         val storageJson = Json {
