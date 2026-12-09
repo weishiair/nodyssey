@@ -68,6 +68,24 @@ class SessionRepositoryTest {
         assertEquals(before.generation + 1, after.generation)
     }
 
+    @Test
+    fun `renewing cf_clearance keeps accountFingerprint stable while switching session changes it`() {
+        setCookie("session=account-a")
+        setCookie("cf_clearance=first")
+        val before = repository.sync()
+
+        setCookie("cf_clearance=second")
+        val renewed = repository.sync()
+        assertEquals(before.generation + 1, renewed.generation)
+        assertTrue(renewed.fingerprint != before.fingerprint)
+        assertEquals(before.accountFingerprint, renewed.accountFingerprint)
+
+        setCookie("session=account-b")
+        val switched = repository.sync()
+        assertEquals(renewed.generation + 1, switched.generation)
+        assertTrue(switched.accountFingerprint != before.accountFingerprint)
+    }
+
     /** `contains("session=")` also matched this, and reported a signed-in user who was not one. */
     @Test
     fun `a cookie whose name merely ends in session is not a session`() {

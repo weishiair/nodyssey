@@ -1,5 +1,6 @@
 package io.github.nodyssey.image
 
+import io.github.plaza.core.net.withHttpsImageUrl
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,7 +25,7 @@ class ImageCallRouter(
 ) : Call.Factory {
     override fun newCall(request: Request): Call {
         val client = if (isForumImageHost(request.url.host)) forum() else elsewhere()
-        return client.newCall(request)
+        return client.newCall(request.withHttpsImageUrl())
     }
 }
 

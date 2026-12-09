@@ -1,5 +1,7 @@
 package io.github.nodyssey.ui.tools
 
+import io.github.nodyssey.data.probe.ProbeAuthInput
+import io.github.nodyssey.data.probe.ProbeAuthMode
 import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeException
 import io.github.nodyssey.data.probe.ProbeHistory
@@ -314,6 +316,62 @@ class ProbeViewModelTest {
             assertTrue(viewModel.uiState.value.cardLatencyHistory[monKey]?.isNotEmpty() == true)
         }
 
+    @Test
+    fun `Lite loads card latency sparklines and drops stale cache when auth mode changes`() =
+        runTest(mainDispatcher) {
+            val node = samplePanel(ProbeKind.LITE).snapshot.nodes.single().copy(
+                latencies = listOf(ProbeLatency("Guangzhou CT", 13, 0.0, targetId = 12L, routeLine = "CN2 GIA")),
+            )
+            val publicPanel = samplePanel(ProbeKind.LITE).copy(
+                authMode = ProbeAuthMode.PUBLIC,
+                snapshot = ProbeSnapshot(listOf(node), 10_000L),
+            )
+            var savedAuth: ProbeAuthInput? = null
+            var historyCalls = 0
+            val repo = FakeProbeRepository(
+                initial = listOf(publicPanel),
+                onSave = { _, _, _, _, auth -> savedAuth = auth },
+                onHistory = { panel, _, _, _ ->
+                    historyCalls++
+                    ProbeHistory(
+                        endAt = 10_000L,
+                        latency = listOf(
+                            ProbeLatencyHistory(
+                                targetId = 12L,
+                                name = if (panel.authMode == ProbeAuthMode.SESSION) "AuthSeries" else "PublicSeries",
+                                records = listOf(ProbeLatencyRecord(9_000L, 13)),
+                                intervalMillis = 60_000L,
+                            ),
+                        ),
+                    )
+                },
+            )
+            val viewModel = ProbeViewModel(repo)
+            advanceUntilIdle()
+
+            val publicKey = ProbeCardLatencyKey(publicPanel.id, publicPanel.address, ProbeKind.LITE, node.id, ProbeAuthMode.PUBLIC)
+            viewModel.loadCardLatencySparklines(publicPanel, node)
+            assertEquals("PublicSeries", viewModel.uiState.value.cardLatencyHistory[publicKey]?.single()?.name)
+            assertEquals(1, historyCalls)
+
+            // Switching the panel from PUBLIC to SESSION must evict the old key and allow a fresh load under SESSION.
+            val authPanel = publicPanel.copy(authMode = ProbeAuthMode.SESSION)
+            repo.panels.value = listOf(authPanel)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.cardLatencyHistory.containsKey(publicKey))
+
+            val authKey = ProbeCardLatencyKey(authPanel.id, authPanel.address, ProbeKind.LITE, node.id, ProbeAuthMode.SESSION)
+            viewModel.loadCardLatencySparklines(authPanel, node)
+            assertEquals("AuthSeries", viewModel.uiState.value.cardLatencyHistory[authKey]?.single()?.name)
+            assertEquals(2, historyCalls)
+
+            viewModel.openEditor(authPanel)
+            val authInput = ProbeAuthInput.ApiKey("lite-api-key")
+            viewModel.savePanel("Lite", authPanel.address, ProbeKind.LITE, authInput)
+            advanceUntilIdle()
+            assertEquals(authInput, savedAuth)
+        }
+
     private fun samplePanel(kind: ProbeKind) = ProbePanel(
         id = "p1",
         name = "Panel",
@@ -343,6 +401,7 @@ class ProbeViewModelTest {
 
     private class FakeProbeRepository(
         initial: List<ProbePanel>,
+        private val onSave: suspend (String?, String, String, ProbeKind, ProbeAuthInput) -> Unit = { _, _, _, _, _ -> },
         private val onRefresh: suspend (ProbePanel) -> Unit = {},
         private val onMonitorLatencies: suspend (ProbePanel, ProbeNode) -> List<ProbeLatency> = { _, _ -> emptyList() },
         private val onHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryRange, ProbeHistoryKind) -> ProbeHistory = { _, _, _, _ ->
@@ -351,7 +410,13 @@ class ProbeViewModelTest {
     ) : ProbeRepository {
         override val panels = MutableStateFlow(initial)
 
-        override suspend fun save(id: String?, name: String, address: String, kind: ProbeKind) = Unit
+        override suspend fun save(
+            id: String?,
+            name: String,
+            address: String,
+            kind: ProbeKind,
+            auth: ProbeAuthInput,
+        ) = onSave(id, name, address, kind, auth)
 
         override suspend fun remove(id: String) = Unit
 

@@ -1,0 +1,8 @@
+<!--
+  The launcher label of the development identity, so a `debug` or `devRelease` install can be told
+  apart from the published one on the home screen. Overrides `app_name` in src/main/res/values; the
+  translations carry no `app_name`, so this one copy wins in every language.
+-->
+<resources>
+    <string name="app_name" translatable="false">Nodyssey Dev</string>
+</resources>

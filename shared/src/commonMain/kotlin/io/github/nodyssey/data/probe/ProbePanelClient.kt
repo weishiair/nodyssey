@@ -7,6 +7,7 @@ import io.github.plaza.core.net.HttpRequest
 import io.github.plaza.core.net.HttpResponse
 import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,6 +34,8 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 private const val CFSM_TURNSTILE_VERIFIED_TTL_MILLIS = 3_600_000L
+private val CFSM_SITE_KEY_FORMAT = Regex("[A-Za-z0-9_-]+")
+private val CFSM_TURNSTILE_HEADER_FORMAT = Regex("[!-~]+")
 
 /** Adapts each panel's public wire format to the same node model. */
 internal class ProbePanelClient(private val http: HttpTransport) {
@@ -47,8 +50,8 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     )
 
     suspend fun loadCfsmTurnstileChallenge(origin: String): ProbeTurnstileChallenge = panelRequest {
-        val config = read<CfsmConfigResponse>(HttpRequest("$origin/api/config"))
-        val siteKey = config.turnstileSiteKey?.takeIf(String::isNotBlank)
+        val config = read<CfsmConfigResponse>(HttpRequest("$origin/api/config"), cfsm = true)
+        val siteKey = config.turnstileSiteKey?.trim()?.takeIf(CFSM_SITE_KEY_FORMAT::matches)
         if (config.turnstileEnabled != true || siteKey == null) {
             throw ProbeException(ProbeError.UNSUPPORTED)
         }
@@ -56,7 +59,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     }
 
     suspend fun submitCfsmTurnstileToken(origin: String, token: String, nowMillis: Long): Unit = panelRequest {
-        if (token.isBlank() || token.any { it == '\r' || it == '\n' }) {
+        if (!CFSM_TURNSTILE_HEADER_FORMAT.matches(token)) {
             throw ProbeException(ProbeError.TURNSTILE_REQUIRED)
         }
         val config = read<CfsmConfigResponse>(
@@ -64,8 +67,9 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 url = "$origin/api/config",
                 headers = mapOf("X-Turnstile-Token" to token),
             ),
+            cfsm = true,
         )
-        val verified = config.turnstileVerified?.takeIf(String::isNotBlank)
+        val verified = config.turnstileVerified?.takeIf(CFSM_TURNSTILE_HEADER_FORMAT::matches)
             ?: throw ProbeException(ProbeError.TURNSTILE_REQUIRED)
         turnstileMutex.withLock {
             turnstileCredentials[origin] = VerifiedTurnstileCredential(
@@ -75,11 +79,135 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         }
     }
 
-    suspend fun snapshot(origin: String, kind: ProbeKind, nowMillis: Long): FetchedSnapshot = panelRequest {
+    suspend fun snapshot(
+        origin: String,
+        kind: ProbeKind,
+        nowMillis: Long,
+        auth: ProbeCredential? = null,
+        verifyAuth: Boolean = false,
+    ): FetchedSnapshot = panelRequest {
         when (kind) {
             ProbeKind.KOMARI -> FetchedSnapshot(komariNodes(origin))
+            ProbeKind.LITE -> FetchedSnapshot(liteNodes(origin, auth, verifyAuth))
             ProbeKind.MONITOR -> FetchedSnapshot(monitorNodes(origin))
             ProbeKind.CFSM -> cfsmSnapshot(origin, nowMillis)
+        }
+    }
+
+    suspend fun loginLite(
+        origin: String,
+        username: String,
+        password: String,
+        twoFactorCode: String,
+    ): String = panelRequest {
+        val body = buildJsonObject {
+            put("username", username)
+            put("password", password)
+            if (twoFactorCode.isNotEmpty()) put("2fa_code", twoFactorCode)
+        }
+        val response = http.execute(
+            HttpRequest(
+                url = "$origin/api/login",
+                method = "POST",
+                headers = mapOf("Cache-Control" to "no-cache, no-store"),
+                body = HttpBody.Text(body.toString()),
+            ),
+        )
+        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true) {
+            throw ProbeException(ProbeError.CHALLENGE)
+        }
+        val errorMessage = runCatching { json.decodeFromString<LiteApiError>(response.body).message }.getOrNull()
+            ?: response.body
+        when (response.code) {
+            401 -> {
+                if (errorMessage.contains("2fa", ignoreCase = true)) {
+                    throw ProbeException(ProbeError.TWO_FACTOR_REQUIRED)
+                }
+                throw ProbeException(ProbeError.CREDENTIALS)
+            }
+
+            403 -> {
+                if (response.body.contains("turnstile", ignoreCase = true)) {
+                    throw ProbeException(ProbeError.CHALLENGE)
+                }
+                if (errorMessage.contains("password login is disabled", ignoreCase = true)) {
+                    throw ProbeException(ProbeError.PASSWORD_LOGIN_DISABLED)
+                }
+                throw ProbeException(ProbeError.ACCESS)
+            }
+
+            408, 429, in 500..599 -> throw ProbeException(ProbeError.NETWORK)
+        }
+        if (!response.isSuccessful) throw ProbeException(ProbeError.UNSUPPORTED)
+        extractCookieValue(response.header("set-cookie"), "session_token")
+            ?: throw ProbeException(ProbeError.UNSUPPORTED)
+    }
+
+    suspend fun verifyLiteApiKey(origin: String, apiKey: String) = panelRequest {
+        verifyLiteAuth(
+            origin = origin,
+            auth = ProbeCredential(mode = ProbeAuthMode.API_KEY, secret = apiKey, origin = origin),
+            authFailureError = ProbeError.CREDENTIALS,
+        )
+    }
+
+    private suspend fun verifyLiteAuth(
+        origin: String,
+        auth: ProbeCredential,
+        authFailureError: ProbeError,
+    ) {
+        val response = http.execute(
+            HttpRequest(
+                url = "$origin/api/rpc2",
+                method = "POST",
+                headers = mapOf("Cache-Control" to "no-cache, no-store") + authHeaders(auth),
+                body = HttpBody.Text("""{"jsonrpc":"2.0","method":"common:getMe","id":1}"""),
+            ),
+        )
+        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true) {
+            throw ProbeException(ProbeError.CHALLENGE)
+        }
+        when (response.code) {
+            401 -> throw ProbeException(authFailureError)
+
+            403 -> {
+                if (response.body.contains("turnstile", ignoreCase = true)) {
+                    throw ProbeException(ProbeError.CHALLENGE)
+                }
+                throw ProbeException(authFailureError)
+            }
+
+            408, 429, in 500..599 -> throw ProbeException(ProbeError.NETWORK)
+        }
+        if (!response.isSuccessful) throw ProbeException(ProbeError.UNSUPPORTED)
+        val parsed = json.decodeFromString<LiteMeResponse>(response.body)
+        val result = parsed.result ?: when (parsed.error?.code) {
+            -32040, -32041 -> throw ProbeException(authFailureError)
+            -32603 -> throw ProbeException(ProbeError.NETWORK)
+            else -> throw ProbeException(ProbeError.UNSUPPORTED)
+        }
+        if (!result.loggedIn || result.isAgentPrincipal()) throw ProbeException(authFailureError)
+    }
+
+    suspend fun touchLiteSession(origin: String, sessionToken: String): String? = withTimeoutOrNull(10_000) {
+        try {
+            val response = http.execute(
+                HttpRequest(
+                    url = "$origin/api/session/touch",
+                    method = "POST",
+                    headers = mapOf(
+                        "Cache-Control" to "no-cache, no-store",
+                        "Cookie" to "session_token=$sessionToken",
+                    ),
+                    body = HttpBody.Empty,
+                ),
+            )
+            if (!response.isSuccessful) return@withTimeoutOrNull null
+            extractCookieValue(response.header("set-cookie"), "session_token") ?: sessionToken
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -105,6 +233,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         kind: ProbeHistoryKind,
         endAt: Long,
         knownTargetNames: Map<Long, String> = emptyMap(),
+        auth: ProbeCredential? = null,
     ): ProbeHistory = panelRequest {
         if (panel == ProbeKind.CFSM) {
             // CFSM's /api/history/all returns both resource and latency columns in a single payload;
@@ -114,6 +243,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                     url = "$origin/api/history/all?id=${nodeId.urlEncode()}&hours=${range.hours}",
                     headers = turnstileVerifiedHeaders(origin, endAt),
                 ),
+                cfsm = true,
             )
             return@panelRequest ProbeHistory(
                 endAt = endAt,
@@ -121,64 +251,97 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 latency = cfsmLatencyHistory(response, knownTargetNames),
             )
         }
-        when (kind) {
-            ProbeHistoryKind.RESOURCES -> when (panel) {
-                ProbeKind.KOMARI -> {
-                    val response = read<KomariLoadResponse>(
-                        HttpRequest("$origin/api/records/load?uuid=${nodeId.urlEncode()}&hours=${range.hours}"),
-                    )
-                    ProbeHistory(
-                        endAt = endAt,
-                        resources = response.data.records.orEmpty().mapNotNull(KomariLoadRecord::toResourceRecord).sortedBy { it.timestamp },
-                    )
-                }
-
-                ProbeKind.MONITOR -> {
-                    val response = read<MonitorHistoryResponse>(
-                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=metrics"),
-                    )
-                    val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
-                        ?: monitorDefaultBucketMillis(range)
-                    ProbeHistory(
-                        endAt = endAt,
-                        resources = response.metrics.map(MonitorResourceRecord::toResourceRecord).sortedBy { it.timestamp },
-                        resourceIntervalMillis = intervalMillis,
-                    )
-                }
-
-                ProbeKind.CFSM -> error("Handled above")
-            }
-
-            ProbeHistoryKind.LATENCY -> when (panel) {
-                ProbeKind.KOMARI -> ProbeHistory(endAt, latency = komariLatencyHistory(origin, nodeId, range))
-
-                ProbeKind.MONITOR -> {
-                    val response = read<MonitorLatency>(
-                        HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=ping"),
-                    )
-                    val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
-                        ?: monitorDefaultBucketMillis(range)
-                    val latency = response.ping.groupBy { it.taskId }.map { (id, points) ->
-                        val key = id.toString()
-                        ProbeLatencyHistory(
-                            targetId = id,
-                            name = response.probes[key].orEmpty().ifBlank { key },
-                            records = points.map {
-                                ProbeLatencyRecord(Instant.fromEpochSeconds(it.timestamp).toEpochMilliseconds(), it.latency?.takeIf { value -> value >= 0 })
-                            }.sortedBy { it.timestamp },
-                            intervalMillis = intervalMillis,
-                            lossPercent = response.loss?.let { it[key] ?: 0.0 }?.finitePercent(),
+        val headers = authHeaders(auth)
+        try {
+            when (kind) {
+                ProbeHistoryKind.RESOURCES -> when (panel) {
+                    ProbeKind.KOMARI, ProbeKind.LITE -> {
+                        val response = read<KomariLoadResponse>(
+                            HttpRequest(
+                                url = "$origin/api/records/load?uuid=${nodeId.urlEncode()}&hours=${range.hours}",
+                                headers = headers,
+                            ),
                         )
-                    }.sortedBy { it.targetId }
-                    ProbeHistory(endAt, latency = latency)
+                        ProbeHistory(
+                            endAt = endAt,
+                            resources = response.data.records.orEmpty().mapNotNull(KomariLoadRecord::toResourceRecord).sortedBy { it.timestamp },
+                        )
+                    }
+
+                    ProbeKind.MONITOR -> {
+                        val response = read<MonitorHistoryResponse>(
+                            HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=metrics"),
+                        )
+                        val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
+                            ?: monitorDefaultBucketMillis(range)
+                        ProbeHistory(
+                            endAt = endAt,
+                            resources = response.metrics.map(MonitorResourceRecord::toResourceRecord).sortedBy { it.timestamp },
+                            resourceIntervalMillis = intervalMillis,
+                        )
+                    }
+
+                    ProbeKind.CFSM -> error("Handled above")
                 }
 
-                ProbeKind.CFSM -> error("Handled above")
+                ProbeHistoryKind.LATENCY -> when (panel) {
+                    ProbeKind.KOMARI, ProbeKind.LITE -> ProbeHistory(
+                        endAt,
+                        latency = komariLatencyHistory(origin, nodeId, range, headers),
+                    )
+
+                    ProbeKind.MONITOR -> {
+                        val response = read<MonitorLatency>(
+                            HttpRequest("$origin/api/nodes/$nodeId/metrics?hours=${range.hours}&points=$MONITOR_HISTORY_POINTS&series=ping"),
+                        )
+                        val intervalMillis = response.step?.takeIf { it > 0L }?.times(1_000L)
+                            ?: monitorDefaultBucketMillis(range)
+                        val latency = response.ping.groupBy { it.taskId }.map { (id, points) ->
+                            val key = id.toString()
+                            ProbeLatencyHistory(
+                                targetId = id,
+                                name = response.probes[key].orEmpty().ifBlank { key },
+                                records = points.map {
+                                    ProbeLatencyRecord(Instant.fromEpochSeconds(it.timestamp).toEpochMilliseconds(), it.latency?.takeIf { value -> value >= 0 })
+                                }.sortedBy { it.timestamp },
+                                intervalMillis = intervalMillis,
+                                lossPercent = response.loss?.let { it[key] ?: 0.0 }?.finitePercent(),
+                            )
+                        }.sortedBy { it.targetId }
+                        ProbeHistory(endAt, latency = latency)
+                    }
+
+                    ProbeKind.CFSM -> error("Handled above")
+                }
             }
+        } catch (failure: ProbeException) {
+            // On public Lite sites with hidden nodes, an expired session or revoked API key makes
+            // `/api/records/load` and `common:getRecords` return HTTP 400 / RPC -32602 (InvalidParams)
+            // rather than 401 so hidden node UUIDs are not disclosed. Probe `common:getMe` to separate
+            // expired credentials (ACCESS) from an actually incompatible endpoint (UNSUPPORTED).
+            if (panel == ProbeKind.LITE && auth != null && failure.error == ProbeError.UNSUPPORTED) {
+                try {
+                    verifyLiteAuth(origin, auth, ProbeError.ACCESS)
+                } catch (authCheckFailure: ProbeException) {
+                    if (authCheckFailure.error == ProbeError.ACCESS || authCheckFailure.error == ProbeError.CHALLENGE) {
+                        throw authCheckFailure
+                    }
+                } catch (_: SerializationException) {
+                    // Keep the original UNSUPPORTED classification when `common:getMe` cannot be decoded.
+                } catch (_: SiteException) {
+                    // Keep the original UNSUPPORTED classification on transient probe errors.
+                }
+            }
+            throw failure
         }
     }
 
-    private suspend fun komariLatencyHistory(origin: String, nodeId: String, range: ProbeHistoryRange): List<ProbeLatencyHistory> {
+    private suspend fun komariLatencyHistory(
+        origin: String,
+        nodeId: String,
+        range: ProbeHistoryRange,
+        headers: Map<String, String> = emptyMap(),
+    ): List<ProbeLatencyHistory> {
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", 1)
@@ -193,7 +356,14 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 },
             )
         }
-        val response = read<KomariPingResponse>(HttpRequest("$origin/api/rpc2", method = "POST", body = HttpBody.Text(body.toString())))
+        val response = read<KomariPingResponse>(
+            HttpRequest(
+                url = "$origin/api/rpc2",
+                method = "POST",
+                headers = headers,
+                body = HttpBody.Text(body.toString()),
+            ),
+        )
         val result = response.result ?: throw komariFailure(response.error)
         val taskList = result.tasks.orEmpty()
         val tasks = taskList.associateBy { it.id }
@@ -206,10 +376,11 @@ internal class ProbePanelClient(private val http: HttpTransport) {
                 name = task?.name.orEmpty().ifBlank { id.toString() },
                 records = points.mapNotNull { point ->
                     Instant.parseOrNull(point.time)?.let {
-                        ProbeLatencyRecord(it.toEpochMilliseconds(), point.value.takeIf { value -> value >= 0 })
+                        ProbeLatencyRecord(it.toEpochMilliseconds(), point.value.toLatencyMillis())
                     }
                 }.sortedBy { it.timestamp },
                 intervalMillis = task?.interval?.takeIf { it > 0 }?.times(1_000),
+                lossPercent = task?.loss?.finitePercent(),
             )
         }.sortedWith(compareBy<ProbeLatencyHistory> { taskOrder[it.targetId] ?: Int.MAX_VALUE }.thenBy { it.targetId })
     }
@@ -286,72 +457,193 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         return nodes
             .filterNot { it.hidden == true }
             .mapIndexed { index, node ->
-                val report = reports[node.id]
-                // Komari's `connections` already represents the total (TCP + UDP); only fall back to `connections_udp` when absent.
-                val totalConnections = report?.connections?.takeIf { it >= 0 }
-                    ?: report?.connectionsUdp?.takeIf { it >= 0 }
-                val plan = buildPlan(
-                    expiresAtMillis = parseDateMillis(node.expiredAt),
-                    price = node.price?.finiteOrNull(),
-                    currency = node.currency,
-                    billingCycle = node.billingCycle?.asScalarString(),
-                    trafficLimitBytes = node.trafficLimit?.takeIf { it > 0L },
-                    trafficMode = node.trafficLimitType,
-                    trafficResetDay = null,
-                )
-                index to ProbeNode(
-                    id = node.id,
-                    name = node.name,
-                    region = node.region?.trim()?.takeIf { it.isNotEmpty() },
-                    group = node.group?.trim()?.takeIf { it.isNotEmpty() },
-                    online = report?.online,
-                    sampledAt = report?.time?.let(Instant::parseOrNull)?.toEpochMilliseconds(),
-                    cpuPercent = report?.cpu?.finitePercent(),
-                    memoryUsed = report?.memoryUsed?.takeIf { it >= 0L },
-                    memoryTotal = report?.memoryTotal?.takeIf { it > 0L } ?: node.memoryTotal?.takeIf { it > 0L },
-                    diskUsed = report?.diskUsed?.takeIf { it >= 0L },
-                    diskTotal = report?.diskTotal?.takeIf { it > 0L } ?: node.diskTotal?.takeIf { it > 0L },
-                    downloadRate = report?.downloadRate?.takeIf { it >= 0L },
-                    uploadRate = report?.uploadRate?.takeIf { it >= 0L },
-                    latencies = report?.ping.orEmpty().entries.map { (id, measurement) ->
-                        val numericId = id.toLongOrNull()
-                        Triple(
-                            numericId,
-                            id,
-                            ProbeLatency(
-                                target = measurement.name.ifBlank { id },
-                                milliseconds = measurement.latest?.takeIf { it >= 0 },
-                                lossPercent = measurement.loss?.finitePercent(),
-                                targetId = numericId,
-                            ),
-                        )
-                    }.sortedWith(compareBy<Triple<Long?, String, ProbeLatency>> { it.first ?: Long.MAX_VALUE }.thenBy { it.second })
-                        .map { it.third },
-                    weight = node.weight ?: 0,
-                    os = node.os?.trim()?.takeIf { it.isNotEmpty() },
-                    cpuName = node.cpuName?.trim()?.takeIf { it.isNotEmpty() },
-                    cpuCores = node.cpuCores?.takeIf { it > 0 },
-                    virtualization = node.virtualization?.trim()?.takeIf { it.isNotEmpty() },
-                    arch = node.arch?.trim()?.takeIf { it.isNotEmpty() },
-                    swapUsed = report?.swapUsed?.takeIf { it >= 0L },
-                    swapTotal = report?.swapTotal?.takeIf { it > 0L } ?: node.swapTotal?.takeIf { it > 0L },
-                    netTotalIn = report?.netTotalDown?.takeIf { it >= 0L },
-                    netTotalOut = report?.netTotalUp?.takeIf { it >= 0L },
-                    load1 = report?.load1?.finiteNonNegative(),
-                    load5 = report?.load5?.finiteNonNegative(),
-                    load15 = report?.load15?.finiteNonNegative(),
-                    uptimeSeconds = report?.uptime?.takeIf { it > 0L },
-                    processCount = report?.processCount?.takeIf { it >= 0 },
-                    connectionCount = totalConnections,
-                    trafficIn = report?.netTotalDown?.takeIf { it >= 0L },
-                    trafficOut = report?.netTotalUp?.takeIf { it >= 0L },
-                    tags = ProbePlan.parseTags(node.tags),
-                    remark = node.publicRemark?.trim()?.takeIf { it.isNotEmpty() },
-                    plan = plan,
+                index to buildKomariNode(
+                    nodeId = node.id,
+                    node = node,
+                    report = reports[node.id],
+                    route = null,
                 )
             }
             .sortedWith(compareBy<Pair<Int, ProbeNode>> { it.second.weight }.thenBy { it.first })
             .map { it.second }
+    }
+
+    private suspend fun liteNodes(
+        origin: String,
+        auth: ProbeCredential?,
+        verifyAuth: Boolean,
+    ): List<ProbeNode> {
+        if (auth != null && verifyAuth) {
+            verifyLiteAuth(origin, auth, ProbeError.ACCESS)
+        }
+        val headers = authHeaders(auth)
+        val nodesResp = read<LiteThemeNodesResponse>(
+            HttpRequest(
+                url = "$origin/api/rpc2",
+                method = "POST",
+                headers = headers,
+                body = HttpBody.Text("""{"jsonrpc":"2.0","method":"common:getNodes","id":1}"""),
+            ),
+        )
+        val nodesById = nodesResp.result ?: throw komariFailure(nodesResp.error)
+        if (nodesById.isEmpty()) return emptyList()
+        val status = read<KomariLatest>(
+            HttpRequest(
+                url = "$origin/api/rpc2",
+                method = "POST",
+                headers = headers,
+                body = HttpBody.Text("""{"jsonrpc":"2.0","method":"common:getNodesLatestStatus","id":1}"""),
+            ),
+        )
+        val reports = status.result ?: throw komariFailure(status.error)
+        val routesByClient = fetchLiteReturnRoutes(origin, headers)
+        return nodesById.entries
+            .asSequence()
+            .filter { (_, node) -> auth != null || node.hidden != true }
+            .map { (mapKey, node) ->
+                val nodeId = node.id?.trim()?.takeIf { it.isNotEmpty() } ?: mapKey
+                buildKomariNode(
+                    nodeId = nodeId,
+                    node = node.toKomariNode(nodeId),
+                    report = reports[nodeId],
+                    route = routesByClient[nodeId],
+                )
+            }
+            .sortedWith(compareBy<ProbeNode> { it.weight }.thenBy { it.name.lowercase() }.thenBy { it.id })
+            .toList()
+    }
+
+    private suspend fun fetchLiteReturnRoutes(
+        origin: String,
+        headers: Map<String, String>,
+    ): Map<String, LitePublicReturnRoute> {
+        val response = try {
+            read<LitePublicReturnRoutesResponse>(
+                HttpRequest(
+                    url = "$origin/api/rpc2",
+                    method = "POST",
+                    headers = headers,
+                    body = HttpBody.Text("""{"jsonrpc":"2.0","method":"public:getPublicReturnRoutes","id":1}"""),
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: ProbeException) {
+            if (failure.error == ProbeError.ACCESS || failure.error == ProbeError.CHALLENGE) throw failure
+            return emptyMap()
+        } catch (_: SerializationException) {
+            return emptyMap()
+        } catch (_: SiteException) {
+            return emptyMap()
+        }
+        val items = response.result ?: return when (response.error?.code) {
+            -32040, -32041 -> throw ProbeException(ProbeError.ACCESS)
+            else -> emptyMap()
+        }
+        return buildMap {
+            items.forEach { item ->
+                val clientId = item.client.trim()
+                if (clientId.isNotEmpty()) put(clientId, item)
+            }
+        }
+    }
+
+    private fun buildKomariNode(
+        nodeId: String,
+        node: KomariNode,
+        report: KomariReport?,
+        route: LitePublicReturnRoute?,
+    ): ProbeNode {
+        // Komari and Lite's `connections` already represent the total (TCP + UDP); only fall back to `connections_udp` when absent.
+        val totalConnections = report?.connections?.takeIf { it >= 0 }
+            ?: report?.connectionsUdp?.takeIf { it >= 0 }
+        val effectiveTrafficLimit = node.effectiveTrafficLimit?.takeIf { it > 0L }
+            ?: node.trafficLimit?.takeIf { it > 0L }
+        val effectiveTrafficType = node.effectiveTrafficType?.trim()?.takeIf { it.isNotEmpty() }
+            ?: node.trafficLimitType
+        val plan = buildPlan(
+            expiresAtMillis = parseDateMillis(node.expiredAt),
+            price = node.price?.finiteOrNull(),
+            currency = node.currency,
+            billingCycle = node.billingCycle?.asScalarString(),
+            trafficLimitBytes = effectiveTrafficLimit,
+            trafficMode = effectiveTrafficType,
+            trafficResetDay = node.trafficResetDay?.takeIf { it in 1..31 },
+        )
+        val taskRouteLines = buildMap<Long, String> {
+            route?.tasks.orEmpty().forEach { task ->
+                val line = task.line.trim()
+                if (task.pingTaskId > 0L && line.isNotEmpty() && task.pingTaskId !in this) {
+                    put(task.pingTaskId, line)
+                }
+            }
+        }
+        val returnRouteLines = route?.lines.orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val suspectedBlocked = route?.suspectedBlocked == true
+        return ProbeNode(
+            id = nodeId,
+            name = node.name,
+            region = node.region?.trim()?.takeIf { it.isNotEmpty() },
+            group = node.group?.trim()?.takeIf { it.isNotEmpty() },
+            online = report?.online,
+            sampledAt = report?.time?.let(Instant::parseOrNull)?.toEpochMilliseconds(),
+            cpuPercent = report?.cpu?.finitePercent(),
+            memoryUsed = report?.memoryUsed?.takeIf { it >= 0L },
+            memoryTotal = report?.memoryTotal?.takeIf { it > 0L } ?: node.memoryTotal?.takeIf { it > 0L },
+            diskUsed = report?.diskUsed?.takeIf { it >= 0L },
+            diskTotal = report?.diskTotal?.takeIf { it > 0L } ?: node.diskTotal?.takeIf { it > 0L },
+            downloadRate = report?.downloadRate?.takeIf { it >= 0L },
+            uploadRate = report?.uploadRate?.takeIf { it >= 0L },
+            latencies = report?.ping.orEmpty().entries.map { (id, measurement) ->
+                val numericId = id.toLongOrNull()
+                Triple(
+                    numericId,
+                    id,
+                    ProbeLatency(
+                        target = measurement.name.ifBlank { id },
+                        milliseconds = measurement.latest?.toLatencyMillis(),
+                        lossPercent = measurement.loss?.finitePercent(),
+                        targetId = numericId,
+                        routeLine = numericId?.let(taskRouteLines::get),
+                    ),
+                )
+            }.sortedWith(compareBy<Triple<Long?, String, ProbeLatency>> { it.first ?: Long.MAX_VALUE }.thenBy { it.second })
+                .map { it.third },
+            weight = node.weight ?: 0,
+            os = node.os?.trim()?.takeIf { it.isNotEmpty() },
+            cpuName = node.cpuName?.trim()?.takeIf { it.isNotEmpty() },
+            cpuCores = node.cpuCores?.takeIf { it > 0 },
+            virtualization = node.virtualization?.trim()?.takeIf { it.isNotEmpty() },
+            arch = node.arch?.trim()?.takeIf { it.isNotEmpty() },
+            swapUsed = report?.swapUsed?.takeIf { it >= 0L },
+            swapTotal = report?.swapTotal?.takeIf { it > 0L } ?: node.swapTotal?.takeIf { it > 0L },
+            netTotalIn = report?.netTotalDown?.takeIf { it >= 0L },
+            netTotalOut = report?.netTotalUp?.takeIf { it >= 0L },
+            load1 = report?.load1?.finiteNonNegative(),
+            load5 = report?.load5?.finiteNonNegative(),
+            load15 = report?.load15?.finiteNonNegative(),
+            uptimeSeconds = report?.uptime?.takeIf { it > 0L },
+            processCount = report?.processCount?.takeIf { it >= 0 },
+            connectionCount = totalConnections,
+            trafficIn = report?.netTotalDown?.takeIf { it >= 0L },
+            trafficOut = report?.netTotalUp?.takeIf { it >= 0L },
+            tags = ProbePlan.parseTags(node.tags),
+            remark = node.publicRemark?.trim()?.takeIf { it.isNotEmpty() },
+            plan = plan,
+            bandwidth = node.bandwidth?.trim()?.takeIf { it.isNotEmpty() },
+            returnRouteLines = returnRouteLines,
+            suspectedBlocked = suspectedBlocked,
+            suspectedBlockedHighConfidence = suspectedBlocked && route.highConfidence,
+        )
+    }
+
+    private fun authHeaders(auth: ProbeCredential?): Map<String, String> = when (auth?.mode) {
+        ProbeAuthMode.SESSION -> mapOf("Cookie" to "session_token=${auth.secret}")
+        ProbeAuthMode.API_KEY -> mapOf("Authorization" to "Bearer ${auth.secret}")
+        ProbeAuthMode.PUBLIC, null -> emptyMap()
     }
 
     private suspend fun monitorNodes(origin: String): List<ProbeNode> =
@@ -363,6 +655,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     private suspend fun cfsmSnapshot(origin: String, nowMillis: Long): FetchedSnapshot {
         val response = read<CfsmServersResponse>(
             HttpRequest("$origin/api/servers", headers = turnstileVerifiedHeaders(origin, nowMillis)),
+            cfsm = true,
         )
         val visibility = response.sysConfig
         val visibleServers = response.servers
@@ -388,17 +681,24 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         },
     )
 
-    private suspend inline fun <reified T> read(request: HttpRequest): T {
+    private suspend inline fun <reified T> read(request: HttpRequest, cfsm: Boolean = false): T {
         val response = http.execute(request.copy(headers = request.headers + ("Cache-Control" to "no-cache, no-store")))
-        if (response.isTurnstileVerificationFailure()) {
-            throw ProbeException(ProbeError.TURNSTILE_REQUIRED)
-        }
-        if (response.isCloudflareChallenge()) {
+        if (response.header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true ||
+            (cfsm && response.isCloudflareChallengePage())
+        ) {
             throw ProbeException(ProbeError.CHALLENGE)
         }
         when (response.code) {
             401 -> throw ProbeException(ProbeError.ACCESS)
-            403 -> throw ProbeException(ProbeError.ACCESS)
+
+            403 -> {
+                val error = when {
+                    cfsm && response.isTurnstileVerificationFailure() -> ProbeError.TURNSTILE_REQUIRED
+                    response.body.contains("turnstile", ignoreCase = true) -> ProbeError.CHALLENGE
+                    else -> ProbeError.ACCESS
+                }
+                throw ProbeException(error)
+            }
 
             408, 429, in 500..599 -> throw ProbeException(ProbeError.NETWORK)
         }
@@ -418,17 +718,19 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         }
 
     private fun HttpResponse.isTurnstileVerificationFailure(): Boolean {
-        if (code != 403) return false
         val payload = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
         val error = (payload["error"] as? JsonPrimitive)?.contentOrNull ?: return false
         return error.contains("turnstile", ignoreCase = true)
     }
 
-    private fun HttpResponse.isCloudflareChallenge(): Boolean {
-        if (header("cf-mitigated")?.equals("challenge", ignoreCase = true) == true) return true
-        if (body.contains("cf-chl-", ignoreCase = true) || body.contains("cdn-cgi/challenge-platform", ignoreCase = true)) return true
-        return header("content-type")?.contains("text/html", ignoreCase = true) == true &&
-            body.contains("turnstile", ignoreCase = true) && body.contains("cloudflare", ignoreCase = true)
+    private fun HttpResponse.isCloudflareChallengePage(): Boolean {
+        val html = header("content-type")?.contains("text/html", ignoreCase = true) == true ||
+            body.trimStart().startsWith('<')
+        return html && (
+            body.contains("cf-chl-", ignoreCase = true) ||
+                body.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
+                (body.contains("turnstile", ignoreCase = true) && body.contains("cloudflare", ignoreCase = true))
+            )
     }
 
     @Serializable
@@ -452,13 +754,128 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         val hidden: Boolean? = null,
         val tags: String? = null,
         @SerialName("public_remark") val publicRemark: String? = null,
+        val bandwidth: String? = null,
         @SerialName("expired_at") val expiredAt: String? = null,
         val price: Double? = null,
         val currency: String? = null,
         @SerialName("billing_cycle") val billingCycle: JsonElement? = null,
         @SerialName("traffic_limit") val trafficLimit: Long? = null,
         @SerialName("traffic_limit_type") val trafficLimitType: String? = null,
+        @SerialName("effective_traffic_limit") val effectiveTrafficLimit: Long? = null,
+        @SerialName("effective_traffic_type") val effectiveTrafficType: String? = null,
+        @SerialName("traffic_reset_day") val trafficResetDay: Int? = null,
     )
+
+    @Serializable
+    private data class LiteThemeNodesResponse(
+        val result: Map<String, LiteThemeNode>? = null,
+        val error: RpcError? = null,
+    )
+
+    @Serializable
+    private data class LiteThemeNode(
+        @SerialName("uuid") val id: String? = null,
+        val name: String,
+        val region: String? = null,
+        val group: String? = null,
+        val os: String? = null,
+        @SerialName("cpu_name") val cpuName: String? = null,
+        @SerialName("cpu_cores") val cpuCores: Int? = null,
+        val virtualization: String? = null,
+        val arch: String? = null,
+        @SerialName("mem_total") val memoryTotal: Long? = null,
+        @SerialName("swap_total") val swapTotal: Long? = null,
+        @SerialName("disk_total") val diskTotal: Long? = null,
+        val weight: Int? = null,
+        val hidden: Boolean? = null,
+        val tags: String? = null,
+        @SerialName("public_remark") val publicRemark: String? = null,
+        val bandwidth: String? = null,
+        @SerialName("expired_at") val expiredAt: String? = null,
+        val price: Double? = null,
+        val currency: String? = null,
+        @SerialName("billing_cycle") val billingCycle: JsonElement? = null,
+        @SerialName("traffic_limit") val trafficLimit: Long? = null,
+        @SerialName("traffic_limit_type") val trafficLimitType: String? = null,
+        @SerialName("effective_traffic_limit") val effectiveTrafficLimit: Long? = null,
+        @SerialName("effective_traffic_type") val effectiveTrafficType: String? = null,
+        @SerialName("traffic_reset_day") val trafficResetDay: Int? = null,
+    ) {
+        fun toKomariNode(resolvedId: String) = KomariNode(
+            id = resolvedId,
+            name = name,
+            region = region,
+            group = group,
+            os = os,
+            cpuName = cpuName,
+            cpuCores = cpuCores,
+            virtualization = virtualization,
+            arch = arch,
+            memoryTotal = memoryTotal,
+            swapTotal = swapTotal,
+            diskTotal = diskTotal,
+            weight = weight,
+            hidden = hidden,
+            tags = tags,
+            publicRemark = publicRemark,
+            bandwidth = bandwidth,
+            expiredAt = expiredAt,
+            price = price,
+            currency = currency,
+            billingCycle = billingCycle,
+            trafficLimit = trafficLimit,
+            trafficLimitType = trafficLimitType,
+            effectiveTrafficLimit = effectiveTrafficLimit,
+            effectiveTrafficType = effectiveTrafficType,
+            trafficResetDay = trafficResetDay,
+        )
+    }
+
+    @Serializable
+    private data class LitePublicReturnRoutesResponse(
+        val result: List<LitePublicReturnRoute>? = null,
+        val error: RpcError? = null,
+    )
+
+    @Serializable
+    private data class LitePublicReturnRoute(
+        val client: String = "",
+        val lines: List<String>? = null,
+        val tasks: List<LitePublicReturnRouteTask>? = null,
+        @SerialName("suspected_blocked") val suspectedBlocked: Boolean = false,
+        @SerialName("high_confidence") val highConfidence: Boolean = false,
+    )
+
+    @Serializable
+    private data class LitePublicReturnRouteTask(
+        @SerialName("ping_task_id") val pingTaskId: Long = 0L,
+        val line: String = "",
+    )
+
+    @Serializable
+    private data class LiteApiError(
+        val message: String? = null,
+    )
+
+    @Serializable
+    private data class LiteMeResponse(
+        val result: LiteMeResult? = null,
+        val error: RpcError? = null,
+    )
+
+    @Serializable
+    private data class LiteMeResult(
+        @SerialName("logged_in") val loggedIn: Boolean = false,
+        val username: String? = null,
+        @SerialName("sso_id") val ssoId: String? = null,
+        @SerialName("sso_type") val ssoType: String? = null,
+    ) {
+        // Lite's `common:getMe` accepts per-node agent bearer tokens as `PrincipalAgent` with
+        // `logged_in: true` and `sso_type = sso_id = username = "client"`, which lacks admin access.
+        fun isAgentPrincipal(): Boolean =
+            ssoType.equals("client", ignoreCase = true) ||
+                (ssoId.equals("client", ignoreCase = true) && username.equals("client", ignoreCase = true))
+    }
 
     @Serializable
     private data class KomariLatest(
@@ -497,7 +914,7 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     @Serializable
     private data class KomariPing(
         val name: String = "",
-        val latest: Int? = null,
+        val latest: Double? = null,
         val loss: Double? = null,
     )
 
@@ -536,10 +953,15 @@ internal class ProbePanelClient(private val http: HttpTransport) {
     private data class KomariPingData(val records: List<KomariPingRecord>, val tasks: List<KomariPingTask>? = null)
 
     @Serializable
-    private data class KomariPingRecord(@SerialName("task_id") val taskId: Long, val time: String, val value: Int)
+    private data class KomariPingRecord(@SerialName("task_id") val taskId: Long, val time: String, val value: Double)
 
     @Serializable
-    private data class KomariPingTask(val id: Long, val name: String, val interval: Long? = null)
+    private data class KomariPingTask(
+        val id: Long,
+        val name: String,
+        val interval: Long? = null,
+        val loss: Double? = null,
+    )
 
     @Serializable
     private data class MonitorHistoryResponse(val metrics: List<MonitorResourceRecord>, val step: Long? = null)
@@ -951,6 +1373,22 @@ internal class ProbePanelClient(private val http: HttpTransport) {
         fun Double.finiteNonNegative(): Double? = takeIf { it.isFinite() && it >= 0.0 }
 
         fun Double.finitePercent(): Double? = takeIf { it.isFinite() && it in 0.0..100.0 }
+
+        fun Double.toLatencyMillis(): Int? =
+            finiteNonNegative()?.takeIf { it <= Int.MAX_VALUE.toDouble() }?.roundToInt()
+
+        fun extractCookieValue(setCookieHeader: String?, name: String): String? {
+            if (setCookieHeader.isNullOrBlank()) return null
+            val pattern = Regex("""(?:^|[,;\s])${Regex.escape(name)}=([^;\s,]+)""")
+            var matched: String? = null
+            for (result in pattern.findAll(setCookieHeader)) {
+                val candidate = result.groupValues[1].trim()
+                if (candidate.isNotEmpty() && candidate.none { it == '\r' || it == '\n' }) {
+                    matched = candidate
+                }
+            }
+            return matched
+        }
 
         // Long.MAX_VALUE.toDouble() rounds up to 2^63, so strict `<` rejects any value that would
         // saturate to Long.MAX_VALUE (as well as overflowed products like 1e300 * 1 GiB -> Infinity).

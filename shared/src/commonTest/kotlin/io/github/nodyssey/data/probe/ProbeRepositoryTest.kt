@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.nodyssey.core.html.Fixtures
+import io.github.nodyssey.data.security.SecretCipher
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.HttpBody
@@ -32,6 +33,8 @@ import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -246,7 +249,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `CFSM scales MB and GB units, filters hidden nodes, computes freshness and reads history`() = runTest {
+    fun `CFSM scales units and reads freshness and history for visible nodes`() = runTest {
         val transport = RecordingTransport(
             httpResponse(Fixtures.load("probe/cfsm-servers.json")),
             httpResponse(Fixtures.load("probe/cfsm-history.json")),
@@ -423,7 +426,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `cf-mitigated challenge header, Komari -32040 RPC code, and invalid IPv6 literals classify accurately`() = runTest {
+    fun `classifies Cloudflare challenges and distinguishes Komari errors from invalid IPv6`() = runTest {
         val transport = RecordingTransport(
             httpResponse("<html>Blocked</html>", 403, headers = mapOf("cf-mitigated" to "challenge")),
             httpResponse("<html>Wait</html>", 503, headers = mapOf("cf-mitigated" to "CHALLENGE")),
@@ -864,7 +867,7 @@ class ProbeRepositoryTest {
     }
 
     @Test
-    fun `CFSM parses custom carrier names, 8-route windows, real-time timeouts, cold all-null history, and overflow bounds safely`() = runTest {
+    fun `CFSM handles custom carriers and route windows with timeouts and bounded history`() = runTest {
         val visibleServersJson = """{
             "sysConfig":{
                 "show_three_net_details":true,
@@ -1145,6 +1148,681 @@ class ProbeRepositoryTest {
         assertEquals("Legacy Node", node.name)
         assertNull(node.plan)
         assertEquals(listOf(ProbeLatency("Tokyo", 32, 0.0, targetId = null)), node.latencies)
+        assertEquals(ProbeAuthMode.PUBLIC, panel.authMode)
+    }
+
+    @Test
+    fun `Lite parses theme nodes decimal latencies bandwidth traffic reset day and return routes`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse(Fixtures.load("probe/lite-nodes.json")),
+            httpResponse(Fixtures.load("probe/lite-latest.json")),
+            httpResponse(Fixtures.load("probe/lite-return-routes.json")),
+            httpResponse(Fixtures.load("probe/komari-load-history.json")),
+            httpResponse(Fixtures.load("probe/lite-ping-history.json")),
+        )
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Lite Lab", "lite.example", ProbeKind.LITE, ProbeAuthInput.Public)
+
+        val panel = repo.panels.first().single()
+        assertEquals(ProbeKind.LITE, panel.kind)
+        assertEquals(ProbeAuthMode.PUBLIC, panel.authMode)
+        assertEquals(listOf("node-hk"), panel.snapshot.nodes.map { it.id })
+
+        val hk = panel.snapshot.nodes.single()
+        assertEquals("Hong Kong GIA", hk.name)
+        assertEquals("1 Gbps", hk.bandwidth)
+        assertEquals(listOf("CN2 GIA", "CMIN2"), hk.returnRouteLines)
+        assertTrue(hk.suspectedBlocked)
+        assertTrue(hk.suspectedBlockedHighConfidence)
+        assertEquals(2147483648000L, hk.plan?.trafficLimitBytes)
+        assertEquals(ProbeTrafficMode.MAX, hk.plan?.trafficMode)
+        assertEquals(15, hk.plan?.trafficResetDay)
+        assertEquals(
+            listOf(
+                ProbeLatency("Guangzhou CT", 13, 0.5, targetId = 12L, routeLine = "CN2 GIA"),
+                ProbeLatency("Shanghai CM", 0, 0.0, targetId = 18L, routeLine = "CMIN2"),
+                ProbeLatency("Beijing CU", null, 100.0, targetId = 24L, routeLine = null),
+            ),
+            hk.latencies,
+        )
+
+        val resources = repo.history(panel, hk, ProbeHistoryRange.SIX_HOURS, ProbeHistoryKind.RESOURCES)
+        assertEquals(1, resources.resources.size)
+        assertEquals(25.5, resources.resources.single().cpuPercent)
+
+        val latency = repo.history(panel, hk, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+        assertEquals(listOf(12L, 18L), latency.latency.map { it.targetId })
+        assertEquals(2.5, latency.latency[0].lossPercent)
+        assertEquals(listOf(24, null), latency.latency[0].records.map { it.milliseconds })
+        assertEquals(listOf(0), latency.latency[1].records.map { it.milliseconds })
+    }
+
+    @Test
+    fun `Lite gracefully degrades when public return routes method is unsupported on older servers`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse(Fixtures.load("probe/lite-nodes.json")),
+            httpResponse(Fixtures.load("probe/lite-latest.json")),
+            httpResponse("""{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"""),
+        )
+        val repo = Fixture(this, transport).repository()
+        repo.save(null, "Older Lite", "old-lite.example", ProbeKind.LITE, ProbeAuthInput.Public)
+
+        val hk = repo.panels.first().single().snapshot.nodes.single()
+        assertEquals("1 Gbps", hk.bandwidth)
+        assertEquals(emptyList(), hk.returnRouteLines)
+        assertFalse(hk.suspectedBlocked)
+        assertEquals(listOf(13, 0, null), hk.latencies.map { it.milliseconds })
+        assertTrue(hk.latencies.all { it.routeLine == null })
+    }
+
+    @Test
+    fun `Lite password login encrypts only session token reveals hidden nodes touches session and clears on remove`() = runTest {
+        val requests = mutableListOf<HttpRequest>()
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requests += request
+                return when {
+                    request.url.endsWith("/api/login") -> httpResponse(
+                        body = """{"status":"success","message":"","data":{}}""",
+                        headers = mapOf(
+                            "set-cookie" to "other=foo; Path=/, session_token=tok-initial-123; Path=/; Max-Age=86400; HttpOnly; Secure",
+                        ),
+                    )
+
+                    request.url.endsWith("/api/session/touch") -> httpResponse(
+                        body = """{"status":"success","message":"","data":{}}""",
+                        headers = mapOf("set-cookie" to "session_token=tok-rotated-456; Path=/; Max-Age=86400; HttpOnly"),
+                    )
+
+                    request.url.endsWith("/api/records/load?uuid=node-hidden&hours=1") -> httpResponse(
+                        Fixtures.load("probe/komari-load-history.json"),
+                    )
+
+                    request.url.endsWith("/api/rpc2") -> {
+                        val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                            .jsonObject["method"]!!.jsonPrimitive.content
+                        when (method) {
+                            "common:getMe" -> httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"admin"}}""")
+                            "common:getNodes" -> httpResponse(Fixtures.load("probe/lite-nodes.json"))
+                            "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+                            "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+                            else -> error("Unexpected RPC method: $method")
+                        }
+                    }
+
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+        }
+
+        val fixture = Fixture(this, transport, cipher = TestCipher())
+        val repo = fixture.repository()
+        repo.save(
+            id = null,
+            name = "Private Lite",
+            address = "private-lite.example",
+            kind = ProbeKind.LITE,
+            auth = ProbeAuthInput.Password(username = "admin", password = "super-secret-password", twoFactorCode = "123456"),
+        )
+
+        val loginBody = Json.parseToJsonElement((requests.first().body as HttpBody.Text).content).jsonObject
+        assertEquals("admin", loginBody["username"]?.jsonPrimitive?.content)
+        assertEquals("super-secret-password", loginBody["password"]?.jsonPrimitive?.content)
+        assertEquals("123456", loginBody["2fa_code"]?.jsonPrimitive?.content)
+
+        val panel = repo.panels.first().single()
+        assertEquals(ProbeAuthMode.SESSION, panel.authMode)
+        assertEquals(listOf("node-hk", "node-hidden"), panel.snapshot.nodes.map { it.id })
+        val hiddenNode = panel.snapshot.nodes[1]
+        assertEquals("Internal Relay", hiddenNode.name)
+        assertEquals(listOf("9929"), hiddenNode.returnRouteLines)
+        assertFalse(hiddenNode.suspectedBlocked)
+        assertFalse(hiddenNode.suspectedBlockedHighConfidence)
+
+        val rawCredentialValues = fixture.rawCredentialStoreValues()
+        assertTrue(rawCredentialValues.isNotEmpty())
+        assertTrue(rawCredentialValues.all { it.startsWith(SecretCipher.MARKER) })
+        assertTrue(rawCredentialValues.none { it.contains("super-secret-password") || it.contains("tok-initial-123") })
+        assertTrue(
+            fixture.rawPanelStoreValues().none {
+                it.contains("super-secret-password") ||
+                    it.contains("tok-initial-123") ||
+                    it.contains("Internal Relay") ||
+                    it.contains("Hong Kong GIA")
+            },
+        )
+
+        assertEquals("session_token=tok-initial-123", requests[1].headers["Cookie"])
+
+        fixture.now += 20L * 60L * 1_000L
+        repo.refresh(panel)
+        assertTrue(requests.any { it.url.endsWith("/api/session/touch") && it.headers["Cookie"] == "session_token=tok-initial-123" })
+
+        repo.history(panel, hiddenNode, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+        assertEquals("session_token=tok-rotated-456", requests.last().headers["Cookie"])
+
+        repo.remove(panel.id)
+        assertNull(fixture.activeCredential(panel.id))
+        assertTrue(fixture.rawCredentialStoreValues().isEmpty())
+    }
+
+    @Test
+    fun `Lite auth classifies 2FA required disabled password login bad credentials and invalid API key`() = runTest {
+        val repo2fa = Fixture(
+            this,
+            RecordingTransport(httpResponse("""{"status":"error","message":"2FA code is required"}""", code = 401)),
+        ).repository()
+        assertEquals(
+            ProbeError.TWO_FACTOR_REQUIRED,
+            assertFailsWith<ProbeException> {
+                repo2fa.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.Password("admin", "pw"))
+            }.error,
+        )
+
+        val repoDisabled = Fixture(
+            this,
+            RecordingTransport(httpResponse("""{"status":"error","message":"Password login is disabled"}""", code = 403)),
+        ).repository()
+        assertEquals(
+            ProbeError.PASSWORD_LOGIN_DISABLED,
+            assertFailsWith<ProbeException> {
+                repoDisabled.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.Password("admin", "pw"))
+            }.error,
+        )
+
+        val repoBadCreds = Fixture(
+            this,
+            RecordingTransport(httpResponse("""{"status":"error","message":"Invalid credentials"}""", code = 401)),
+        ).repository()
+        assertEquals(
+            ProbeError.CREDENTIALS,
+            assertFailsWith<ProbeException> {
+                repoBadCreds.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.Password("admin", "wrong"))
+            }.error,
+        )
+
+        val repoBadKey = Fixture(
+            this,
+            RecordingTransport(httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":false,"username":""}}""")),
+        ).repository()
+        assertEquals(
+            ProbeError.CREDENTIALS,
+            assertFailsWith<ProbeException> {
+                repoBadKey.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("bad-api-key-1234"))
+            }.error,
+        )
+        assertTrue(repoBadKey.panels.first().isEmpty())
+
+        val repoAgentToken = Fixture(
+            this,
+            RecordingTransport(
+                httpResponse(
+                    """{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"sso_id":"client","sso_type":"client","username":"client","uuid":"node-hk"}}""",
+                ),
+            ),
+        ).repository()
+        assertEquals(
+            ProbeError.CREDENTIALS,
+            assertFailsWith<ProbeException> {
+                repoAgentToken.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("agent-node-token"))
+            }.error,
+        )
+        assertTrue(repoAgentToken.panels.first().isEmpty())
+
+        val keyTransport = RecordingTransport(
+            httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}"""),
+            httpResponse(Fixtures.load("probe/lite-nodes.json")),
+            httpResponse(Fixtures.load("probe/lite-latest.json")),
+            httpResponse(Fixtures.load("probe/lite-return-routes.json")),
+        )
+        val keyFixture = Fixture(this, keyTransport, cipher = TestCipher())
+        val keyRepo = keyFixture.repository()
+        keyRepo.save(null, "Key Lite", "key.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("valid-api-key-9999"))
+
+        val saved = keyRepo.panels.first().single()
+        assertEquals(ProbeAuthMode.API_KEY, saved.authMode)
+        assertEquals("Bearer valid-api-key-9999", keyTransport.requests[0].headers["Authorization"])
+        assertEquals("Bearer valid-api-key-9999", keyTransport.requests[1].headers["Authorization"])
+        assertNotNull(keyFixture.activeCredential(saved.id))
+    }
+
+    @Test
+    fun `Lite KeepExisting never forwards a stored credential after changing panel address`() = runTest {
+        val transport = RecordingTransport(
+            httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}"""),
+            httpResponse(Fixtures.load("probe/lite-nodes.json")),
+            httpResponse(Fixtures.load("probe/lite-latest.json")),
+            httpResponse(Fixtures.load("probe/lite-return-routes.json")),
+            httpResponse(Fixtures.load("probe/lite-nodes.json")),
+            httpResponse(Fixtures.load("probe/lite-latest.json")),
+            httpResponse(Fixtures.load("probe/lite-return-routes.json")),
+        )
+        val fixture = Fixture(this, transport, cipher = TestCipher())
+        val repo = fixture.repository()
+        repo.save(null, "Site A", "a.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("secret-key-for-a"))
+        val panel = repo.panels.first().single()
+
+        repo.save(panel.id, "Site B", "b.example", ProbeKind.LITE, ProbeAuthInput.KeepExisting)
+        val edited = repo.panels.first().single()
+        assertEquals("https://b.example", edited.address)
+        assertEquals(ProbeAuthMode.PUBLIC, edited.authMode)
+        assertNull(fixture.activeCredential(edited.id))
+        val siteBRequests = transport.requests.filter { it.url.startsWith("https://b.example") }
+        assertTrue(siteBRequests.isNotEmpty())
+        assertTrue(siteBRequests.all { it.headers["Authorization"] == null && it.headers["Cookie"] == null })
+    }
+
+    @Test
+    fun `Lite authenticated refresh preserves cached snapshot instead of overwriting with guest nodes when credential expires`() = runTest {
+        var sessionValid = true
+        val methodsRequestedAfterExpiry = mutableListOf<String>()
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                if (request.url.endsWith("/api/login")) {
+                    return httpResponse(
+                        body = """{"status":"success","message":"","data":{}}""",
+                        headers = mapOf("set-cookie" to "session_token=tok-live; Path=/; HttpOnly"),
+                    )
+                }
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                if (!sessionValid) methodsRequestedAfterExpiry += method
+                return when (method) {
+                    "common:getMe" -> httpResponse(
+                        """{"jsonrpc":"2.0","id":1,"result":{"logged_in":$sessionValid,"username":${if (sessionValid) "\"admin\"" else "\"\""}}}""",
+                    )
+
+                    // Simulate a public site with hidden nodes: unauthenticated calls still get 200 OK with guest nodes.
+                    "common:getNodes" -> httpResponse(
+                        if (sessionValid) {
+                            Fixtures.load("probe/lite-nodes.json")
+                        } else {
+                            """{"jsonrpc":"2.0","id":1,"result":{"node-hk":{"uuid":"node-hk","name":"Guest Only"}}}"""
+                        },
+                    )
+
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val fixture = Fixture(this, transport, cipher = TestCipher())
+        val repo = fixture.repository()
+        repo.save(
+            id = null,
+            name = "Public+Hidden",
+            address = "public-hidden.example",
+            kind = ProbeKind.LITE,
+            auth = ProbeAuthInput.Password("admin", "pw"),
+        )
+        val initial = repo.panels.first().single()
+        assertEquals(listOf("node-hk", "node-hidden"), initial.snapshot.nodes.map { it.id })
+
+        // Session expires server-side while the panel remains publicly reachable.
+        sessionValid = false
+        fixture.now += 60_000L
+        repo.refresh(initial)
+
+        val afterRefresh = repo.panels.first().single()
+        assertEquals(ProbeError.ACCESS, afterRefresh.refreshError)
+        assertEquals(initial.snapshot, afterRefresh.snapshot)
+        assertEquals(listOf("common:getMe"), methodsRequestedAfterExpiry)
+
+        // Editing metadata while keeping the expired session must also reject with ACCESS instead of saving guest nodes.
+        val saveError = assertFailsWith<ProbeException> {
+            repo.save(afterRefresh.id, "Renamed", afterRefresh.address, ProbeKind.LITE, ProbeAuthInput.KeepExisting)
+        }
+        assertEquals(ProbeError.ACCESS, saveError.error)
+        assertEquals(initial.snapshot, repo.panels.first().single().snapshot)
+    }
+
+    @Test
+    fun `Lite authenticated refresh history and KeepExisting fail with ACCESS when local credential is missing`() = runTest {
+        val requests = mutableListOf<HttpRequest>()
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                requests += request
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                return when (method) {
+                    "common:getMe" -> httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}""")
+                    "common:getNodes" -> httpResponse(Fixtures.load("probe/lite-nodes.json"))
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val fixture = Fixture(this, transport, cipher = TestCipher())
+        val repo = fixture.repository()
+        repo.save(null, "Key Site", "key.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("key-123"))
+        val saved = repo.panels.first().single()
+        assertEquals(listOf("node-hk", "node-hidden"), saved.snapshot.nodes.map { it.id })
+
+        // Simulate restoring only the backed-up panel store on a new device without the excluded credential store.
+        val restoredTransport = RecordingTransport(httpResponse("""{"jsonrpc":"2.0","id":1,"result":{}}"""))
+        val restoredFixture = Fixture(
+            scope = this,
+            transport = restoredTransport,
+            initial = fixture.panelStoreSnapshot(),
+            cipher = TestCipher(),
+        )
+        val restoredRepo = restoredFixture.repository()
+        val restoredPanel = restoredRepo.panels.first().single()
+        assertEquals(ProbeAuthMode.API_KEY, restoredPanel.authMode)
+        assertTrue(restoredPanel.snapshot.nodes.isEmpty())
+
+        restoredRepo.refresh(restoredPanel)
+        val afterRefresh = restoredRepo.panels.first().single()
+        assertEquals(ProbeError.ACCESS, afterRefresh.refreshError)
+        assertTrue(restoredTransport.requests.isEmpty())
+
+        assertEquals(
+            ProbeError.ACCESS,
+            assertFailsWith<ProbeException> {
+                restoredRepo.history(afterRefresh, saved.snapshot.nodes.first(), ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+            }.error,
+        )
+        assertEquals(
+            ProbeError.ACCESS,
+            assertFailsWith<ProbeException> {
+                restoredRepo.save(afterRefresh.id, "Renamed", afterRefresh.address, ProbeKind.LITE, ProbeAuthInput.KeepExisting)
+            }.error,
+        )
+        assertTrue(restoredTransport.requests.isEmpty())
+    }
+
+    @Test
+    fun `authenticated Lite snapshots stay out of the backed-up panel store and clear when switching to public`() = runTest {
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                if (request.url == "https://public.example/api/nodes") {
+                    return httpResponse(MONITOR_NODES)
+                }
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                return when (method) {
+                    "common:getMe" -> httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}""")
+                    "common:getNodes" -> httpResponse(Fixtures.load("probe/lite-nodes.json"))
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val fixture = Fixture(this, transport, cipher = TestCipher())
+        val repo = fixture.repository()
+        repo.save(null, "Public Monitor", "public.example", ProbeKind.MONITOR)
+        repo.save(null, "Private Lite", "private.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("api-secret"))
+
+        val panels = repo.panels.first()
+        val authPanel = panels.single { it.kind == ProbeKind.LITE }
+        assertEquals(listOf("node-hk", "node-hidden"), authPanel.snapshot.nodes.map { it.id })
+
+        val backedUpJson = fixture.rawPanelStoreValues().joinToString("\n")
+        assertTrue(backedUpJson.contains("Sampled"))
+        assertFalse(backedUpJson.contains("node-hk"))
+        assertFalse(backedUpJson.contains("Hong Kong GIA"))
+        assertFalse(backedUpJson.contains("node-hidden"))
+        assertFalse(backedUpJson.contains("Internal Relay"))
+        assertFalse(backedUpJson.contains("CN2 GIA"))
+        assertFalse(backedUpJson.contains("1 Gbps"))
+
+        // Refreshing the authenticated panel keeps the updated snapshot out of the backed-up panel store too.
+        fixture.now += 30_000L
+        repo.refresh(authPanel)
+        val refreshed = repo.panels.first().single { it.id == authPanel.id }
+        assertEquals(fixture.now, refreshed.snapshot.fetchedAt)
+        assertFalse(fixture.rawPanelStoreValues().joinToString("\n").contains("Internal Relay"))
+
+        // Switching back to PUBLIC removes both the credential and the private snapshot from the credential store.
+        repo.save(authPanel.id, "Now Public", authPanel.address, ProbeKind.LITE, ProbeAuthInput.Public)
+        val switched = repo.panels.first().single { it.id == authPanel.id }
+        assertEquals(ProbeAuthMode.PUBLIC, switched.authMode)
+        assertEquals(listOf("node-hk"), switched.snapshot.nodes.map { it.id })
+        assertTrue(fixture.rawCredentialStoreValues().isEmpty())
+    }
+
+    @Test
+    fun `failed edit save preserves the existing credential and authenticated snapshot`() = runTest {
+        var failNextPanelWrite = false
+        val seenAuthHeaders = mutableListOf<String?>()
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                seenAuthHeaders += request.headers["Authorization"]
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                return when (method) {
+                    "common:getMe" -> httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}""")
+
+                    "common:getNodes" -> httpResponse(
+                        if (request.headers["Authorization"] == "Bearer new-key-222") {
+                            """{"jsonrpc":"2.0","id":1,"result":{"node-new":{"uuid":"node-new","name":"Replacement"}}}"""
+                        } else {
+                            Fixtures.load("probe/lite-nodes.json")
+                        },
+                    )
+
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val fixture = Fixture(
+            scope = this,
+            transport = transport,
+            onBeforeUpdate = {
+                if (failNextPanelWrite) {
+                    failNextPanelWrite = false
+                    throw IOException("disk full")
+                }
+            },
+            cipher = TestCipher(),
+        )
+        val repo = fixture.repository()
+        repo.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("old-key-111"))
+        val initial = repo.panels.first().single()
+        assertEquals(listOf("node-hk", "node-hidden"), initial.snapshot.nodes.map { it.id })
+
+        // Case 1: replacing credentials fails while persisting the panel list -> old credential & snapshot must be restored.
+        failNextPanelWrite = true
+        assertEquals(
+            ProbeError.STORAGE,
+            assertFailsWith<ProbeException> {
+                repo.save(initial.id, "Lite New", initial.address, ProbeKind.LITE, ProbeAuthInput.ApiKey("new-key-222"))
+            }.error,
+        )
+        assertEquals("old-key-111", fixture.activeCredential(initial.id)?.secret)
+        assertEquals(initial.snapshot, repo.panels.first().single().snapshot)
+
+        // Case 2: switching an authenticated panel back to PUBLIC fails -> old credential & snapshot stay intact.
+        failNextPanelWrite = true
+        assertEquals(
+            ProbeError.STORAGE,
+            assertFailsWith<ProbeException> {
+                repo.save(initial.id, "Lite Public", initial.address, ProbeKind.LITE, ProbeAuthInput.Public)
+            }.error,
+        )
+        assertEquals("old-key-111", fixture.activeCredential(initial.id)?.secret)
+        assertEquals(ProbeAuthMode.API_KEY, repo.panels.first().single().authMode)
+        assertEquals(initial.snapshot, repo.panels.first().single().snapshot)
+
+        // Subsequent refresh still authenticates with the preserved original key.
+        seenAuthHeaders.clear()
+        fixture.now += 30_000L
+        repo.refresh(repo.panels.first().single())
+        assertTrue(seenAuthHeaders.isNotEmpty())
+        assertTrue(seenAuthHeaders.all { it == "Bearer old-key-111" })
+    }
+
+    @Test
+    fun `authenticated snapshot matches only the committed panel config and never leaks during staged edits`() = runTest {
+        val commitEntered = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        var blockNextPanelWrite = false
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                return when (method) {
+                    "common:getMe" -> httpResponse("""{"jsonrpc":"2.0","id":1,"result":{"logged_in":true,"username":"api_key"}}""")
+
+                    "common:getNodes" -> httpResponse(
+                        if (request.url.startsWith("https://b.example")) {
+                            """{"jsonrpc":"2.0","id":1,"result":{"node-b":{"uuid":"node-b","name":"Site B Private"}}}"""
+                        } else {
+                            Fixtures.load("probe/lite-nodes.json")
+                        },
+                    )
+
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val fixture = Fixture(
+            scope = this,
+            transport = transport,
+            onBeforeUpdate = {
+                if (blockNextPanelWrite) {
+                    blockNextPanelWrite = false
+                    commitEntered.complete(Unit)
+                    releaseCommit.await()
+                    throw IOException("commit failed after staging credential")
+                }
+            },
+            cipher = TestCipher(),
+        )
+        val repo = fixture.repository()
+        repo.save(null, "Site A", "a.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("key-a"))
+        val initial = repo.panels.first().single()
+        assertEquals(listOf("node-hk", "node-hidden"), initial.snapshot.nodes.map { it.id })
+
+        // Stage an edit to Site B and pause before the panel store commits: readers must still see Site A's snapshot.
+        blockNextPanelWrite = true
+        val failedEdit = launch {
+            assertEquals(
+                ProbeError.STORAGE,
+                assertFailsWith<ProbeException> {
+                    repo.save(initial.id, "Site B", "b.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("key-b"))
+                }.error,
+            )
+        }
+        commitEntered.await()
+        val duringStaging = repo.panels.first().single()
+        assertEquals("https://a.example", duringStaging.address)
+        assertEquals(listOf("node-hk", "node-hidden"), duringStaging.snapshot.nodes.map { it.id })
+
+        releaseCommit.complete(Unit)
+        failedEdit.join()
+
+        val afterFailure = repo.panels.first().single()
+        assertEquals("https://a.example", afterFailure.address)
+        assertEquals(listOf("node-hk", "node-hidden"), afterFailure.snapshot.nodes.map { it.id })
+        assertEquals("key-a", fixture.activeCredential(initial.id)?.secret)
+
+        // Even if the active slot holds a snapshot recorded for a different origin, it is rejected rather than shown.
+        val activeRevision = requireNotNull(fixture.activeRevision(initial.id))
+        fixture.credentialStore.saveSnapshot(
+            panelId = initial.id,
+            revision = activeRevision,
+            snapshot = StoredProbeSnapshot(
+                origin = "https://other.example",
+                kind = ProbeKind.LITE,
+                authMode = ProbeAuthMode.API_KEY,
+                snapshot = initial.snapshot,
+            ),
+        )
+        assertTrue(repo.panels.first().single().snapshot.nodes.isEmpty())
+    }
+
+    @Test
+    fun `Lite history distinguishes expired credentials from unsupported endpoints on hidden nodes`() = runTest {
+        var loggedIn = true
+        var failHistoryAsInvalidParams = false
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                if (request.url.contains("/api/records/load")) {
+                    return if (failHistoryAsInvalidParams) {
+                        httpResponse("""{"status":"error","message":"UUID is required"}""", code = 400)
+                    } else {
+                        httpResponse(Fixtures.load("probe/komari-load-history.json"))
+                    }
+                }
+                val method = Json.parseToJsonElement((request.body as HttpBody.Text).content)
+                    .jsonObject["method"]!!.jsonPrimitive.content
+                return when (method) {
+                    "common:getMe" -> httpResponse(
+                        """{"jsonrpc":"2.0","id":1,"result":{"logged_in":$loggedIn,"username":${if (loggedIn) "\"api_key\"" else "\"\""}}}""",
+                    )
+
+                    "common:getNodes" -> httpResponse(Fixtures.load("probe/lite-nodes.json"))
+
+                    "common:getNodesLatestStatus" -> httpResponse(Fixtures.load("probe/lite-latest.json"))
+
+                    "public:getPublicReturnRoutes" -> httpResponse(Fixtures.load("probe/lite-return-routes.json"))
+
+                    "common:getRecords" -> if (failHistoryAsInvalidParams) {
+                        httpResponse("""{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"UUID not found"}}""")
+                    } else {
+                        httpResponse(Fixtures.load("probe/lite-ping-history.json"))
+                    }
+
+                    else -> error("Unexpected RPC method: $method")
+                }
+            }
+        }
+        val repo = Fixture(this, transport, cipher = TestCipher()).repository()
+        repo.save(null, "Lite", "lite.example", ProbeKind.LITE, ProbeAuthInput.ApiKey("key-123"))
+        val panel = repo.panels.first().single()
+        val hiddenNode = panel.snapshot.nodes.single { it.id == "node-hidden" }
+
+        // Expired credential on a public site with hidden nodes: HTTP 400 / RPC -32602 must surface as ACCESS.
+        loggedIn = false
+        failHistoryAsInvalidParams = true
+        assertEquals(
+            ProbeError.ACCESS,
+            assertFailsWith<ProbeException> {
+                repo.history(panel, hiddenNode, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+            }.error,
+        )
+        assertEquals(
+            ProbeError.ACCESS,
+            assertFailsWith<ProbeException> {
+                repo.history(panel, hiddenNode, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+            }.error,
+        )
+
+        // When the credential is still valid, HTTP 400 / RPC -32602 must stay UNSUPPORTED.
+        loggedIn = true
+        assertEquals(
+            ProbeError.UNSUPPORTED,
+            assertFailsWith<ProbeException> {
+                repo.history(panel, hiddenNode, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.RESOURCES)
+            }.error,
+        )
+        assertEquals(
+            ProbeError.UNSUPPORTED,
+            assertFailsWith<ProbeException> {
+                repo.history(panel, hiddenNode, ProbeHistoryRange.ONE_HOUR, ProbeHistoryKind.LATENCY)
+            }.error,
+        )
+    }
+
+    private class TestCipher : SecretCipher {
+        override fun encrypt(plaintext: String): String = SecretCipher.MARKER + plaintext.reversed()
+
+        override fun decrypt(stored: String): String =
+            if (SecretCipher.isEncrypted(stored)) stored.removePrefix(SecretCipher.MARKER).reversed() else ""
     }
 
     @Test
@@ -1168,6 +1846,18 @@ class ProbeRepositoryTest {
             listOf("https://json.example/api/servers", "https://browser.example/api/servers"),
             transport.requests.map { it.url },
         )
+    }
+
+    @Test
+    fun `CFSM rejects site keys with characters outside the Turnstile format`() = runTest {
+        val transport = RecordingTransport(httpResponse("""{"turnstile_enabled":true,"turnstile_site_key":"not a site key"}"""))
+        val repository = Fixture(this, transport).repository()
+
+        val failure = assertFailsWith<ProbeException> {
+            repository.loadTurnstileChallenge("cf.example", ProbeKind.CFSM)
+        }
+
+        assertEquals(ProbeError.UNSUPPORTED, failure.error)
     }
 
     @Test
@@ -1224,6 +1914,7 @@ class ProbeRepositoryTest {
         initial: Preferences = emptyPreferences(),
         private val onBeforeUpdate: suspend () -> Unit = {},
         private val onAfterUpdate: () -> Unit = {},
+        cipher: SecretCipher? = null,
     ) {
         var now = 10_000L
         private val dispatcher = StandardTestDispatcher(scope.testScheduler)
@@ -1240,7 +1931,43 @@ class ProbeRepositoryTest {
             }
         }
 
-        fun repository() = DefaultProbeRepository(store, transport, AppClock { now }, AppDispatchers(dispatcher, dispatcher, dispatcher))
+        private val credDataStore = object : DataStore<Preferences> {
+            override val data = MutableStateFlow(emptyPreferences())
+            private val mutex = Mutex()
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = mutex.withLock {
+                transform(data.value).also { data.value = it }
+            }
+        }
+        val credentialStore: ProbeCredentialStore = if (cipher != null) {
+            DataStoreProbeCredentialStore(credDataStore, cipher)
+        } else {
+            InMemoryProbeCredentialStore()
+        }
+
+        fun rawCredentialStoreValues(): List<String> = credDataStore.data.value.asMap().values.map { it.toString() }
+
+        fun rawPanelStoreValues(): List<String> = store.data.value.asMap().values.map { it.toString() }
+
+        fun panelStoreSnapshot(): Preferences = store.data.value
+
+        fun activeRevision(panelId: String): Long? {
+            val raw = store.data.value[stringPreferencesKey("auth-revisions")] ?: return null
+            return Json.decodeFromString<Map<String, Long>>(raw)[panelId]
+        }
+
+        suspend fun activeCredential(panelId: String): ProbeCredential? {
+            val revision = activeRevision(panelId) ?: return null
+            return credentialStore.read(panelId, revision)
+        }
+
+        fun repository() = DefaultProbeRepository(
+            store,
+            transport,
+            AppClock { now },
+            AppDispatchers(dispatcher, dispatcher, dispatcher),
+            credentialStore,
+        )
     }
 
     private companion object {

@@ -82,12 +82,16 @@ import io.github.nodyssey.ui.resources.probe_edit
 import io.github.nodyssey.ui.resources.probe_error_access
 import io.github.nodyssey.ui.resources.probe_error_address
 import io.github.nodyssey.ui.resources.probe_error_challenge
+import io.github.nodyssey.ui.resources.probe_error_credentials
 import io.github.nodyssey.ui.resources.probe_error_format
 import io.github.nodyssey.ui.resources.probe_error_network
+import io.github.nodyssey.ui.resources.probe_error_password_login_disabled
 import io.github.nodyssey.ui.resources.probe_error_storage
 import io.github.nodyssey.ui.resources.probe_error_turnstile
+import io.github.nodyssey.ui.resources.probe_error_two_factor_required
 import io.github.nodyssey.ui.resources.probe_kind_cfsm_hint
 import io.github.nodyssey.ui.resources.probe_kind_komari_hint
+import io.github.nodyssey.ui.resources.probe_kind_lite_hint
 import io.github.nodyssey.ui.resources.probe_kind_monitor_hint
 import io.github.nodyssey.ui.resources.probe_latency_more_targets
 import io.github.nodyssey.ui.resources.probe_loss_badge
@@ -113,6 +117,8 @@ import io.github.nodyssey.ui.resources.probe_status_all_online
 import io.github.nodyssey.ui.resources.probe_status_error
 import io.github.nodyssey.ui.resources.probe_status_offline_count
 import io.github.nodyssey.ui.resources.probe_status_unknown_count
+import io.github.nodyssey.ui.resources.probe_suspected_blocked
+import io.github.nodyssey.ui.resources.probe_suspected_blocked_high
 import io.github.nodyssey.ui.resources.probe_traffic_mode_down
 import io.github.nodyssey.ui.resources.probe_traffic_mode_max
 import io.github.nodyssey.ui.resources.probe_traffic_mode_min
@@ -124,12 +130,12 @@ import io.github.nodyssey.ui.resources.probe_uptime_minutes
 import io.github.nodyssey.ui.resources.probe_uptime_short_days
 import io.github.nodyssey.ui.resources.probe_uptime_short_hours
 import io.github.nodyssey.ui.resources.probe_uptime_short_minutes
-import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
 import io.github.plaza.designsys.theme.LocalPlazaFontScale
@@ -1274,25 +1280,46 @@ internal fun ProbeErrorBanner(
     error: ProbeError,
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
-    onVerifyTurnstile: (() -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    title: String? = null,
 ) {
+    val actionSlot: (@Composable () -> Unit)? = when {
+        onAction != null && !actionLabel.isNullOrBlank() -> {
+            {
+                TextButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+
+        onRetry != null -> {
+            {
+                TextButton(onClick = onRetry) {
+                    Text(stringResource(Res.string.action_retry))
+                }
+            }
+        }
+
+        else -> null
+    }
     InlineBanner(
         text = probeErrorMessage(error),
         icon = PlazaIcons.ErrorCircle,
         modifier = modifier,
-        action = onVerifyTurnstile?.let { verify ->
-            {
-                TextButton(onClick = verify) {
-                    Text(stringResource(Res.string.probe_verify_turnstile))
-                }
-            }
-        } ?: onRetry?.let { retry ->
-            {
-                TextButton(onClick = retry) {
-                    Text(stringResource(Res.string.action_retry))
-                }
-            }
-        },
+        title = title,
+        action = actionSlot,
+    )
+}
+
+@Composable
+internal fun ProbeSuspectedBlockedBadge(highConfidence: Boolean) {
+    val extra = LocalPlazaExtraColors.current
+    val scheme = MaterialTheme.colorScheme
+    TonalTag(
+        text = stringResource(if (highConfidence) Res.string.probe_suspected_blocked_high else Res.string.probe_suspected_blocked),
+        containerColor = if (highConfidence) scheme.errorContainer else extra.warningContainer,
+        contentColor = if (highConfidence) scheme.onErrorContainer else extra.onWarningContainer,
     )
 }
 
@@ -1310,6 +1337,9 @@ internal fun probeErrorMessage(error: ProbeError): String = stringResource(
     when (error) {
         ProbeError.ADDRESS -> Res.string.probe_error_address
         ProbeError.ACCESS -> Res.string.probe_error_access
+        ProbeError.CREDENTIALS -> Res.string.probe_error_credentials
+        ProbeError.TWO_FACTOR_REQUIRED -> Res.string.probe_error_two_factor_required
+        ProbeError.PASSWORD_LOGIN_DISABLED -> Res.string.probe_error_password_login_disabled
         ProbeError.CHALLENGE -> Res.string.probe_error_challenge
         ProbeError.TURNSTILE_REQUIRED -> Res.string.probe_error_turnstile
         ProbeError.UNSUPPORTED -> Res.string.probe_error_format
@@ -1321,6 +1351,7 @@ internal fun probeErrorMessage(error: ProbeError): String = stringResource(
 @Composable
 internal fun probeKindName(kind: ProbeKind): String = when (kind) {
     ProbeKind.KOMARI -> "Komari"
+    ProbeKind.LITE -> "Lite"
     ProbeKind.MONITOR -> stringResource(Res.string.probe_monitor_kind)
     ProbeKind.CFSM -> stringResource(Res.string.probe_cfsm_kind)
 }
@@ -1329,6 +1360,7 @@ internal fun probeKindName(kind: ProbeKind): String = when (kind) {
 internal fun probeKindHint(kind: ProbeKind): String = stringResource(
     when (kind) {
         ProbeKind.KOMARI -> Res.string.probe_kind_komari_hint
+        ProbeKind.LITE -> Res.string.probe_kind_lite_hint
         ProbeKind.MONITOR -> Res.string.probe_kind_monitor_hint
         ProbeKind.CFSM -> Res.string.probe_kind_cfsm_hint
     },

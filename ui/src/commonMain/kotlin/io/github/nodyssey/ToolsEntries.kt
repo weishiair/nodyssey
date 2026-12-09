@@ -87,6 +87,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
                 panelId = key.panelId,
                 nodeId = key.nodeId,
+                turnstileUserAgent = container.userAgent.takeIf { container.probeTurnstileEnabled },
                 onBack = { backStack.removeLastOrNull() },
             )
         }

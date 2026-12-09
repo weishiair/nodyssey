@@ -31,7 +31,7 @@ private const val EXPECTED_VERIFY_BODY =
 
 class NodeImageAuthorizationTest {
     @Test
-    fun `one-tap connect exchanges cAuth grant, checks account, saves key and closes ephemeral session`() = runTest {
+    fun `one-tap connect verifies the account before saving the key and closes its session`() = runTest {
         val forum = ScriptedTransport { req -> HttpResponse(200, req.url, emptyMap(), GRANT_BODY) }
         val nodeImage = ScriptedTransport { req ->
             when (req.url) {
@@ -99,7 +99,7 @@ class NodeImageAuthorizationTest {
     }
 
     @Test
-    fun `forum sign-in, security check and Cloudflare failures map to recoverable SiteErrors`() = runTest {
+    fun `forum sign-in and security failures map to recoverable SiteErrors`() = runTest {
         val cases = listOf(
             Triple(401, "{}", SiteError.LoginRequired),
             Triple(302, "", SiteError.LoginRequired),

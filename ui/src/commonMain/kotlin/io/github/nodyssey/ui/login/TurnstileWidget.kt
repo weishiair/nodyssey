@@ -5,6 +5,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.plaza.core.net.UserAgent
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Origin used to host the widget document; CFSM panels override it with their own site origin. */
 internal val LocalTurnstileOrigin = compositionLocalOf { NodeSeekSite.BASE_URL }
@@ -58,6 +59,7 @@ expect fun TurnstileWidget(
  */
 internal fun turnstileDocument(sitekey: String, darkTheme: Boolean): String {
     val theme = if (darkTheme) "dark" else "light"
+    val siteKeyLiteral = JsonPrimitive(sitekey).toString().replace("<", "\\u003c")
     return """
         <!doctype html>
         <html><head><meta charset="utf-8">
@@ -80,7 +82,7 @@ internal fun turnstileDocument(sitekey: String, darkTheme: Boolean): String {
             clearTimeout(nsTurnstileLoadTimer);
             try {
               turnstile.render('#w', {
-                sitekey: '$sitekey',
+                sitekey: $siteKeyLiteral,
                 theme: '$theme',
                 callback: function (t) { __nsBridge.post('token', t); },
                 'expired-callback': function () { __nsBridge.post('expired', ''); },

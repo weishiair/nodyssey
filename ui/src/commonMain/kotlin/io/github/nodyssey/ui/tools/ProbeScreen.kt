@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -39,7 +42,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -50,6 +52,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -57,23 +60,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -89,8 +91,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import io.github.nodyssey.ui.login.LocalTurnstileOrigin
-import io.github.nodyssey.ui.login.TurnstileWidget
+import io.github.nodyssey.data.probe.ProbeAuthInput
+import io.github.nodyssey.data.probe.ProbeAuthMode
+import io.github.nodyssey.data.probe.ProbeError
 import io.github.nodyssey.data.probe.ProbeKind
 import io.github.nodyssey.data.probe.ProbeLatencyHistory
 import io.github.nodyssey.data.probe.ProbeListEngine
@@ -110,6 +113,20 @@ import io.github.nodyssey.ui.resources.probe_add
 import io.github.nodyssey.ui.resources.probe_address
 import io.github.nodyssey.ui.resources.probe_address_placeholder
 import io.github.nodyssey.ui.resources.probe_all_panels
+import io.github.nodyssey.ui.resources.probe_auth_api_key
+import io.github.nodyssey.ui.resources.probe_auth_api_key_hint
+import io.github.nodyssey.ui.resources.probe_auth_api_key_label
+import io.github.nodyssey.ui.resources.probe_auth_api_key_saved
+import io.github.nodyssey.ui.resources.probe_auth_label
+import io.github.nodyssey.ui.resources.probe_auth_password
+import io.github.nodyssey.ui.resources.probe_auth_password_hint
+import io.github.nodyssey.ui.resources.probe_auth_password_label
+import io.github.nodyssey.ui.resources.probe_auth_public
+import io.github.nodyssey.ui.resources.probe_auth_relogin
+import io.github.nodyssey.ui.resources.probe_auth_replace_key
+import io.github.nodyssey.ui.resources.probe_auth_session_saved
+import io.github.nodyssey.ui.resources.probe_auth_two_factor
+import io.github.nodyssey.ui.resources.probe_auth_username
 import io.github.nodyssey.ui.resources.probe_cached_at
 import io.github.nodyssey.ui.resources.probe_clear_filter
 import io.github.nodyssey.ui.resources.probe_cores
@@ -117,7 +134,6 @@ import io.github.nodyssey.ui.resources.probe_disk
 import io.github.nodyssey.ui.resources.probe_edit
 import io.github.nodyssey.ui.resources.probe_empty_description
 import io.github.nodyssey.ui.resources.probe_empty_title
-import io.github.nodyssey.ui.resources.probe_error_turnstile
 import io.github.nodyssey.ui.resources.probe_filter_alert
 import io.github.nodyssey.ui.resources.probe_filter_all
 import io.github.nodyssey.ui.resources.probe_filter_offline
@@ -151,8 +167,6 @@ import io.github.nodyssey.ui.resources.probe_status_alert_count
 import io.github.nodyssey.ui.resources.probe_test_and_save
 import io.github.nodyssey.ui.resources.probe_testing
 import io.github.nodyssey.ui.resources.probe_title
-import io.github.nodyssey.ui.resources.probe_turnstile_load_failed
-import io.github.nodyssey.ui.resources.probe_turnstile_title
 import io.github.nodyssey.ui.resources.probe_turnstile_verified
 import io.github.nodyssey.ui.resources.probe_updated_at
 import io.github.nodyssey.ui.resources.probe_verify_turnstile
@@ -189,7 +203,6 @@ import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.nativeControls
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -202,141 +215,23 @@ internal fun ProbeRoute(
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var turnstileRequest by remember { mutableStateOf<ProbeTurnstileRequest?>(null) }
     ProbeForegroundRefresh(viewModel)
 
-    ProbeScreen(
-        state = state,
-        onBack = onBack,
-        onRefresh = { viewModel.refreshNow() },
-        onRefreshPanel = { viewModel.refreshNow(panelId = it) },
-        onOpenNode = onOpenNode,
-        onOpenEditor = viewModel::openEditor,
-        onDismissEditor = viewModel::closeEditor,
-        onSavePanel = viewModel::savePanel,
-        onRemovePanel = viewModel::removePanel,
-        onLoadCardLatencies = viewModel::loadCardLatencySparklines,
-        onOpenTurnstile = if (turnstileEnabled && userAgent != null) { address, kind, afterVerified ->
-            turnstileRequest = ProbeTurnstileRequest(address, kind, afterVerified)
-        } else {
-            null
-        },
-        turnstileUserAgent = userAgent.takeIf { turnstileEnabled },
-        onLoadTurnstileChallenge = if (turnstileEnabled) viewModel::loadTurnstileChallenge else null,
-        onSubmitTurnstileToken = if (turnstileEnabled) viewModel::submitTurnstileToken else null,
-    )
-
-    turnstileRequest?.let { request ->
-        userAgent?.let { agent ->
-            ProbeTurnstileDialog(
-                request = request,
-                userAgent = agent,
-                onLoadChallenge = viewModel::loadTurnstileChallenge,
-                onSubmitToken = viewModel::submitTurnstileToken,
-                onVerified = {
-                    turnstileRequest = null
-                    request.afterVerified()
-                },
-                onDismiss = { turnstileRequest = null },
-            )
-        }
+    ProbeTurnstileHost(viewModel, userAgent.takeIf { turnstileEnabled }) { openTurnstile ->
+        ProbeScreen(
+            state = state,
+            onBack = onBack,
+            onRefresh = { viewModel.refreshNow() },
+            onRefreshPanel = { viewModel.refreshNow(panelId = it) },
+            onOpenNode = onOpenNode,
+            onOpenEditor = viewModel::openEditor,
+            onDismissEditor = viewModel::closeEditor,
+            onSavePanel = viewModel::savePanel,
+            onRemovePanel = viewModel::removePanel,
+            onLoadCardLatencies = viewModel::loadCardLatencySparklines,
+            onOpenTurnstile = openTurnstile,
+        )
     }
-}
-
-private data class ProbeTurnstileRequest(
-    val address: String,
-    val kind: ProbeKind,
-    val afterVerified: () -> Unit,
-)
-
-@Composable
-private fun ProbeTurnstileDialog(
-    request: ProbeTurnstileRequest,
-    userAgent: UserAgent,
-    onLoadChallenge: suspend (String, ProbeKind) -> ProbeTurnstileInfo?,
-    onSubmitToken: suspend (String, ProbeKind, String) -> Unit,
-    onVerified: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var challenge by remember(request.address, request.kind) { mutableStateOf<ProbeTurnstileInfo?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var verifying by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var resetSignal by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(request.address, request.kind) {
-        loading = true
-        failed = false
-        try {
-            challenge = onLoadChallenge(request.address, request.kind)
-            failed = challenge == null
-        } catch (_: Exception) {
-            failed = true
-        } finally {
-            loading = false
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = { if (!verifying) onDismiss() },
-        title = { Text(stringResource(Res.string.probe_turnstile_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Text(stringResource(Res.string.probe_error_turnstile))
-                if (failed && challenge != null) {
-                    Text(stringResource(Res.string.probe_turnstile_load_failed))
-                }
-                when {
-                    loading -> Text(stringResource(Res.string.probe_testing))
-                    verifying -> Text(stringResource(Res.string.probe_testing))
-                    challenge != null -> {
-                        val widget = requireNotNull(challenge)
-                        CompositionLocalProvider(LocalTurnstileOrigin provides widget.origin) {
-                            TurnstileWidget(
-                                sitekey = widget.siteKey,
-                                darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
-                                userAgent = userAgent,
-                                resetSignal = resetSignal,
-                                onToken = { token ->
-                                    if (!verifying) {
-                                        verifying = true
-                                        failed = false
-                                        scope.launch {
-                                            try {
-                                                onSubmitToken(request.address, request.kind, token)
-                                                onVerified()
-                                            } catch (_: Exception) {
-                                                failed = true
-                                                resetSignal += 1
-                                            } finally {
-                                                verifying = false
-                                            }
-                                        }
-                                    }
-                                },
-                                onExpired = {
-                                    if (!verifying) {
-                                        failed = true
-                                        resetSignal += 1
-                                    }
-                                },
-                                onUnavailable = { if (!verifying) failed = true },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-                            )
-                        }
-                    }
-                    failed -> Text(stringResource(Res.string.probe_turnstile_load_failed))
-                    else -> Text(stringResource(Res.string.probe_testing))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !verifying) {
-                Text(stringResource(Res.string.action_cancel))
-            }
-        },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -349,14 +244,11 @@ internal fun ProbeScreen(
     onOpenNode: (panelId: String, nodeId: String) -> Unit,
     onOpenEditor: (ProbePanel?) -> Unit,
     onDismissEditor: () -> Unit,
-    onSavePanel: (name: String, address: String, kind: ProbeKind) -> Unit,
+    onSavePanel: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemovePanel: () -> Unit,
     initialCompactOverride: Boolean? = null,
     onLoadCardLatencies: suspend (ProbePanel, io.github.nodyssey.data.probe.ProbeNode) -> Unit = { _, _ -> },
-    onOpenTurnstile: ((String, ProbeKind, () -> Unit) -> Unit)? = null,
-    turnstileUserAgent: UserAgent? = null,
-    onLoadTurnstileChallenge: (suspend (String, ProbeKind) -> ProbeTurnstileInfo?)? = null,
-    onSubmitTurnstileToken: (suspend (String, ProbeKind, String) -> Unit)? = null,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panels = state.panels
     val appBarState = rememberOneHandAppBarState()
@@ -528,31 +420,48 @@ internal fun ProbeScreen(
                             }
                         }
 
-                        val failedPanels = activePanels.filter { it.refreshError != null }
-                        if (failedPanels.isNotEmpty()) {
+                        val turnstilePanels = activePanels.filter { it.refreshError == ProbeError.TURNSTILE_REQUIRED }
+                        items(turnstilePanels, key = { "turnstile-error:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { panel ->
+                            ProbeErrorBanner(
+                                error = ProbeError.TURNSTILE_REQUIRED,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = itemBottomGap),
+                                title = panel.name,
+                                actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                                onAction = onOpenTurnstile?.let { open ->
+                                    { open(panel.address) { onRefreshPanel(panel.id) } }
+                                },
+                            )
+                        }
+
+                        val failedPanels = activePanels.filter {
+                            it.refreshError != null && it.refreshError != ProbeError.TURNSTILE_REQUIRED
+                        }
+                        val firstFailed = failedPanels.firstOrNull {
+                            it.kind == ProbeKind.LITE && it.refreshError == ProbeError.ACCESS
+                        } ?: failedPanels.firstOrNull()
+                        val canReauth = firstFailed != null &&
+                            firstFailed.kind == ProbeKind.LITE &&
+                            firstFailed.refreshError == ProbeError.ACCESS
+                        if (firstFailed != null && (summary.total > 0 || canReauth)) {
+                            val firstError = requireNotNull(firstFailed.refreshError)
                             item(key = "refresh-error", span = { GridItemSpan(maxLineSpan) }) {
+                                val actionLabel = if (canReauth) {
+                                    stringResource(
+                                        if (firstFailed.authMode == ProbeAuthMode.API_KEY) {
+                                            Res.string.probe_auth_replace_key
+                                        } else {
+                                            Res.string.probe_auth_relogin
+                                        },
+                                    )
+                                } else {
+                                    null
+                                }
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
-                                    val failedPanel = failedPanels.first()
-                                    val error = requireNotNull(failedPanel.refreshError)
-                                    val turnstileAction = if (
-                                        error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
-                                    ) {
-                                        onOpenTurnstile?.let { open ->
-                                            {
-                                                open(failedPanel.address, failedPanel.kind) {
-                                                    onRefreshPanel(failedPanel.id)
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    }
                                     ProbeErrorBanner(
-                                        error = error,
-                                        onRetry = if (
-                                            error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
-                                        ) null else onRefresh,
-                                        onVerifyTurnstile = turnstileAction,
+                                        error = firstError,
+                                        onRetry = onRefresh,
+                                        actionLabel = actionLabel,
+                                        onAction = if (canReauth) ({ onOpenEditor(firstFailed) }) else null,
                                     )
                                 }
                             }
@@ -587,7 +496,7 @@ internal fun ProbeScreen(
                             }
                         }
 
-                        if (activePanels.isNotEmpty() && allEntries.isEmpty()) {
+                        if (activePanels.isNotEmpty() && allEntries.isEmpty() && !canReauth) {
                             item(key = "no-nodes", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth().padding(bottom = itemBottomGap)) {
                                     LayerCard(modifier = Modifier.fillMaxWidth()) {
@@ -654,6 +563,7 @@ internal fun ProbeScreen(
                                                 address = entry.panel.address,
                                                 kind = entry.panel.kind,
                                                 nodeId = entry.node.id,
+                                                authMode = entry.panel.authMode,
                                             )
                                             ProbeNodeCard(
                                                 entry = entry,
@@ -680,9 +590,7 @@ internal fun ProbeScreen(
             onDismiss = onDismissEditor,
             onSave = onSavePanel,
             onRemove = onRemovePanel,
-            turnstileUserAgent = turnstileUserAgent,
-            onLoadTurnstileChallenge = onLoadTurnstileChallenge,
-            onSubmitTurnstileToken = onSubmitTurnstileToken,
+            onOpenTurnstile = onOpenTurnstile,
         )
     }
 }
@@ -740,18 +648,20 @@ private fun ProbeOverviewHero(
     onRetry: () -> Unit,
 ) {
     val single = activePanels.singleOrNull()
-    val latestFetch = activePanels.maxOfOrNull { it.snapshot.fetchedAt }
+    val latestFetch = activePanels.map { it.snapshot.fetchedAt }.filter { it > 0L }.maxOrNull()
     val hasError = activePanels.any { it.refreshError != null }
 
     val title = single?.name ?: stringResource(Res.string.probe_all_panels)
     val subtitle = if (single != null) {
         val kind = probeKindName(single.kind)
         val host = probeHostLabel(single.address)
-        val stamp = stringResource(
-            if (single.refreshError == null) Res.string.probe_updated_at else Res.string.probe_cached_at,
-            TimeFormat.clock(single.snapshot.fetchedAt),
-        )
-        "$kind · $host · $stamp"
+        val stamp = single.snapshot.fetchedAt.takeIf { it > 0L }?.let {
+            stringResource(
+                if (single.refreshError == null) Res.string.probe_updated_at else Res.string.probe_cached_at,
+                TimeFormat.clock(it),
+            )
+        }
+        listOfNotNull(kind, host, stamp).joinToString(" · ")
     } else {
         val count = stringResource(Res.string.probe_panels_summary, activePanels.size)
         val stamp = latestFetch?.let {
@@ -1022,7 +932,7 @@ private fun ProbeNodeCard(
     val uptimeShort = if (entry.isOnline && !entry.isStale) probeUptimeShort(node.uptimeSeconds) else null
 
     val shouldFetchLatencies = entry.isOnline && !entry.isStale && when (entry.panel.kind) {
-        ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+        ProbeKind.KOMARI, ProbeKind.LITE -> node.latencies.isNotEmpty()
         ProbeKind.MONITOR -> true
         ProbeKind.CFSM -> false
     }
@@ -1031,7 +941,7 @@ private fun ProbeNodeCard(
     if (shouldFetchLatencies) {
         // Key only on node/panel identity so snapshot refreshes re-check TTL via snapshotFlow without
         // cancelling an already-running or queued sparkline request for the same node.
-        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, node.id) {
+        LaunchedEffect(entry.panel.id, entry.panel.address, entry.panel.kind, entry.panel.authMode, node.id) {
             snapshotFlow { latestFetchedAt }.collect {
                 latestOnLoadLatencies()
             }
@@ -1050,6 +960,7 @@ private fun ProbeNodeCard(
         probeOsShort(node.os)?.let(::add)
         node.cpuCores?.let { add(stringResource(Res.string.probe_cores, it)) }
         node.virtualization?.uppercase()?.let(::add)
+        node.bandwidth?.takeIf { it.isNotBlank() }?.let(::add)
         when {
             entry.isOffline -> node.sampledAt?.let {
                 add("${stringResource(Res.string.probe_last_sample)} ${TimeFormat.clock(it)}")
@@ -1189,7 +1100,12 @@ private fun ProbeNodeCard(
         val priceText = plan?.let { probePlanPriceText(it) }
         val trafficUsed = plan?.trafficUsed(node.trafficIn, node.trafficOut)
         val trafficLimit = plan?.trafficLimitBytes?.takeIf { it > 0L }
-        val hasPlanFooter = expiryInfo != null || priceText != null || (trafficUsed != null && trafficLimit != null) || node.tags.isNotEmpty()
+        val hasPlanFooter = expiryInfo != null ||
+            priceText != null ||
+            (trafficUsed != null && trafficLimit != null) ||
+            node.returnRouteLines.isNotEmpty() ||
+            node.suspectedBlocked ||
+            node.tags.isNotEmpty()
         if (hasPlanFooter) {
             HorizontalDivider(color = layers.divider)
             FlowRow(
@@ -1198,6 +1114,16 @@ private fun ProbeNodeCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
+                if (node.suspectedBlocked) {
+                    ProbeSuspectedBlockedBadge(highConfidence = node.suspectedBlockedHighConfidence)
+                }
+                node.returnRouteLines.take(3).forEach { line ->
+                    TonalTag(
+                        text = line,
+                        containerColor = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                    )
+                }
                 expiryInfo?.let { (text, level) ->
                     Text(
                         text = text,
@@ -1465,44 +1391,86 @@ private fun ProbeFilteredEmptyCard(onClear: () -> Unit) {
 internal fun ProbeEditorSheet(
     editor: ProbeEditorState,
     onDismiss: () -> Unit,
-    onSave: (name: String, address: String, kind: ProbeKind) -> Unit,
+    onSave: (name: String, address: String, kind: ProbeKind, auth: ProbeAuthInput) -> Unit,
     onRemove: () -> Unit,
-    onLoadTurnstileChallenge: (suspend (String, ProbeKind) -> ProbeTurnstileInfo?)? = null,
-    onSubmitTurnstileToken: (suspend (String, ProbeKind, String) -> Unit)? = null,
-    turnstileUserAgent: UserAgent? = null,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panel = editor.panel
+    val layers = LocalPlazaLayers.current
+    val scheme = MaterialTheme.colorScheme
     var name by rememberSaveable(panel?.id) { mutableStateOf(panel?.name.orEmpty()) }
     var address by rememberSaveable(panel?.id) { mutableStateOf(panel?.address.orEmpty()) }
     var kindName by rememberSaveable(panel?.id) { mutableStateOf((panel?.kind ?: ProbeKind.KOMARI).name) }
     val kind = ProbeKind.entries.firstOrNull { it.name == kindName } ?: ProbeKind.KOMARI
+    var authModeName by rememberSaveable(panel?.id) {
+        mutableStateOf((panel?.authMode ?: ProbeAuthMode.PUBLIC).name)
+    }
+    val authMode = ProbeAuthMode.entries.firstOrNull { it.name == authModeName } ?: ProbeAuthMode.PUBLIC
+    var replaceCredential by rememberSaveable(panel?.id) {
+        mutableStateOf(panel?.refreshError == ProbeError.ACCESS)
+    }
+    var username by rememberSaveable(panel?.id) { mutableStateOf("") }
+    var twoFactorCode by rememberSaveable(panel?.id) { mutableStateOf("") }
+    val passwordState = remember(panel?.id) { TextFieldState() }
+    val apiKeyState = remember(panel?.id) { TextFieldState() }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    val turnstileAvailable = kind == ProbeKind.CFSM &&
-        turnstileUserAgent != null && onLoadTurnstileChallenge != null && onSubmitTurnstileToken != null
-    var turnstileChallenge by remember(address, kind) { mutableStateOf<ProbeTurnstileInfo?>(null) }
-    var turnstileLoading by remember(address, kind) { mutableStateOf(false) }
-    var turnstileSubmitting by remember(address, kind) { mutableStateOf(false) }
     var turnstileVerified by remember(address, kind) { mutableStateOf(false) }
-    var turnstileFailed by remember(address, kind) { mutableStateOf(false) }
-    var turnstileResetSignal by remember(address, kind) { mutableStateOf(0) }
-    val turnstileScope = rememberCoroutineScope()
+    val verifyTurnstile = onOpenTurnstile?.takeIf {
+        kind == ProbeKind.CFSM && address.isNotBlank() && !editor.busy
+    }?.let { open ->
+        { open(address) { turnstileVerified = true } }
+    }
 
-    fun loadTurnstileChallenge() {
-        val load = onLoadTurnstileChallenge ?: return
-        if (!turnstileAvailable || address.isBlank() || turnstileLoading || turnstileSubmitting) return
-        turnstileLoading = true
-        turnstileFailed = false
-        turnstileChallenge = null
-        turnstileScope.launch {
-            try {
-                turnstileChallenge = load(address, kind)
-                turnstileFailed = turnstileChallenge == null
-            } catch (_: Exception) {
-                turnstileFailed = true
-            } finally {
-                turnstileLoading = false
-            }
+    val addressMatchesSaved = panel != null && (
+        address.trim().trimEnd('/').equals(panel.address, ignoreCase = true) ||
+            "https://${address.trim()}".trimEnd('/').equals(panel.address, ignoreCase = true)
+        )
+    val keepingExistingCredential = kind == ProbeKind.LITE &&
+        panel != null &&
+        panel.kind == ProbeKind.LITE &&
+        panel.authMode != ProbeAuthMode.PUBLIC &&
+        panel.authMode == authMode &&
+        addressMatchesSaved &&
+        !replaceCredential
+
+    LaunchedEffect(editor.error) {
+        if (editor.error == ProbeError.ACCESS && keepingExistingCredential) {
+            replaceCredential = true
         }
+    }
+
+    fun currentAuthInput(): ProbeAuthInput = when {
+        kind != ProbeKind.LITE -> ProbeAuthInput.Public
+
+        authMode == ProbeAuthMode.PUBLIC -> ProbeAuthInput.Public
+
+        keepingExistingCredential -> ProbeAuthInput.KeepExisting
+
+        authMode == ProbeAuthMode.SESSION -> ProbeAuthInput.Password(
+            username = username,
+            password = passwordState.text.toString(),
+            twoFactorCode = twoFactorCode,
+        )
+
+        authMode == ProbeAuthMode.API_KEY -> ProbeAuthInput.ApiKey(apiKeyState.text.toString())
+
+        else -> ProbeAuthInput.Public
+    }
+
+    val authReady = when {
+        kind != ProbeKind.LITE -> true
+        authMode == ProbeAuthMode.PUBLIC -> true
+        keepingExistingCredential -> true
+        authMode == ProbeAuthMode.SESSION -> username.isNotBlank() && passwordState.text.isNotEmpty()
+        authMode == ProbeAuthMode.API_KEY -> apiKeyState.text.isNotBlank()
+        else -> true
+    }
+    val canSubmit = address.isNotBlank() && authReady && !editor.busy
+
+    fun submit() {
+        if (!canSubmit) return
+        turnstileVerified = false
+        onSave(name, address, kind, currentAuthInput())
     }
 
     if (confirmRemove && panel != null) {
@@ -1524,7 +1492,7 @@ internal fun ProbeEditorSheet(
         onDismiss = onDismiss,
         title = stringResource(if (panel == null) Res.string.probe_add else Res.string.probe_edit),
         fitNativeSheetContent = true,
-        dismissible = !editor.busy && !turnstileSubmitting,
+        dismissible = !editor.busy,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -1554,7 +1522,7 @@ internal fun ProbeEditorSheet(
                             selected = selected,
                             onClick = { kindName = option.name },
                             label = { Text(probeKindName(option)) },
-                            enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                            enabled = !editor.busy,
                             shape = PlazaChipDefaults.shape,
                             colors = PlazaChipDefaults.filterChipColors(inCard = false),
                             border = PlazaChipDefaults.border(selected),
@@ -1564,7 +1532,7 @@ internal fun ProbeEditorSheet(
                 Text(
                     text = probeKindHint(kind),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
 
@@ -1581,9 +1549,9 @@ internal fun ProbeEditorSheet(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Next,
                 ),
-                enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                enabled = !editor.busy,
                 singleLine = true,
-                isError = editor.error == io.github.nodyssey.data.probe.ProbeError.ADDRESS,
+                isError = editor.error == ProbeError.ADDRESS,
             )
 
             OutlinedTextField(
@@ -1594,117 +1562,212 @@ internal fun ProbeEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = PlazaFieldDefaults.shape,
                 colors = PlazaFieldDefaults.colors(inCard = false),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting) {
-                            onSave(name, address, kind)
-                        }
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (kind == ProbeKind.LITE && authMode != ProbeAuthMode.PUBLIC && !keepingExistingCredential) {
+                        ImeAction.Next
+                    } else {
+                        ImeAction.Done
                     },
                 ),
-                enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        submit()
+                    },
+                ),
+                enabled = !editor.busy,
                 singleLine = true,
             )
 
-            if (turnstileAvailable && !turnstileVerified && turnstileChallenge == null &&
-                editor.error != io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED
-            ) {
-                TextButton(
-                    onClick = ::loadTurnstileChallenge,
-                    enabled = address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(Res.string.probe_verify_turnstile))
+            if (kind == ProbeKind.LITE) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    SectionLabel(
+                        text = stringResource(Res.string.probe_auth_label),
+                        contentPadding = PaddingValues(0.dp),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        val options = listOf(
+                            ProbeAuthMode.PUBLIC to stringResource(Res.string.probe_auth_public),
+                            ProbeAuthMode.SESSION to stringResource(Res.string.probe_auth_password),
+                            ProbeAuthMode.API_KEY to stringResource(Res.string.probe_auth_api_key),
+                        )
+                        options.forEach { (option, label) ->
+                            val selected = authMode == option
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    authModeName = option.name
+                                    replaceCredential = panel?.refreshError == ProbeError.ACCESS && panel.authMode == option
+                                },
+                                label = { Text(label) },
+                                enabled = !editor.busy,
+                                shape = PlazaChipDefaults.shape,
+                                colors = PlazaChipDefaults.filterChipColors(inCard = false),
+                                border = PlazaChipDefaults.border(selected),
+                            )
+                        }
+                    }
+
+                    when (authMode) {
+                        ProbeAuthMode.PUBLIC -> Unit
+
+                        ProbeAuthMode.SESSION -> {
+                            if (keepingExistingCredential) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(layers.inset)
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.probe_auth_session_saved),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { replaceCredential = true },
+                                        enabled = !editor.busy,
+                                    ) {
+                                        Text(stringResource(Res.string.probe_auth_relogin))
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = username,
+                                    onValueChange = { username = it },
+                                    label = { Text(stringResource(Res.string.probe_auth_username)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Username },
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    keyboardOptions = KeyboardOptions(
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                    enabled = !editor.busy,
+                                    singleLine = true,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                )
+                                OutlinedSecureTextField(
+                                    state = passwordState,
+                                    label = { Text(stringResource(Res.string.probe_auth_password_label)) },
+                                    textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    enabled = !editor.busy,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Password },
+                                )
+                                OutlinedTextField(
+                                    value = twoFactorCode,
+                                    onValueChange = { twoFactorCode = it },
+                                    label = { Text(stringResource(Res.string.probe_auth_two_factor)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            submit()
+                                        },
+                                    ),
+                                    enabled = !editor.busy,
+                                    singleLine = true,
+                                    isError = editor.error == ProbeError.TWO_FACTOR_REQUIRED || editor.error == ProbeError.CREDENTIALS,
+                                )
+                                Text(
+                                    text = stringResource(Res.string.probe_auth_password_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        ProbeAuthMode.API_KEY -> {
+                            if (keepingExistingCredential) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(layers.inset)
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.probe_auth_api_key_saved),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { replaceCredential = true },
+                                        enabled = !editor.busy,
+                                    ) {
+                                        Text(stringResource(Res.string.probe_auth_replace_key))
+                                    }
+                                }
+                            } else {
+                                OutlinedSecureTextField(
+                                    state = apiKeyState,
+                                    label = { Text(stringResource(Res.string.probe_auth_api_key_label)) },
+                                    textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+                                    shape = PlazaFieldDefaults.shape,
+                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    enabled = !editor.busy,
+                                    isError = editor.error == ProbeError.CREDENTIALS,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentType = ContentType.Password },
+                                )
+                                Text(
+                                    text = stringResource(Res.string.probe_auth_api_key_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            if (turnstileLoading || turnstileSubmitting) {
-                Text(
-                    text = stringResource(Res.string.probe_testing),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (turnstileFailed) {
-                Text(
-                    text = stringResource(Res.string.probe_turnstile_load_failed),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                if (editor.error != io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED) {
-                    TextButton(
-                        onClick = ::loadTurnstileChallenge,
-                        enabled = !editor.busy && !turnstileLoading && !turnstileSubmitting,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(Res.string.probe_verify_turnstile))
-                    }
-                }
-            }
-            turnstileChallenge?.takeUnless { turnstileVerified }?.let { challenge ->
-                if (!turnstileSubmitting) {
-                    CompositionLocalProvider(LocalTurnstileOrigin provides challenge.origin) {
-                        TurnstileWidget(
-                            sitekey = challenge.siteKey,
-                            darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
-                            userAgent = requireNotNull(turnstileUserAgent),
-                            resetSignal = turnstileResetSignal,
-                            onToken = { token ->
-                                if (!turnstileSubmitting) {
-                                    turnstileSubmitting = true
-                                    turnstileFailed = false
-                                    turnstileScope.launch {
-                                        try {
-                                            onSubmitTurnstileToken?.invoke(address, kind, token)
-                                            turnstileChallenge = null
-                                            turnstileVerified = true
-                                        } catch (_: Exception) {
-                                            turnstileFailed = true
-                                            turnstileResetSignal += 1
-                                        } finally {
-                                            turnstileSubmitting = false
-                                        }
-                                    }
-                                }
-                            },
-                            onExpired = {
-                                if (!turnstileSubmitting) {
-                                    turnstileFailed = true
-                                    turnstileResetSignal += 1
-                                }
-                            },
-                            onUnavailable = { if (!turnstileSubmitting) turnstileFailed = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-                        )
-                    }
-                }
-            }
             if (turnstileVerified) {
                 Text(
                     text = stringResource(Res.string.probe_turnstile_verified),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = scheme.primary,
                 )
             }
-
-            editor.error?.takeUnless {
-                it == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED && turnstileVerified
-            }?.let { error ->
+            val error = editor.error
+            if (error != null && !(error == ProbeError.TURNSTILE_REQUIRED && turnstileVerified)) {
                 ProbeErrorBanner(
                     error = error,
-                    onVerifyTurnstile = if (error == io.github.nodyssey.data.probe.ProbeError.TURNSTILE_REQUIRED &&
-                        turnstileAvailable && !turnstileVerified
-                    ) {
-                        ::loadTurnstileChallenge
-                    } else {
-                        null
-                    },
+                    actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                    onAction = verifyTurnstile.takeIf { error == ProbeError.TURNSTILE_REQUIRED },
                 )
+            }
+            if (!turnstileVerified && error != ProbeError.TURNSTILE_REQUIRED && verifyTurnstile != null) {
+                TextButton(onClick = verifyTurnstile, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(Res.string.probe_verify_turnstile))
+                }
             }
 
             Button(
-                onClick = { onSave(name, address, kind) },
-                enabled = address.isNotBlank() && !editor.busy && !turnstileLoading && !turnstileSubmitting,
+                onClick = ::submit,
+                enabled = canSubmit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = ButtonDefaults.MediumContainerHeight),
@@ -1725,7 +1788,7 @@ internal fun ProbeEditorSheet(
             if (panel != null) {
                 TextButton(
                     onClick = { confirmRemove = true },
-                    enabled = !editor.busy && !turnstileSubmitting,
+                    enabled = !editor.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(

@@ -132,6 +132,7 @@ private fun ThreadReadingControlsRow(
             AdaptiveGlassButton(
                 action = GlassAction(positionLabel, onJump, title = positionText),
                 modifier = Modifier.widthIn(min = 104.dp).heightIn(min = 48.dp),
+                floating = true,
             ) {
                 Surface(
                     onClick = onJump,
