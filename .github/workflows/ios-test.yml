@@ -9,10 +9,15 @@ on:
         options: [all, android, ios]
         default: all
       ios_runner:
-        description: iOS build host (Intel can build arm64 apps but cannot run ARM Mac tests)
+        description: Mac host for iOS tests and checks (Intel cannot run ARM Mac tests)
         type: choice
         options: [macos-15, macos-26, macos-15-intel]
         default: macos-15
+      ios_package_runner:
+        description: Mac host for Release iOS IPA and simulator packaging
+        type: choice
+        options: [macos-15-intel, macos-15, macos-26]
+        default: macos-15-intel
       checks_only:
         description: Run Apple regression tests without assigning or building a test version
         type: boolean
@@ -139,8 +144,7 @@ jobs:
   ios:
     if: inputs.platform != 'android'
     runs-on: ${{ inputs.ios_runner || 'macos-15' }}
-    # The simulator regression links the UI test binary in addition to both app builds.
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
       # macos-15 defaults to Xcode 16.4 / SDK 18.5. That keeps the legacy tab bar even on iOS 26+.
       # This Xcode is installed on all three selectable runner images.
@@ -150,6 +154,8 @@ jobs:
       - name: Verify the Xcode and iOS SDK for Liquid Glass
         shell: bash
         run: |
+          uname -m
+          sysctl hw.memsize
           test -d "$DEVELOPER_DIR"
           xcodebuild -version
           sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -187,20 +193,6 @@ jobs:
           cargo test --locked
           cargo fmt --check
           cargo run --locked --example probe
-      - name: Read the package version
-        if: inputs.checks_only != true
-        shell: bash
-        run: |
-          version=$(sed -n 's/^nodyssey\.versionName=//p' gradle.properties | head -1)
-          code=$(sed -n 's/^nodyssey\.versionCode=//p' gradle.properties | head -1)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(ios-)?test\.[0-9]+)?$ ]]
-          [[ "$code" =~ ^[1-9][0-9]*$ ]]
-          if [[ "$version" != *-ios-test.* ]]; then
-            test "$(uname -m)" = arm64
-          fi
-          sysctl hw.memsize
-          echo "BUILD_VERSION=$version" >> "$GITHUB_ENV"
-          echo "BUILD_CODE=$code" >> "$GITHUB_ENV"
       - name: Run common tests on Kotlin Native
         if: runner.arch == 'ARM64'
         run: ./gradlew :shared:macosArm64Test --max-workers=2
@@ -210,7 +202,7 @@ jobs:
           device=$(bash .github/scripts/boot-ios-test-simulator.sh)
           echo "NODYSSEY_IOS_TEST_DEVICE=$device" >> "$GITHUB_ENV"
           ./gradlew :designsys:iosSimulatorArm64Test :ui:iosSimulatorArm64Test --max-workers=1 "-Pnodyssey.iosTestDevice=$device"
-      - name: Shut down the test simulator before optimized linking
+      - name: Shut down the test simulator
         if: always() && env.NODYSSEY_IOS_TEST_DEVICE != ''
         run: xcrun simctl shutdown "$NODYSSEY_IOS_TEST_DEVICE"
       - name: Upload iOS simulator test failures
@@ -247,14 +239,85 @@ jobs:
       - name: Compile the iOS shell without packaging
         if: inputs.checks_only == true
         run: ./gradlew :iosapp:compileKotlinIosArm64 :iosapp:compileKotlinIosSimulatorArm64 --max-workers=2
-      - name: Release the test daemon before optimized linking
-        if: inputs.checks_only != true
+      - name: Collect Native test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-reports-${{ github.run_id }}
+          path: |
+            shared/build/reports/tests/macosArm64Test/
+            shared/build/test-results/macosArm64Test/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Stop Gradle
+        if: always()
         run: ./gradlew --stop
-      - name: Build the unsigned iPhone app
-        if: inputs.checks_only != true
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1
+
+  ios-package:
+    if: inputs.platform != 'android' && inputs.checks_only != true
+    needs: ios
+    runs-on: ${{ inputs.ios_package_runner || 'macos-15-intel' }}
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify the Xcode and iOS SDK for Liquid Glass
+        shell: bash
         run: |
+          uname -m
+          sysctl hw.memsize
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [[ ! "$sdk_version" =~ ^([0-9]+)\. ]] || (( ${BASH_REMATCH[1]} < 26 )); then
+            echo "::error::Liquid Glass requires linking with iOS SDK 26 or newer; selected $sdk_version."
+            exit 1
+          fi
+      - name: Read the package version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^nodyssey\.versionName=//p' gradle.properties | head -1)
+          code=$(sed -n 's/^nodyssey\.versionCode=//p' gradle.properties | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(ios-)?test\.[0-9]+)?$ ]]
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          echo "BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD_CODE=$code" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up the Android SDK for multiplatform configuration
+        uses: android-actions/setup-android@v4
+      - name: Cache the Kotlin Native toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
+      - name: Prepare the pinned native network toolchain
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/ios-network/target
+          key: native-network-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ios-network/Cargo.lock', 'native/ios-network/rust-toolchain.toml') }}
+      - name: Check the pinned Rust toolchain
+        working-directory: native/ios-network
+        run: rustup show
+      - name: Build the unsigned iPhone app
+        shell: bash
+        run: |
+          if [ "$(uname -m)" = "x86_64" ]; then
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx9g -XX:MaxMetaspaceSize=2g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          else
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          fi
+          echo "Using GRADLE_OPTS=$GRADLE_OPTS"
           xcodebuild \
             -project iosapp/Nodyssey.xcodeproj \
             -scheme Nodyssey \
@@ -269,7 +332,6 @@ jobs:
             MARKETING_VERSION="$BUILD_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_CODE"
       - name: Verify and package the IPA
-        if: inputs.checks_only != true
         shell: bash
         run: |
           app="$RUNNER_TEMP/Nodyssey.xcarchive/Products/Applications/Nodyssey.app"
@@ -295,10 +357,9 @@ jobs:
           (cd "$RUNNER_TEMP" && zip -qry "ios-test-dist/$name" Payload)
           unzip -t "$RUNNER_TEMP/ios-test-dist/$name" > "$RUNNER_TEMP/ipa-zip-check.txt"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/ios-test-dist/source-commit.txt"
-          printf 'version=%s\nbuild=%s\nsigning=unsigned\nsdk=%s\n' "$BUILD_VERSION" "$BUILD_CODE" "$sdk_name" > "$RUNNER_TEMP/ios-test-dist/build-info.txt"
+          printf 'version=%s\nbuild=%s\nsigning=unsigned\nsdk=%s\nhost=%s\n' "$BUILD_VERSION" "$BUILD_CODE" "$sdk_name" "$(uname -m)" > "$RUNNER_TEMP/ios-test-dist/build-info.txt"
           (cd "$RUNNER_TEMP/ios-test-dist" && shasum -a 256 "$name" > SHA256SUMS.txt)
       - name: Upload the unsigned IPA
-        if: inputs.checks_only != true
         uses: actions/upload-artifact@v7
         with:
           name: nodyssey-ios-test-${{ github.run_id }}
@@ -306,12 +367,17 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Build and verify the iOS Simulator app
-        if: inputs.checks_only != true
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1
-        run: bash .github/scripts/build-ios-simulator.sh "$GITHUB_WORKSPACE/build/ios-simulator"
+        shell: bash
+        run: |
+          if [ "$(uname -m)" = "x86_64" ]; then
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx9g -XX:MaxMetaspaceSize=2g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          else
+            export GRADLE_OPTS='-Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseSerialGC -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1'
+          fi
+          echo "Using GRADLE_OPTS=$GRADLE_OPTS"
+          bash .github/scripts/build-ios-simulator.sh "$GITHUB_WORKSPACE/build/ios-simulator"
       - name: Install and launch the iOS Simulator app
-        if: inputs.checks_only != true && runner.arch == 'ARM64'
+        if: runner.arch == 'ARM64'
         shell: bash
         run: |
           set -euo pipefail
@@ -323,7 +389,6 @@ jobs:
           test -d "$container"
           printf 'device=%s\napp=%s\nstatus=installed-and-launched\n' "$device" "$container" > build/ios-simulator/install-verification.txt
       - name: Upload the iOS Simulator app
-        if: inputs.checks_only != true
         uses: actions/upload-artifact@v7
         with:
           name: nodyssey-ios-simulator-${{ github.run_id }}
@@ -333,16 +398,6 @@ jobs:
             build/ios-simulator/xcodebuild.log
           retention-days: 14
           if-no-files-found: error
-      - name: Collect Native test reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-native-reports-${{ github.run_id }}
-          path: |
-            shared/build/reports/tests/macosArm64Test/
-            shared/build/test-results/macosArm64Test/
-          retention-days: 7
-          if-no-files-found: ignore
       - name: Stop Gradle
         if: always()
         run: ./gradlew --stop

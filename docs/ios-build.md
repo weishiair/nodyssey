@@ -4,18 +4,26 @@
 将 `platform` 设为 `ios`。版本仍取自该测试分支的 `gradle.properties`。
 
 排查 Apple 平台的测试失败时，可在 `platform = ios` 下启用 `checks_only`。该模式运行
-Native 与 iOS 模拟器回归，并编译真机和模拟器的 iOS 外壳，跳过版本检查与安装包构建；因此可以先在修复分支验证，
-通过后再创建带版本号的测试快照。
+Native 与 iOS 模拟器回归，并编译真机和模拟器的 iOS 外壳。它不会链接 Release 真机框架，
+因此适合验证测试修复，不能确认能打出 IPA。
 
 `v版本号-ios-test.N` 标签对应 iOS 专用测试快照，使用本工作流构建后将 IPA 附加到
 GitHub prerelease。常规 Release 工作流的标签过滤器排除该命名空间。
 
-`ios_runner` 默认是 `macos-15`，也可选 `macos-26`。GitHub 的 ARM runner 容量不足、
-长时间排队时，可选 `macos-15-intel` 交叉编译同样的 iPhone / 模拟器 arm64 产物。
-Intel 无法执行 `macosArm64Test`，该模式明确跳过此项并运行 `:shared:jvmTest`；
-同时交叉编译 iOS 测试，并用锁定的 Kotlin/Native 编译器在 Intel 宿主执行仅依赖 Apple 框架的
-`AppleSystemProxyTest`，验证 CFNetwork 的直接连接、代理排除和 PAC 解析。
-该局部测试不能代替整个模块的 ARM Native 测试。常规 ARM runner 仍保留原生测试门禁。
+测试与打包拆为两个 job 执行：
+
+- **回归测试（`ios_runner`）**：默认 `macos-15`（ARM64，7 GB），可选 `macos-26`。GitHub ARM runner 容量不足、长时间排队时，可选 `macos-15-intel` 退回局部校验——Intel 无法执行 `macosArm64Test`，该模式会明确跳过此项并运行 `:shared:jvmTest`，同时交叉编译 iOS 测试并用锁定的 Kotlin/Native 编译器在 Intel 宿主执行仅依赖 Apple 框架的 `AppleSystemProxyTest`（验证 CFNetwork 直连、代理排除与 PAC 解析）。该局部测试不能代替整个模块的 ARM Native 测试。
+- **打包归档（`ios_package_runner`）**：默认 `macos-15-intel`（x86_64，14 GB），可选 `macos-15`、`macos-26`。在测试 job 通过后，使用 9 GB Java 堆交叉编译 `arm64` Release 真机 IPA 与模拟器包，规避 7 GB ARM runner 在全程序优化链接阶段的堆内存不足。
+
+## 打标签前验证 Release 真机包
+
+测试版和正式版打标签前，可在 GitHub Actions 对候选代码跑一次完整 iOS 打包（ARM 测试 + Intel 14 GB 打包）。将 `platform` 设为 `ios`、`checks_only` 设为 `false`，例如从 `dev` 准备测试版时：
+
+```sh
+gh workflow run ios-test.yml --repo weishiair/nodyssey --ref dev -f platform=ios -f checks_only=false
+```
+
+等 `ios` 与 `ios-package` 两个 job 全部通过，并确认 Actions 的 `nodyssey-ios-test-<run_id>` 产物包含真机 IPA 后，再打标签。预检接受稳定版本号，只上传 Actions 产物，不创建 GitHub Release，也不需要提前升版本。
 
 ## 底栏与构建 SDK
 
@@ -111,28 +119,34 @@ Windows 上可检查配置、脚本和共享代码；Swift 编译和以上视觉
 ## 正式版
 
 `dev` 通过发布 PR 合入 `main` 后，推送 `v版本号` 标签触发 `release.yml`。
-Android 签名包发布后，iOS job 使用同一标签编译并附加未签名 IPA。
-正式版使用 `macos-15` ARM Mac 与 Xcode 26.3，运行 Kotlin/Native 和 iOS 模拟器回归后再打包。
-工作流核对宿主确为 arm64；正式版不能选择 Intel，也不会跳过原生运行测试。手动重跑时可通过
-`ios_runner` 选择 `macos-26` ARM Mac。
+Android 签名包发布后，iOS 侧按两阶段执行：
 
-发布前可在准备分支运行 `ios-test.yml`，选择 `platform = ios`、`checks_only = false`。
-该工作流同时接受稳定版本号，先完成原生测试、Release 真机 IPA 和模拟器包验证，将产物保存在
-Actions artifacts 中，不创建 GitHub Release。稳定版本的预检同样要求 ARM Mac。
+1. **`ios-checks`（ARM Mac，默认 `macos-15`，可选 `macos-26`）**：核对宿主确为 `arm64` 与 Xcode 26.3，执行 Rust 网络核心测试、`:shared:macosArm64Test` 与 iOS 模拟器回归，不跳过原生运行测试。
+2. **`ios`（默认 `macos-15-intel` 14 GB，可选 `macos-15` / `macos-26`）**：在 `ios-checks` 通过后，使用同一版 Xcode 26.3 与 9 GB Java 堆交叉编译 `arm64` Release 真机 `.ipa`，完成 Mach-O 架构、SDK 26+ 与弱链接校验并附加到 GitHub Release。
 
-`1.3.10-test.12` 的 ARM Release 链接在 5 GB 堆中耗尽内存，因此打包前停止测试 daemon，
-用单 worker、5 GB 堆和 Serial GC 启动独立构建。6 GB 的预检仍在优化链接中运行了 64 分钟，随后主动停止。
-`:iosapp` 的 Release framework 通过 Kotlin/Native 的 `-Xdisable-phases` 暂时跳过
-`RemoveRedundantCallsToStaticInitializersPhase`，保留初始化调用，其余 Release 优化继续执行。
-这可能增加初始化检查的运行开销；待上游约束该分析在完整应用调用图中的内存占用后移除。关闭 Gradle 构建缓存后仍复现 Swift 库路径错配，说明它来自已发布原生依赖的链接参数。
-`:ui` 与 `:iosapp` 通过 Kotlin/Native 的 `linkerOpts` 补充 `DEVELOPER_DIR` 中所选 Xcode 的
-Swift compatibility 搜索路径，覆盖真机和模拟器。依赖修复绝对路径后可移除此兼容配置。
-IPA 旁同时提供 SHA-256 和 `ios-build-v版本号.txt`，记录版本、SDK 与源提交。
-
+IPA 旁同时提供 SHA-256 和 `ios-build-v版本号.txt`，记录版本、SDK、构建宿主架构（`host`）、测试宿主架构（`checks_host`）与源提交。
 推送版本标签会发布安装包和更新清单。需要向 Telegram 频道发送公告和安装包时，
 手动运行 Release 工作流并勾选 `notify_telegram`；该选项默认关闭。
+
+## iOS 打包失败时先看哪一步
+
+- **Native 测试编译报 `Name contains illegal characters`**：先打开日志指向的测试方法，
+  去掉名称里的逗号等 Kotlin/Native 不接受的字符，再用 `checks_only=true` 验证修复。
+  （JVM 允许反引号测试名含逗号，因此 Linux CI 不会拦住这一问题；`v1.4.2-test.1` 首次标签构建即停在这一步。）
+- **打包报 `OutOfMemoryError: Java heap space`**：确认失败任务是否为
+  `:iosapp:linkReleaseFrameworkIosArm64`，并记录实际宿主内存、堆上限和堆栈中的优化阶段。
+  7 GB 的 `macos-15` ARM runner 在 5 GB 堆上限下曾多次于 `DevirtualizationAnalysis` 耗尽内存（如 `v1.4.0`、`v1.4.1`、`v1.4.2-test.1` 的 ARM 重试）；因此 Release 打包默认改由 14 GB 的 `macos-15-intel` 以 `-Xmx9g` 交叉编译，若仍出现 OOM 再检查堆配额或 LTO 阶段。
+
+`1.3.10-test.12` 的 ARM Release 链接曾在 5 GB 堆中耗尽内存（`StaticInitializersOptimization`），`:iosapp` 的 Release framework 已通过 Kotlin/Native 的 `-Xdisable-phases` 暂时跳过
+`RemoveRedundantCallsToStaticInitializersPhase`，保留初始化调用，其余 Release 优化继续执行。
+这可能增加初始化检查的运行开销；待上游约束该分析在完整应用调用图中的内存占用后移除。
+
+关闭 Gradle 构建缓存后仍复现 Swift 库路径错配，说明它来自已发布原生依赖的链接参数。
+`:ui` 与 `:iosapp` 通过 Kotlin/Native 的 `linkerOpts` 补充 `DEVELOPER_DIR` 中所选 Xcode 的
+Swift compatibility 搜索路径，覆盖真机和模拟器。依赖修复绝对路径后可移除此兼容配置。
 
 官方依据：
 
 - Apple：<https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass>
-- Actions runner：<https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md>
+- Actions ARM runner：<https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md>
+- Actions Intel runner：<https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md>
