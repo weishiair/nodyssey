@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "dev",
-  "versionName": "1.4.2-test.1",
-  "tag": "v1.4.2-test.1",
-  "publishedOn": "2026-12-08",
-  "notes": "测试版，由 tag `v1.4.2-test.1` 构建。不是正式版本，可能不稳定。\n\n### **修复**\n\n- 修复长按图标的快捷方式打不开\n\n**Full Changelog**: https://github.com/weishiair/nodyssey/compare/v1.4.1...v1.4.2-test.1",
+  "versionName": "1.4.2-test.2",
+  "tag": "v1.4.2-test.2",
+  "publishedOn": "2026-12-09",
+  "notes": "测试版，由 tag `v1.4.2-test.2` 构建。不是正式版本，可能不稳定。\n\n\n\n**Full Changelog**: https://github.com/weishiair/nodyssey/compare/v1.4.2-test.1...v1.4.2-test.2",
   "apk": {
-    "name": "nodyssey-v1.4.2-test.1.apk",
-    "url": "https://github.com/weishiair/nodyssey/releases/download/v1.4.2-test.1/nodyssey-v1.4.2-test.1.apk",
-    "sizeBytes": 12962850,
-    "sha256": "226fc1eec75ae01a81095abec90a996fca09bb1ff175f481ecb656878d6f8bd5"
+    "name": "nodyssey-v1.4.2-test.2.apk",
+    "url": "https://github.com/weishiair/nodyssey/releases/download/v1.4.2-test.2/nodyssey-v1.4.2-test.2.apk",
+    "sizeBytes": 12979694,
+    "sha256": "cd86f8e5f7fc2fac8a106b1f11430d47a1dc2ff9e1ec282aa74f6768beb58cb4"
   },
-  "releaseUrl": "https://github.com/weishiair/nodyssey/releases/tag/v1.4.2-test.1"
+  "releaseUrl": "https://github.com/weishiair/nodyssey/releases/tag/v1.4.2-test.2"
 }
