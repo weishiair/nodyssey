@@ -193,6 +193,7 @@ import io.github.plaza.designsys.component.PlazaSheetDefaults
 import io.github.plaza.designsys.component.QuotePreview
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberClipboardCopy
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.editor.EditorAction
 import io.github.plaza.designsys.editor.EmojiPanelHandoff
 import io.github.plaza.designsys.editor.InlinePictures
@@ -802,6 +803,7 @@ private fun MessageBubbles(
         LazyColumn(
             state = listState,
             reverseLayout = true,
+            flingBehavior = rememberReadingFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             // Keep the oldest messages clear of the floating title bar.
             contentPadding =

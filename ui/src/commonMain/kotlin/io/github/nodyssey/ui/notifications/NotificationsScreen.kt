@@ -121,6 +121,7 @@ import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.groupedListItemColors
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
@@ -600,6 +601,7 @@ private fun BoxScope.NotificationGroup(
             LazyColumn(
                 // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
                 overscrollEffect = null,
+                flingBehavior = rememberReadingFlingBehavior(),
                 modifier = Modifier.fillMaxSize(),
                 state = notificationListState,
                 contentPadding =

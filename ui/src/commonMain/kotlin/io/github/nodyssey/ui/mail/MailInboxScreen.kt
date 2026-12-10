@@ -132,6 +132,7 @@ import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
@@ -600,6 +601,7 @@ fun MailInboxScreen(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 state = listState,
+                                flingBehavior = rememberReadingFlingBehavior(),
                                 contentPadding = PaddingValues(
                                     start = LayerPageGutter,
                                     end = LayerPageGutter,

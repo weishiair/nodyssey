@@ -180,9 +180,14 @@ class NotificationsScreenTest {
         composeRule.waitForIdle()
         assertTrue("the title should fold away on the way up", rowTop() < expanded)
 
-        // Low on the screen, which for three rows is past the last of them.
+        // Low on the screen, which for three rows is past the last of them, and long enough for the
+        // drag alone to open the whole blank: how far a fling carries it on is the reading lists'
+        // damping, not what this is about.
+        val lastRowBottom = composeRule.onNodeWithText("用户2").fetchSemanticsNode().boundsInRoot.bottom
         composeRule.onRoot().performTouchInput {
-            swipeDown(startY = height * 0.75f, endY = height * 0.95f)
+            val startY = height * 0.55f
+            assertTrue("the pull should start below the last row", startY > lastRowBottom)
+            swipeDown(startY = startY, endY = height * 0.95f)
         }
         composeRule.waitForIdle()
 

@@ -272,6 +272,7 @@ import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.RichTextAppearance
 import io.github.plaza.designsys.theme.FloatingCapsuleShape
@@ -1608,6 +1609,7 @@ private fun ThreadList(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
         overscrollEffect = null,
+        flingBehavior = rememberReadingFlingBehavior(),
         state = listState,
         contentPadding =
         if (original) {
