@@ -70,6 +70,6 @@ class ReadingFlingTest {
     }
 
     private companion object {
-        const val FRICTION = 1.8f
+        const val FRICTION = ReadingFlingFriction.MODERATE
     }
 }

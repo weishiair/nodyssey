@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.settings.ColorSource
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
@@ -53,7 +54,9 @@ import io.github.nodyssey.ui.settings.theme.rememberActiveSeed
 import io.github.nodyssey.ui.settings.theme.toPlaza
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.LocalLinkPrefetcher
+import io.github.plaza.designsys.component.LocalReadingFlingFriction
 import io.github.plaza.designsys.component.PlazaSpinner
+import io.github.plaza.designsys.component.ReadingFlingFriction
 import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.richtext.StickerSizing
@@ -271,6 +274,7 @@ internal fun NodysseyChrome(
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
                 LocalDisplayDensity provides settings.displayDensity,
+                LocalReadingFlingFriction provides settings.scrollDamping.flingFriction(),
                 // 已读标记 rides here for the same reason 表情大小 does: three list surfaces paint a
                 // card and none of them owns the setting, so the answer has to arrive from above or
                 // it would drift between the feed and the search results. Null colour = the theme's.
@@ -311,3 +315,11 @@ internal fun NodysseyChrome(
         }
     }
 }
+
+/** 滚动阻尼's level as a multiple of the platform's fling friction; see [ReadingFlingFriction]. */
+private fun ScrollDamping.flingFriction(): Float =
+    when (this) {
+        ScrollDamping.STANDARD -> ReadingFlingFriction.STANDARD
+        ScrollDamping.MODERATE -> ReadingFlingFriction.MODERATE
+        ScrollDamping.STRONG -> ReadingFlingFriction.STRONG
+    }

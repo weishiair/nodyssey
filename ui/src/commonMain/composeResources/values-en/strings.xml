@@ -1947,6 +1947,11 @@
     <string name="settings_display_density_hint">Compact grouped feed and thread reply lists that fit more on screen</string>
     <string name="settings_display_density_standard">Standard</string>
     <string name="settings_display_density_compact">Compact</string>
+    <string name="settings_scroll_damping">Scroll damping</string>
+    <string name="settings_scroll_damping_hint">How far a list glides after you let go; stronger stops sooner</string>
+    <string name="settings_scroll_damping_standard">Standard</string>
+    <string name="settings_scroll_damping_moderate">Moderate</string>
+    <string name="settings_scroll_damping_strong">Strong</string>
     <string name="settings_post_reply_style">Post reply layout</string>
     <string name="settings_post_reply_style_hint">Choose the layout for reading replies</string>
     <string name="settings_post_reply_style_flat">Full width</string>

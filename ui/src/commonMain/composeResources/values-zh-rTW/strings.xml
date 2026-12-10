@@ -1939,6 +1939,11 @@
     <string name="settings_display_density_hint">首頁與貼文回覆收緊為緊湊分組列表，一屏顯示更多內容</string>
     <string name="settings_display_density_standard">標準</string>
     <string name="settings_display_density_compact">緊湊</string>
+    <string name="settings_scroll_damping">捲動阻尼</string>
+    <string name="settings_scroll_damping_hint">放手後列表慣性滑行的遠近，阻尼越強停得越早</string>
+    <string name="settings_scroll_damping_standard">標準</string>
+    <string name="settings_scroll_damping_moderate">適中</string>
+    <string name="settings_scroll_damping_strong">強</string>
     <string name="settings_post_reply_style">貼文回覆樣式</string>
     <string name="settings_post_reply_style_hint">選擇連續閱讀的排版方式</string>
     <string name="settings_post_reply_style_flat">通欄</string>

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -19,24 +20,42 @@ import kotlin.math.abs
  * The fling for a list that is read through — 首页, a thread, an inbox — rather than one that is
  * operated, like 设置.
  *
- * Where [platformReadingFlingFriction] names a friction, the platform's own spline is kept and only
- * made to decelerate harder: the list leaves the finger at the finger's speed and comes to rest
- * sooner, which is what damping is. Scaling the release speed down instead would shorten the glide
- * as well, but as a visible brake the moment the finger lifts. Everywhere else this is
+ * Where the platform damps reading lists ([readingFlingDampingConfigurable]), the platform's own
+ * spline is kept and only made to decelerate harder, by [LocalReadingFlingFriction]: the list leaves
+ * the finger at the finger's speed and comes to rest sooner, which is what damping is. Scaling the
+ * release speed down instead would shorten the glide as well, but as a visible brake the moment the
+ * finger lifts. Everywhere else — and at [ReadingFlingFriction.STANDARD] — this is
  * [ScrollableDefaults.flingBehavior] untouched, which on iOS is UIKit's deceleration.
  */
 @Composable
 fun rememberReadingFlingBehavior(): FlingBehavior {
-    val friction = platformReadingFlingFriction ?: return ScrollableDefaults.flingBehavior()
+    val friction = LocalReadingFlingFriction.current
+    if (!platformDampsReadingFling || friction <= ReadingFlingFriction.STANDARD) return ScrollableDefaults.flingBehavior()
     val density = LocalDensity.current.density
     return remember(density, friction) { ReadingFlingBehavior(readingFlingDecay(density, friction)) }
 }
 
 /**
- * How many times the platform's own fling friction a reading list decelerates with, or null to leave
- * the platform's fling as it is.
+ * 滚动阻尼's levels, as multiples of the platform's own fling friction.
+ *
+ * Distance and time both go as friction^-0.74, so [MODERATE] ends a fling after about 65% of the
+ * stock glide and [STRONG] after about 52%: a mid-speed flick of 5,000 px/s on a 2.75× screen travels
+ * 549dp over 0.86s at [STANDARD], 356dp over 0.56s at [MODERATE] and 288dp over 0.45s at [STRONG].
  */
-internal expect val platformReadingFlingFriction: Float?
+object ReadingFlingFriction {
+    const val STANDARD = 1f
+    const val MODERATE = 1.8f
+    const val STRONG = 2.4f
+}
+
+/** The reader's 滚动阻尼, provided by the app from its settings. */
+val LocalReadingFlingFriction = staticCompositionLocalOf { ReadingFlingFriction.MODERATE }
+
+/** Whether 滚动阻尼 means anything here — false where the platform's own fling is the one to keep. */
+val readingFlingDampingConfigurable: Boolean
+    get() = platformDampsReadingFling
+
+internal expect val platformDampsReadingFling: Boolean
 
 /**
  * The platform's fling spline at [friction] times the platform's friction.
