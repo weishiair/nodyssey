@@ -13,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -84,14 +85,22 @@ internal class ReadingFlingBehavior(private val decay: DecayAnimationSpec<Float>
         return withContext(UnscaledFling) {
             var velocityLeft = initialVelocity
             var lastValue = 0f
-            AnimationState(initialValue = 0f, initialVelocity = initialVelocity).animateDecay(decay) {
-                val delta = value - lastValue
-                val consumed = scrollBy(delta)
-                lastValue = value
-                velocityLeft = velocity
-                // The list ran out. Stop, and hand the speed that is left to the nested-scroll
-                // parents: the header that folds back down, the refresh behind it.
-                if (abs(delta - consumed) > 0.5f) cancelAnimation()
+            val animation = AnimationState(initialValue = 0f, initialVelocity = initialVelocity)
+            try {
+                animation.animateDecay(decay) {
+                    val delta = value - lastValue
+                    val consumed = scrollBy(delta)
+                    lastValue = value
+                    velocityLeft = velocity
+                    // The list ran out. Stop, and hand the speed that is left to the nested-scroll
+                    // parents: the header that folds back down, the refresh behind it.
+                    if (abs(delta - consumed) > 0.5f) cancelAnimation()
+                }
+            } catch (_: CancellationException) {
+                // What the default fling does too: a list taken away mid-fling still reports the speed
+                // it had, so its parents run their own settle. The job stays cancelled regardless, and
+                // the next suspension point of whoever started the fling sees that.
+                velocityLeft = animation.velocity
             }
             velocityLeft
         }

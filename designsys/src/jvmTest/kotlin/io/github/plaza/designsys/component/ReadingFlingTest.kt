@@ -5,12 +5,15 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.getVelocityFromNanos
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * What a reading list's fling does with the reader's flick, against the platform's own.
@@ -57,6 +60,39 @@ class ReadingFlingTest {
 
         assertEquals(300f, list.scrolled, 0.5f)
         assertTrue(left > 0f && left < release, "left $left")
+    }
+
+    /**
+     * The same hand-off when the list leaves composition mid-fling: the frame clock it was waiting on
+     * goes with it and throws, while the gesture that started the fling is still running. The default
+     * fling reports what speed it had then; one that let the exception through left every parent's
+     * own settle unrun.
+     */
+    @Test
+    fun `a fling whose list goes away midway still reports the speed it had`() = runTest {
+        // Caught by hand: a CancellationException escaping into `runTest` reads as the test being
+        // cancelled rather than failed, and the assertion below would never run.
+        val outcome =
+            runCatching {
+                withContext(VanishingFrameClock(frames = 3)) {
+                    with(ReadingFlingBehavior(readingFlingDecay(density, FRICTION))) {
+                        BoundedScroll(room = Float.MAX_VALUE).performFling(release)
+                    }
+                }
+            }
+        val left = outcome.getOrElse { fail("the fling let ${it::class.simpleName} through") }
+
+        assertTrue(left > 0f && left < release, "left $left")
+    }
+
+    /** Hands out [frames] frames, then fails the way a disposed composition's clock does. */
+    private class VanishingFrameClock(private val frames: Int) : MonotonicFrameClock {
+        private var handedOut = 0
+
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            if (++handedOut > frames) throw CancellationException("composition disposed")
+            return onFrame(handedOut * 16_666_667L)
+        }
     }
 
     private class BoundedScroll(private val room: Float) : ScrollScope {
