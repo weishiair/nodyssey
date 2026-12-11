@@ -7,9 +7,12 @@ import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,11 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -40,16 +40,24 @@ import kotlin.math.abs
  * finger lifts. Everywhere else — and at [ReadingFlingFriction.STANDARD] — this is
  * [ScrollableDefaults.flingBehavior] untouched, which on iOS is UIKit's deceleration.
  *
- * The level and the wheel-or-finger question both come from [ProvideReadingFling] above.
+ * The level and the wheel-or-finger question both come from [ProvideReadingFling] above;
+ * [interactionSource] is the list's own (`LazyListState.interactionSource`,
+ * `ScrollState.interactionSource`), which says when the reader starts dragging it.
  */
 @Composable
-fun rememberReadingFlingBehavior(): FlingBehavior {
+fun rememberReadingFlingBehavior(interactionSource: InteractionSource): FlingBehavior {
     val friction = LocalReadingFlingFriction.current
     val default = ScrollableDefaults.flingBehavior()
     if (!platformDampsReadingFling || friction <= ReadingFlingFriction.STANDARD) return default
+    val input = LocalReadingScrollInput.current
+    if (input != null) {
+        LaunchedEffect(interactionSource, input) {
+            interactionSource.interactions.collect { if (it is DragInteraction.Start) input.fromWheel = false }
+        }
+    }
     val density = LocalDensity.current.density
     val damped = remember(density, friction) { ReadingFlingBehavior(readingFlingDecay(density, friction)) }
-    return if (LocalReadingScrollInput.current?.fromWheel == true) default else damped
+    return if (input?.fromWheel == true) default else damped
 }
 
 /**
@@ -65,14 +73,16 @@ fun rememberReadingFlingBehavior(): FlingBehavior {
  * handed the default itself, and the wheel is skipped as it is at [ReadingFlingFriction.STANDARD].
  *
  * A wheel's scroll is a [PointerEventType.Scroll], which is how foundation recognises one too, and
- * every fling the reader throws by hand ends a drag, which only starts once a pointer has gone down
- * and moved past touch slop. A press alone is not one: a tap on the top bar while the wheel's
- * scroll is still running would otherwise hand that scroll the damped fling just before it ends.
- * Watching for both here, on the Initial pass and consuming nothing, says which of the two came
- * last. Changing hands recomposes whatever asked for the fling, once per switch from wheel to
- * finger or back, which lands a frame or more before either can end. Only this window's pointer
- * events pass through here, so a reading list put in a dialog would go by whatever this window saw
- * last. Drop all of it once foundation makes that interface public.
+ * is watched for here, on the Initial pass and consuming nothing. Every fling the reader throws by
+ * hand ends a drag of a reading list — or of one nested inside it — and the list announces that
+ * drag on its interaction source as a [DragInteraction.Start], which a wheel's scroll never does;
+ * that is what hands the reading lists back their damped fling. Nothing else the reader touches
+ * counts — a tap on the top bar, a swipe along the board strip or between tabs — because the
+ * wheel's scroll can still be running then, and would end on the damped fling. Each switch from
+ * wheel to finger or back recomposes whatever asked for the fling, which lands a frame or more
+ * before either can end. Only this window's pointer events pass through here, so a reading list put
+ * in a dialog would go by whatever wheel this window saw last. Drop all of it once foundation makes
+ * that interface public.
  */
 @Composable
 fun ProvideReadingFling(
@@ -90,25 +100,9 @@ fun ProvideReadingFling(
                 modifier
             } else {
                 modifier.pointerInput(input) {
-                    val downAt = mutableMapOf<PointerId, Offset>()
                     awaitPointerEventScope {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type == PointerEventType.Scroll) input.fromWheel = true
-                            for (change in event.changes) {
-                                when {
-                                    change.changedToDownIgnoreConsumed() -> downAt[change.id] = change.position
-
-                                    !change.pressed -> downAt.remove(change.id)
-
-                                    else -> {
-                                        val from = downAt[change.id] ?: continue
-                                        if ((change.position - from).getDistance() > viewConfiguration.touchSlop) {
-                                            input.fromWheel = false
-                                        }
-                                    }
-                                }
-                            }
+                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Scroll) input.fromWheel = true
                         }
                     }
                 }

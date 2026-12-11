@@ -803,7 +803,7 @@ private fun MessageBubbles(
         LazyColumn(
             state = listState,
             reverseLayout = true,
-            flingBehavior = rememberReadingFlingBehavior(),
+            flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
             modifier = Modifier.fillMaxSize(),
             // Keep the oldest messages clear of the floating title bar.
             contentPadding =

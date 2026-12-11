@@ -601,7 +601,7 @@ private fun BoxScope.NotificationGroup(
             LazyColumn(
                 // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
                 overscrollEffect = null,
-                flingBehavior = rememberReadingFlingBehavior(),
+                flingBehavior = rememberReadingFlingBehavior(notificationListState.interactionSource),
                 modifier = Modifier.fillMaxSize(),
                 state = notificationListState,
                 contentPadding =

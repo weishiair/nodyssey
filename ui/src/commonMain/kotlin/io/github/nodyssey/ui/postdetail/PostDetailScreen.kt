@@ -1609,7 +1609,7 @@ private fun ThreadList(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
         overscrollEffect = null,
-        flingBehavior = rememberReadingFlingBehavior(),
+        flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
         state = listState,
         contentPadding =
         if (original) {

@@ -797,10 +797,12 @@ private fun SearchResults(
                 if (state.userResults.isEmpty()) {
                     Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
                 } else {
+                    val userListState = rememberLazyListState()
                     // One item holding the whole group: see [UserResultGroup] for why one card.
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        flingBehavior = rememberReadingFlingBehavior(),
+                        state = userListState,
+                        flingBehavior = rememberReadingFlingBehavior(userListState.interactionSource),
                         contentPadding = PaddingValues(horizontal = LayerPageGutter, vertical = Spacing.md),
                     ) {
                         item("users") {
@@ -904,7 +906,7 @@ private fun PostResults(
             state = listState,
             // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
             overscrollEffect = null,
-            flingBehavior = rememberReadingFlingBehavior(),
+            flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
             contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {

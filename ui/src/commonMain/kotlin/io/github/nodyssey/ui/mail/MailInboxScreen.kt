@@ -601,7 +601,7 @@ fun MailInboxScreen(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 state = listState,
-                                flingBehavior = rememberReadingFlingBehavior(),
+                                flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
                                 contentPadding = PaddingValues(
                                     start = LayerPageGutter,
                                     end = LayerPageGutter,

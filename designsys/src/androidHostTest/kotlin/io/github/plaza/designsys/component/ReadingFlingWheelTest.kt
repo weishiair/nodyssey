@@ -2,11 +2,15 @@ package io.github.plaza.designsys.component
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
@@ -16,11 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -98,34 +104,42 @@ class ReadingFlingWheelTest {
     }
 
     @Test
-    fun `a tap while the wheel is still turning leaves it a wheel`() {
+    fun `a tap while the wheel is still turning leaves it a wheel`() = assertWheelSurvives { click() }
+
+    @Test
+    fun `a swipe along the board strip while the wheel is still turning leaves it a wheel`() = assertWheelSurvives { swipeLeft() }
+
+    /** A wheel's scroll on the list, and [elsewhere] on the strip above it before that scroll ends. */
+    private fun assertWheelSurvives(elsewhere: TouchInjectionScope.() -> Unit) {
         friction = ReadingFlingFriction.MODERATE
         showList()
         val undamped = travel(::wheel)
         parentHeard.clear()
-        val tapped = travel {
+        val interrupted = travel {
             composeRule.mainClock.autoAdvance = false
             wheel()
             composeRule.mainClock.advanceTimeByFrame()
-            composeRule.onNodeWithTag(BAR).performTouchInput { click() }
+            composeRule.onNodeWithTag(BAR).performTouchInput(elsewhere)
             composeRule.mainClock.autoAdvance = true
         }
         assertEquals("parents told of a fling", emptyList<String>(), parentHeard)
-        assertEquals("the wheel with a tap on the bar", undamped, tapped)
+        assertEquals("the wheel, with the strip touched meanwhile", undamped, interrupted)
     }
 
     private fun showList() = composeRule.setContent {
         ProvideReadingFling(friction) {
             listState = rememberScrollState()
             Column(Modifier.fillMaxSize()) {
-                // Where 首页's top bar is: something to tap that is not the list.
-                Box(Modifier.fillMaxWidth().height(56.dp).testTag(BAR).clickable {})
+                // Where 首页's top bar and board strip are: something to tap or swipe that is not the list.
+                Row(Modifier.fillMaxWidth().height(56.dp).testTag(BAR).horizontalScroll(rememberScrollState())) {
+                    Box(Modifier.width(2_000.dp).fillMaxHeight().clickable {})
+                }
                 Box(Modifier.weight(1f).nestedScroll(parent)) {
                     Box(
                         Modifier
                             .fillMaxSize()
                             .testTag(LIST)
-                            .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
+                            .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior(listState.interactionSource)),
                     ) {
                         Box(Modifier.fillMaxWidth().height(200_000.dp))
                     }

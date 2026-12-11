@@ -1050,7 +1050,7 @@ private fun BoardFeed(
                     // who kept pulling got no refresh until the list had come to rest and they
                     // pulled again.
                     overscrollEffect = null,
-                    flingBehavior = rememberReadingFlingBehavior(),
+                    flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()

@@ -461,7 +461,7 @@ private fun BookmarkList(
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
                 state = listState,
-                flingBehavior = rememberReadingFlingBehavior(),
+                flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
                 // Room under the last row for whichever thing is floating over it. Both are about
                 // the same height, so one number covers the list in either mode.
                 contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = FLOATING_CLEARANCE),

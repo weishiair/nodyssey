@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -311,7 +312,7 @@ fun UserSpaceScreen(
                 .readableWidth(),
         ) {
             val pagerHeight = maxHeight - with(LocalDensity.current) { tabsHeightPx.toDp() }
-            Column(Modifier.fillMaxSize().verticalScroll(outerScroll, flingBehavior = rememberReadingFlingBehavior())) {
+            Column(Modifier.fillMaxSize().verticalScroll(outerScroll, flingBehavior = rememberReadingFlingBehavior(outerScroll.interactionSource))) {
                 Box(Modifier.padding(start = LayerPageGutter, end = LayerPageGutter, bottom = LayerCardGap)) {
                     SpaceHeader(state = state, onMessage = onMessage, onToggleFollow = onToggleFollow)
                 }
@@ -671,9 +672,11 @@ private fun SpaceTabPage(
     val topicItems = if (tab == SpaceTab.TOPICS) topics.collectAsLazyPagingItems() else null
     val commentItems = if (tab == SpaceTab.COMMENTS) comments.collectAsLazyPagingItems() else null
     val collectionItems = if (tab == SpaceTab.COLLECTIONS) collections.collectAsLazyPagingItems() else null
+    val listState = rememberLazyListState()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        flingBehavior = rememberReadingFlingBehavior(),
+        state = listState,
+        flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
         contentPadding =
         PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = LayerCardGap, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(LayerCardGap),
