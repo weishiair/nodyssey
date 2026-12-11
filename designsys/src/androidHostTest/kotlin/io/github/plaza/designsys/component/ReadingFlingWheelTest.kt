@@ -11,12 +11,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -41,6 +44,21 @@ class ReadingFlingWheelTest {
     private lateinit var listState: ScrollState
     private var swipePx = 0f
 
+    /** What the list's nested-scroll parent heard of each fling — where 首页's top bar snaps. */
+    private val parentHeard = mutableListOf<String>()
+    private val parent =
+        object : NestedScrollConnection {
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                parentHeard += "pre-fling"
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                parentHeard += "post-fling"
+                return Velocity.Zero
+            }
+        }
+
     @Test
     fun `a mouse wheel goes as far at every damping level as with none`() {
         showList()
@@ -63,16 +81,31 @@ class ReadingFlingWheelTest {
         assertTrue("same flick after the wheel went $afterWheel against $fresh", abs(afterWheel - fresh) <= 1)
     }
 
+    @Test
+    fun `a mouse wheel leaves the parents no fling to settle on`() {
+        // One level throughout: changing it recomposes the list, and would hand it the right fling
+        // whether or not the wheel did.
+        friction = ReadingFlingFriction.MODERATE
+        showList()
+        travel(::flick)
+        assertEquals("a flick does reach the parent", listOf("pre-fling", "post-fling"), parentHeard)
+        parentHeard.clear()
+        travel(::wheel)
+        assertEquals("the wheel, as under the default fling", emptyList<String>(), parentHeard)
+    }
+
     private fun showList() = composeRule.setContent {
         ProvideReadingFling(friction) {
             listState = rememberScrollState()
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .testTag(LIST)
-                    .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
-            ) {
-                Box(Modifier.fillMaxWidth().height(200_000.dp))
+            Box(Modifier.fillMaxSize().nestedScroll(parent)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(LIST)
+                        .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(200_000.dp))
+                }
             }
         }
     }

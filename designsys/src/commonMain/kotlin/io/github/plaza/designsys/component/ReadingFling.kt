@@ -10,7 +10,10 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -39,10 +42,11 @@ import kotlin.math.abs
 @Composable
 fun rememberReadingFlingBehavior(): FlingBehavior {
     val friction = LocalReadingFlingFriction.current
-    if (!platformDampsReadingFling || friction <= ReadingFlingFriction.STANDARD) return ScrollableDefaults.flingBehavior()
+    val default = ScrollableDefaults.flingBehavior()
+    if (!platformDampsReadingFling || friction <= ReadingFlingFriction.STANDARD) return default
     val density = LocalDensity.current.density
-    val input = LocalReadingScrollInput.current
-    return remember(density, friction, input) { ReadingFlingBehavior(readingFlingDecay(density, friction), input) }
+    val damped = remember(density, friction) { ReadingFlingBehavior(readingFlingDecay(density, friction)) }
+    return if (LocalReadingScrollInput.current?.fromWheel == true) default else damped
 }
 
 /**
@@ -51,12 +55,19 @@ fun rememberReadingFlingBehavior(): FlingBehavior {
  *
  * Compose ends a wheel's scroll with no fling under its own default and with one under every other
  * [FlingBehavior] — a pager has to snap — and tells them apart by an internal interface,
- * `ScrollableDefaultFlingBehavior`, that a fling outside foundation cannot implement. A wheel's
- * scroll is a [PointerEventType.Scroll], which is how foundation recognises one too, and every fling
- * the reader throws by hand starts with a press: watching for both here, on the Initial pass and
- * consuming nothing, tells [ReadingFlingBehavior] which of the two it is ending. Only this window's
- * pointer events pass through here, so a reading list put in a dialog would go by whatever this
- * window saw last. Drop the watching once foundation makes that interface public.
+ * `ScrollableDefaultFlingBehavior`, that a fling outside foundation cannot implement. Nor can a
+ * fling that declines to move stand in for it: by the time one is asked, foundation has offered the
+ * speed to the nested-scroll parents, and it tells them the fling is over afterwards — which is
+ * when 首页's top bar snaps to an end. So while the latest scroll is a wheel's, a reading list is
+ * handed the default itself, and the wheel is skipped as it is at [ReadingFlingFriction.STANDARD].
+ *
+ * A wheel's scroll is a [PointerEventType.Scroll], which is how foundation recognises one too, and
+ * every fling the reader throws by hand starts with a press: watching for both here, on the Initial
+ * pass and consuming nothing, says which of the two came last. Changing hands recomposes whatever
+ * asked for the fling, once per switch from wheel to finger or back, which lands a frame before
+ * either can end. Only this window's pointer events pass through here, so a reading list put in a
+ * dialog would go by whatever this window saw last. Drop all of it once foundation makes that
+ * interface public.
  */
 @Composable
 fun ProvideReadingFling(
@@ -108,7 +119,7 @@ internal val LocalReadingFlingFriction = staticCompositionLocalOf { ReadingFling
 
 /** Whether the reader's latest scroll came from a mouse wheel; kept by [ProvideReadingFling]. */
 internal class ReadingScrollInput {
-    var fromWheel = false
+    var fromWheel by mutableStateOf(false)
 }
 
 internal val LocalReadingScrollInput = staticCompositionLocalOf<ReadingScrollInput?> { null }
@@ -138,14 +149,8 @@ internal fun readingFlingDecay(density: Float, friction: Float): DecayAnimationS
  * `ScrollableDefaults.flingBehavior()` takes no parameters and `DefaultFlingBehavior` is internal.
  * Delete this class, keeping [readingFlingDecay], once either changes.
  */
-internal class ReadingFlingBehavior(
-    private val decay: DecayAnimationSpec<Float>,
-    private val input: ReadingScrollInput? = null,
-) : FlingBehavior {
+internal class ReadingFlingBehavior(private val decay: DecayAnimationSpec<Float>) : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-        // A wheel stops where it was turned to, as under the default fling. Claiming its speed keeps
-        // that from the nested-scroll parents as well, which the default never hands it to either.
-        if (input?.fromWheel == true) return 0f
         if (abs(initialVelocity) <= 1f) return initialVelocity
         // A fling carries on the reader's own motion, so — like the default's — it ignores the
         // animator duration scale that slows or removes the app's animations.
