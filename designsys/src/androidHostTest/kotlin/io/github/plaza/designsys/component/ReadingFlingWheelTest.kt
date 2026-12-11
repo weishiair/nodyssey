@@ -1,7 +1,9 @@
 package io.github.plaza.designsys.component
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
@@ -94,17 +97,38 @@ class ReadingFlingWheelTest {
         assertEquals("the wheel, as under the default fling", emptyList<String>(), parentHeard)
     }
 
+    @Test
+    fun `a tap while the wheel is still turning leaves it a wheel`() {
+        friction = ReadingFlingFriction.MODERATE
+        showList()
+        val undamped = travel(::wheel)
+        parentHeard.clear()
+        val tapped = travel {
+            composeRule.mainClock.autoAdvance = false
+            wheel()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag(BAR).performTouchInput { click() }
+            composeRule.mainClock.autoAdvance = true
+        }
+        assertEquals("parents told of a fling", emptyList<String>(), parentHeard)
+        assertEquals("the wheel with a tap on the bar", undamped, tapped)
+    }
+
     private fun showList() = composeRule.setContent {
         ProvideReadingFling(friction) {
             listState = rememberScrollState()
-            Box(Modifier.fillMaxSize().nestedScroll(parent)) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .testTag(LIST)
-                        .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
-                ) {
-                    Box(Modifier.fillMaxWidth().height(200_000.dp))
+            Column(Modifier.fillMaxSize()) {
+                // Where 首页's top bar is: something to tap that is not the list.
+                Box(Modifier.fillMaxWidth().height(56.dp).testTag(BAR).clickable {})
+                Box(Modifier.weight(1f).nestedScroll(parent)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(LIST)
+                            .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(200_000.dp))
+                    }
                 }
             }
         }
@@ -133,5 +157,6 @@ class ReadingFlingWheelTest {
 
     private companion object {
         const val LIST = "list"
+        const val BAR = "bar"
     }
 }

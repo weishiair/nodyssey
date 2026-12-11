@@ -17,8 +17,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -62,12 +65,14 @@ fun rememberReadingFlingBehavior(): FlingBehavior {
  * handed the default itself, and the wheel is skipped as it is at [ReadingFlingFriction.STANDARD].
  *
  * A wheel's scroll is a [PointerEventType.Scroll], which is how foundation recognises one too, and
- * every fling the reader throws by hand starts with a press: watching for both here, on the Initial
- * pass and consuming nothing, says which of the two came last. Changing hands recomposes whatever
- * asked for the fling, once per switch from wheel to finger or back, which lands a frame before
- * either can end. Only this window's pointer events pass through here, so a reading list put in a
- * dialog would go by whatever this window saw last. Drop all of it once foundation makes that
- * interface public.
+ * every fling the reader throws by hand ends a drag, which only starts once a pointer has gone down
+ * and moved past touch slop. A press alone is not one: a tap on the top bar while the wheel's
+ * scroll is still running would otherwise hand that scroll the damped fling just before it ends.
+ * Watching for both here, on the Initial pass and consuming nothing, says which of the two came
+ * last. Changing hands recomposes whatever asked for the fling, once per switch from wheel to
+ * finger or back, which lands a frame or more before either can end. Only this window's pointer
+ * events pass through here, so a reading list put in a dialog would go by whatever this window saw
+ * last. Drop all of it once foundation makes that interface public.
  */
 @Composable
 fun ProvideReadingFling(
@@ -85,11 +90,24 @@ fun ProvideReadingFling(
                 modifier
             } else {
                 modifier.pointerInput(input) {
+                    val downAt = mutableMapOf<PointerId, Offset>()
                     awaitPointerEventScope {
                         while (true) {
-                            when (awaitPointerEvent(PointerEventPass.Initial).type) {
-                                PointerEventType.Scroll -> input.fromWheel = true
-                                PointerEventType.Press -> input.fromWheel = false
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Scroll) input.fromWheel = true
+                            for (change in event.changes) {
+                                when {
+                                    change.changedToDownIgnoreConsumed() -> downAt[change.id] = change.position
+
+                                    !change.pressed -> downAt.remove(change.id)
+
+                                    else -> {
+                                        val from = downAt[change.id] ?: continue
+                                        if ((change.position - from).getDistance() > viewConfiguration.touchSlop) {
+                                            input.fromWheel = false
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
