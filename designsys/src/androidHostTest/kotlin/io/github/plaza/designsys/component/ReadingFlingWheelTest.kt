@@ -1,0 +1,104 @@
+package io.github.plaza.designsys.component
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.math.abs
+
+/**
+ * 滚动阻尼 is a touch fling's: Compose gives a mouse wheel no fling at all under its default, and a
+ * damped level must not hand one back.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w360dp-h800dp")
+class ReadingFlingWheelTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private var friction by mutableFloatStateOf(ReadingFlingFriction.STANDARD)
+    private lateinit var listState: ScrollState
+    private var swipePx = 0f
+
+    @Test
+    fun `a mouse wheel goes as far at every damping level as with none`() {
+        showList()
+        val undamped = travel(::wheel)
+        assertTrue("the wheel should scroll at all, went $undamped", undamped > 0)
+        for (level in listOf(ReadingFlingFriction.MODERATE, ReadingFlingFriction.STRONG)) {
+            composeRule.runOnIdle { friction = level }
+            assertEquals("wheel at friction $level", undamped, travel(::wheel))
+        }
+    }
+
+    @Test
+    fun `a flick after the wheel still glides`() {
+        friction = ReadingFlingFriction.MODERATE
+        showList()
+        val fresh = travel(::flick)
+        assertTrue("a flick should glide past its own ${swipePx}px, went $fresh", fresh > swipePx * 1.5f)
+        travel(::wheel)
+        val afterWheel = travel(::flick)
+        assertTrue("same flick after the wheel went $afterWheel against $fresh", abs(afterWheel - fresh) <= 1)
+    }
+
+    private fun showList() = composeRule.setContent {
+        ProvideReadingFling(friction) {
+            listState = rememberScrollState()
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .testTag(LIST)
+                    .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
+            ) {
+                Box(Modifier.fillMaxWidth().height(200_000.dp))
+            }
+        }
+    }
+
+    /** How far the list moves for [gesture], once everything it set going has come to rest. */
+    private fun travel(gesture: () -> Unit): Int {
+        val before = composeRule.runOnIdle { listState.value }
+        gesture()
+        return composeRule.runOnIdle { listState.value } - before
+    }
+
+    private fun wheel() {
+        composeRule.onNodeWithTag(LIST).performMouseInput {
+            moveTo(center)
+            scroll(3f)
+        }
+    }
+
+    private fun flick() {
+        composeRule.onNodeWithTag(LIST).performTouchInput {
+            swipePx = bottom * 0.3f
+            swipeUp(startY = bottom * 0.8f, endY = bottom * 0.5f, durationMillis = 150)
+        }
+    }
+
+    private companion object {
+        const val LIST = "list"
+    }
+}

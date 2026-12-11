@@ -54,8 +54,8 @@ import io.github.nodyssey.ui.settings.theme.rememberActiveSeed
 import io.github.nodyssey.ui.settings.theme.toPlaza
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.LocalLinkPrefetcher
-import io.github.plaza.designsys.component.LocalReadingFlingFriction
 import io.github.plaza.designsys.component.PlazaSpinner
+import io.github.plaza.designsys.component.ProvideReadingFling
 import io.github.plaza.designsys.component.ReadingFlingFriction
 import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
@@ -274,7 +274,6 @@ internal fun NodysseyChrome(
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
                 LocalDisplayDensity provides settings.displayDensity,
-                LocalReadingFlingFriction provides settings.scrollDamping.flingFriction(),
                 // 已读标记 rides here for the same reason 表情大小 does: three list surfaces paint a
                 // card and none of them owns the setting, so the answer has to arrive from above or
                 // it would drift between the feed and the search results. Null colour = the theme's.
@@ -307,7 +306,9 @@ internal fun NodysseyChrome(
                         // A post body turns up on six screens, and a selection in any of them should go
                         // when the reader taps somewhere else — not only somewhere inside that body.
                         DismissTextSelectionOnTap {
-                            content(storedSettings)
+                            ProvideReadingFling(settings.scrollDamping.flingFriction()) {
+                                content(storedSettings)
+                            }
                         }
                     }
                 }
