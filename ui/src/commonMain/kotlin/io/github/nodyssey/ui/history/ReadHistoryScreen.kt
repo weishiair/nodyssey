@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
@@ -223,12 +222,10 @@ fun ReadHistoryScreen(
 
                 else -> {
                     val sections = remember(state.entries, nowMillis) { historySections(state.entries, nowMillis) }
-                    val listState = rememberLazyListState()
                     // Board 8f: one white card per day, spread over the items — see [groupSlice].
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        state = listState,
-                        flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
+                        flingBehavior = rememberReadingFlingBehavior(),
                         contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = Spacing.xxl),
                     ) {
                         sections.forEach { section ->

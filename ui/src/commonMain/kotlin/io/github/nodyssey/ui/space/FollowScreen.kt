@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -181,13 +180,8 @@ private fun FollowPage(
 
         list.items.isEmpty() -> FollowEmptyState(tab)
 
-        else -> {
-            val listState = rememberLazyListState()
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
-            ) {
+        else ->
+            LazyColumn(Modifier.fillMaxSize(), flingBehavior = rememberReadingFlingBehavior()) {
                 items(count = list.items.size, key = { list.items[it].uid }) { index ->
                     val user = list.items[index]
                     FollowRow(
@@ -216,7 +210,6 @@ private fun FollowPage(
                     )
                 }
             }
-        }
     }
 }
 

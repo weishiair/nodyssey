@@ -48,9 +48,7 @@ class NativeSheetLocalsTest {
             "LocalLiquidGlassTabAccentColor" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalLiquidGlassTabScale" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalRichLinkLongClick" to "set by each RichContent around its own text",
-            // 滚动阻尼: read only where the platform damps reading flings, and iOS keeps UIKit's.
-            "LocalReadingFlingFriction" to "read only where the platform damps reading flings, which iOS does not",
-            "LocalReadingScrollInput" to "read only where the platform damps reading flings, which iOS does not",
+            "LocalReadingFlingBehavior" to "only provided for Android; iOS keeps the default fling",
         )
 
     @Test

@@ -51,6 +51,7 @@ class ReadingFlingWheelTest {
 
     private var friction by mutableFloatStateOf(ReadingFlingFriction.STANDARD)
     private lateinit var listState: ScrollState
+    private lateinit var otherListState: ScrollState
     private var swipePx = 0f
 
     /** What the list's nested-scroll parent heard of each fling — where 首页's top bar snaps. */
@@ -80,6 +81,18 @@ class ReadingFlingWheelTest {
     }
 
     @Test
+    fun `the same touch flick travels less at each stronger damping level`() {
+        showList()
+        val standard = travel(::flick)
+        composeRule.runOnIdle { friction = ReadingFlingFriction.MODERATE }
+        val moderate = travel(::flick)
+        composeRule.runOnIdle { friction = ReadingFlingFriction.STRONG }
+        val strong = travel(::flick)
+
+        assertTrue("standard $standard, moderate $moderate, strong $strong", standard > moderate && moderate > strong)
+    }
+
+    @Test
     fun `a flick after the wheel still glides`() {
         friction = ReadingFlingFriction.MODERATE
         showList()
@@ -92,8 +105,6 @@ class ReadingFlingWheelTest {
 
     @Test
     fun `a mouse wheel leaves the parents no fling to settle on`() {
-        // One level throughout: changing it recomposes the list, and would hand it the right fling
-        // whether or not the wheel did.
         friction = ReadingFlingFriction.MODERATE
         showList()
         travel(::flick)
@@ -109,8 +120,13 @@ class ReadingFlingWheelTest {
     @Test
     fun `a swipe along the board strip while the wheel is still turning leaves it a wheel`() = assertWheelSurvives { swipeLeft() }
 
-    /** A wheel's scroll on the list, and [elsewhere] on the strip above it before that scroll ends. */
-    private fun assertWheelSurvives(elsewhere: TouchInjectionScope.() -> Unit) {
+    @Test
+    fun `dragging a second reading pane does not change the first pane's wheel scroll`() {
+        assertWheelSurvives(OTHER_LIST) { swipeUp(durationMillis = 40) }
+        assertTrue("the second list should have moved", composeRule.runOnIdle { otherListState.value > 0 })
+    }
+
+    private fun assertWheelSurvives(target: String = BAR, elsewhere: TouchInjectionScope.() -> Unit) {
         friction = ReadingFlingFriction.MODERATE
         showList()
         val undamped = travel(::wheel)
@@ -119,27 +135,39 @@ class ReadingFlingWheelTest {
             composeRule.mainClock.autoAdvance = false
             wheel()
             composeRule.mainClock.advanceTimeByFrame()
-            composeRule.onNodeWithTag(BAR).performTouchInput(elsewhere)
+            composeRule.onNodeWithTag(target).performTouchInput(elsewhere)
             composeRule.mainClock.autoAdvance = true
         }
         assertEquals("parents told of a fling", emptyList<String>(), parentHeard)
-        assertEquals("the wheel, with the strip touched meanwhile", undamped, interrupted)
+        assertEquals("travel of the interrupted wheel scroll", undamped, interrupted)
     }
 
     private fun showList() = composeRule.setContent {
         ProvideReadingFling(friction) {
             listState = rememberScrollState()
+            otherListState = rememberScrollState()
             Column(Modifier.fillMaxSize()) {
                 // Where 首页's top bar and board strip are: something to tap or swipe that is not the list.
                 Row(Modifier.fillMaxWidth().height(56.dp).testTag(BAR).horizontalScroll(rememberScrollState())) {
                     Box(Modifier.width(2_000.dp).fillMaxHeight().clickable {})
                 }
-                Box(Modifier.weight(1f).nestedScroll(parent)) {
+                Row(Modifier.weight(1f)) {
                     Box(
                         Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .nestedScroll(parent)
                             .testTag(LIST)
-                            .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior(listState.interactionSource)),
+                            .verticalScroll(listState, flingBehavior = rememberReadingFlingBehavior()),
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(200_000.dp))
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag(OTHER_LIST)
+                            .verticalScroll(otherListState, flingBehavior = rememberReadingFlingBehavior()),
                     ) {
                         Box(Modifier.fillMaxWidth().height(200_000.dp))
                     }
@@ -171,6 +199,7 @@ class ReadingFlingWheelTest {
 
     private companion object {
         const val LIST = "list"
+        const val OTHER_LIST = "other-list"
         const val BAR = "bar"
     }
 }

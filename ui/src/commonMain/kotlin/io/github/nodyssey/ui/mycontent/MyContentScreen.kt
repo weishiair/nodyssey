@@ -252,7 +252,7 @@ private fun <T : Any> MyContentList(
     // is its own `LayerCard`, so the list is spaced rather than ruled.
     LazyColumn(
         state = listState,
-        flingBehavior = rememberReadingFlingBehavior(listState.interactionSource),
+        flingBehavior = rememberReadingFlingBehavior(),
         contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(LayerCardGap),
     ) {
