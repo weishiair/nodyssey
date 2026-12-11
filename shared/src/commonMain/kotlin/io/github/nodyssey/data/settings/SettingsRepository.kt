@@ -123,6 +123,9 @@ class SettingsRepository(
                 displayDensity = preferences[KEY_DISPLAY_DENSITY]
                     ?.let { runCatching { DisplayDensity.valueOf(it) }.getOrNull() }
                     ?: DisplayDensity.STANDARD,
+                scrollDamping = preferences[KEY_SCROLL_DAMPING]
+                    ?.let { runCatching { ScrollDamping.valueOf(it) }.getOrNull() }
+                    ?: ScrollDamping.MODERATE,
                 stickerUniformSize = preferences[KEY_STICKER_UNIFORM_SIZE] ?: true,
                 stickerSize = (preferences[KEY_STICKER_SIZE] ?: DEFAULT_STICKER_SIZE_SP)
                     .coerceIn(MIN_STICKER_SIZE_SP, MAX_STICKER_SIZE_SP),
@@ -314,6 +317,9 @@ class SettingsRepository(
 
     /** 界面密度; see [UserSettings.displayDensity] for standard vs compact cards and floor spacing. */
     suspend fun setDisplayDensity(density: DisplayDensity) = edit { it[KEY_DISPLAY_DENSITY] = density.name }
+
+    /** 滚动阻尼; see [UserSettings.scrollDamping]. */
+    suspend fun setScrollDamping(damping: ScrollDamping) = edit { it[KEY_SCROLL_DAMPING] = damping.name }
 
     /**
      * 表情统一缩限. On — the default, and what every build before this one did — every inline sticker
@@ -776,6 +782,7 @@ class SettingsRepository(
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
         private val KEY_PAD_LAYOUT_MODE = stringPreferencesKey("pad_layout_mode")
         private val KEY_DISPLAY_DENSITY = stringPreferencesKey("display_density")
+        private val KEY_SCROLL_DAMPING = stringPreferencesKey("scroll_damping")
 
         /** Zero releases the window's refresh-rate preference to the OS. */
         val DISPLAY_REFRESH_RATE_CHOICES = listOf(0, 60, 90, 120, 144, 165)
@@ -1038,6 +1045,11 @@ data class UserSettings(
      */
     val displayDensity: DisplayDensity = DisplayDensity.STANDARD,
     /**
+     * 滚动阻尼 — how hard a reading list's fling decelerates on Android, where Compose's own glide
+     * misses the damping the ROM gives the system's lists. iOS keeps UIKit's and does not offer it.
+     */
+    val scrollDamping: ScrollDamping = ScrollDamping.MODERATE,
+    /**
      * 表情统一缩限. True — the default — draws every inline sticker in the same [stickerSize] square,
      * which at its smallest is the 20sp box that keeps a sticker inside a line of body text. False
      * draws each sticker at its own natural size, capped the way the site caps it.
@@ -1213,6 +1225,12 @@ enum class PadLayoutMode { SPLIT, SINGLE }
  * threads without altering body text size or line height.
  */
 enum class DisplayDensity { STANDARD, COMPACT }
+
+/**
+ * 滚动阻尼's levels. Stored by name on disk, so a constant may be added but never renamed.
+ * [STANDARD] is Compose's own fling; [MODERATE] is the default.
+ */
+enum class ScrollDamping { STANDARD, MODERATE, STRONG }
 
 /**
  * How a thread's replies are drawn — see `PostDetailScreen`.

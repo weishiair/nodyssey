@@ -2240,6 +2240,11 @@
     <string name="settings_display_density_hint">首页与帖子回复收紧为紧凑分组列表，一屏展示更多内容</string>
     <string name="settings_display_density_standard">标准</string>
     <string name="settings_display_density_compact">紧凑</string>
+    <string name="settings_scroll_damping">滚动阻尼</string>
+    <string name="settings_scroll_damping_hint">松手后列表惯性滑行的远近，阻尼越强停得越早</string>
+    <string name="settings_scroll_damping_standard">标准</string>
+    <string name="settings_scroll_damping_moderate">适中</string>
+    <string name="settings_scroll_damping_strong">强</string>
     <string name="settings_post_reply_style">帖子回复样式</string>
     <string name="settings_post_reply_style_hint">选择连续阅读的排版方式</string>
     <string name="settings_post_reply_style_flat">通栏</string>

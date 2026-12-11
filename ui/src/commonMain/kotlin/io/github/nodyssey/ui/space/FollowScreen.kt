@@ -50,6 +50,7 @@ import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
@@ -180,7 +181,7 @@ private fun FollowPage(
         list.items.isEmpty() -> FollowEmptyState(tab)
 
         else ->
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), flingBehavior = rememberReadingFlingBehavior()) {
                 items(count = list.items.size, key = { list.items[it].uid }) { index ->
                     val user = list.items[index]
                     FollowRow(

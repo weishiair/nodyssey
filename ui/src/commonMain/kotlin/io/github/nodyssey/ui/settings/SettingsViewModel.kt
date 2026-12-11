@@ -29,6 +29,7 @@ import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
@@ -219,6 +220,10 @@ class SettingsViewModel(
 
     fun setDisplayDensity(value: DisplayDensity) {
         viewModelScope.launch { settings.setDisplayDensity(value) }
+    }
+
+    fun setScrollDamping(value: ScrollDamping) {
+        viewModelScope.launch { settings.setScrollDamping(value) }
     }
 
     fun setFontScale(value: Float) {

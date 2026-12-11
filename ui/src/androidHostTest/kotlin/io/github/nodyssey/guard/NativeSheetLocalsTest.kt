@@ -48,6 +48,7 @@ class NativeSheetLocalsTest {
             "LocalLiquidGlassTabAccentColor" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalLiquidGlassTabScale" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalRichLinkLongClick" to "set by each RichContent around its own text",
+            "LocalReadingFlingBehavior" to "only provided for Android; iOS keeps the default fling",
         )
 
     @Test

@@ -77,6 +77,7 @@ import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.groupedListItemColors
 import io.github.plaza.designsys.component.listAvatarSize
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
@@ -134,6 +135,7 @@ internal fun ConversationList(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
+                flingBehavior = rememberReadingFlingBehavior(),
                 contentPadding =
                 PaddingValues(
                     start = LayerPageGutter,

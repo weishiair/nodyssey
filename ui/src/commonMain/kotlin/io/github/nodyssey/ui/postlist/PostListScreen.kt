@@ -199,6 +199,7 @@ import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -1049,6 +1050,7 @@ private fun BoardFeed(
                     // who kept pulling got no refresh until the list had come to rest and they
                     // pulled again.
                     overscrollEffect = null,
+                    flingBehavior = rememberReadingFlingBehavior(),
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()

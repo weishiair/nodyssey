@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.settings.ColorSource
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
@@ -54,6 +55,8 @@ import io.github.nodyssey.ui.settings.theme.toPlaza
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.LocalLinkPrefetcher
 import io.github.plaza.designsys.component.PlazaSpinner
+import io.github.plaza.designsys.component.ProvideReadingFling
+import io.github.plaza.designsys.component.ReadingFlingFriction
 import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.richtext.StickerSizing
@@ -303,7 +306,9 @@ internal fun NodysseyChrome(
                         // A post body turns up on six screens, and a selection in any of them should go
                         // when the reader taps somewhere else — not only somewhere inside that body.
                         DismissTextSelectionOnTap {
-                            content(storedSettings)
+                            ProvideReadingFling(settings.scrollDamping.flingFriction()) {
+                                content(storedSettings)
+                            }
                         }
                     }
                 }
@@ -311,3 +316,11 @@ internal fun NodysseyChrome(
         }
     }
 }
+
+/** 滚动阻尼's level as a multiple of the platform's fling friction; see [ReadingFlingFriction]. */
+private fun ScrollDamping.flingFriction(): Float =
+    when (this) {
+        ScrollDamping.STANDARD -> ReadingFlingFriction.STANDARD
+        ScrollDamping.MODERATE -> ReadingFlingFriction.MODERATE
+        ScrollDamping.STRONG -> ReadingFlingFriction.STRONG
+    }

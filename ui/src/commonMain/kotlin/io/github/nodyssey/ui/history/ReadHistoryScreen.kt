@@ -100,6 +100,7 @@ import io.github.plaza.designsys.component.ThreadRowTitle
 import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
@@ -224,6 +225,7 @@ fun ReadHistoryScreen(
                     // Board 8f: one white card per day, spread over the items — see [groupSlice].
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberReadingFlingBehavior(),
                         contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = Spacing.xxl),
                     ) {
                         sections.forEach { section ->
