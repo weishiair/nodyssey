@@ -754,7 +754,10 @@ fun PostDetailScreen(
             state.isPrepending ||
             state.isRefreshing ||
             state.isRefreshingTail
-    val lastFloor = state.readerLastFloor()
+    val loadedFloor = remember(state.comments, state.commentPages, state.commentSourcePages, state.firstLoadedPage) {
+        state.lastLoadedFloor()
+    }
+    val lastFloor = state.readerLastFloor(loadedFloor)
     val readingItemKeys = remember(state.comments, state.commentPages, state.commentSourcePages, state.firstLoadedPage, state.isAppending, state.showReadingEnd) {
         buildList<Any> {
             add("body")

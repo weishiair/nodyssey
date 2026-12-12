@@ -49,7 +49,7 @@ internal open class NoOpPostRepository : PostRepository {
 
     override suspend fun refreshThread(postId: Long, page: Int) = Unit
 
-    override suspend fun extendThread(postId: Long, page: Int) = Unit
+    override suspend fun extendThread(postId: Long, page: Int): Int = page
 
     override suspend fun isThreadFresh(postId: Long): Boolean = false
 

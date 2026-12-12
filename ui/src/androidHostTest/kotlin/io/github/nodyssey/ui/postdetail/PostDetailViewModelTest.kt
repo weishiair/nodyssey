@@ -19,8 +19,11 @@ import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
+import io.github.nodyssey.model.ThreadSnapshot
 import io.github.plaza.core.AppClock
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.CompletableDeferred
@@ -28,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -52,6 +56,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class PostDetailViewModelTest {
     private val dispatcher = StandardTestDispatcher()
+    private val dispatchers = AppDispatchers(default = dispatcher)
     private val remote = FakePostRemoteDataSource()
     private val clock = MutableClock()
     private lateinit var database: NodeSeekDatabase
@@ -131,7 +136,7 @@ class PostDetailViewModelTest {
         val heldRepository = object : PostRepository by repository {
             override suspend fun threadReplyCount(postId: Long): Int? = count.await()
         }
-        val vm = PostDetailViewModel(42, heldRepository, session)
+        val vm = PostDetailViewModel(42, heldRepository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         vm.loadReplyCount()
         runCurrent()
@@ -321,6 +326,45 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `author scan stays in progress until the last replies reach the reader`() = runTest(dispatcher) {
+        givenAuthorReplies()
+        val publish = CompletableDeferred<Unit>()
+        val held = withScreenFilter { snapshot ->
+            if (snapshot?.lastLoadedPage == 3) publish.await()
+            true
+        }
+        val vm = PostDetailViewModel(42, held, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        assertEquals(1..3, repository.cachedPages(42))
+        assertTrue(vm.uiState.value.isScanningAuthor)
+        publish.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertFalse(vm.uiState.value.isScanningAuthor)
+    }
+
+    @Test
+    fun `refreshing the author filter discovers a new page beyond the cached window`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, totalPages = 1) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        givenAuthorReplies()
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1, 1, 2, 3), remote.detailRequests.map { it.second })
+        assertEquals(3, vm.uiState.value.authorScanChecked)
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertEquals(3, vm.uiState.value.commentSourcePages.last())
+    }
+
+    @Test
     fun `leaving author filter restores the unfiltered floor and does not record filtered page numbers`() = runTest(dispatcher) {
         givenAuthorReplies()
         val positions = FakeReadingPositions()
@@ -427,6 +471,18 @@ class PostDetailViewModelTest {
         assertEquals(10, vm.uiState.value.comments.size)
     }
 
+    // Hold or coalesce emissions on the screen observer without delaying independent Room reads.
+    private fun withScreenFilter(publish: suspend (ThreadSnapshot?) -> Boolean) = object : PostRepository by repository {
+        private var observing = false
+
+        override fun thread(postId: Long): Flow<ThreadSnapshot?> {
+            val snapshots = repository.thread(postId)
+            if (observing) return snapshots
+            observing = true
+            return snapshots.filter(publish)
+        }
+    }
+
     private fun viewModel(
         postId: Long = 42,
         initialFloor: String? = null,
@@ -449,6 +505,7 @@ class PostDetailViewModelTest {
         profiles = profiles,
         clock = clock,
         settings = settings,
+        dispatchers = dispatchers,
     )
 
     /**
@@ -790,6 +847,26 @@ class PostDetailViewModelTest {
                 comments = detail.comments.mapIndexed { index, comment -> comment.copy(floor = "#${index + 1}") },
             )
         }
+
+    @Test
+    fun `a jump still lands when Room coalesces the refreshed reply with a reaction`() = runTest(dispatcher) {
+        remote.detailResult = { _, _ -> detailWithFloors(1) }
+        val refreshed = detailWithFloors(2)
+        val coalesced = withScreenFilter { it?.comments != refreshed.comments }
+        val vm = PostDetailViewModel(42, coalesced, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> refreshed }
+        vm.showPublishedReply(2)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingScroll)
+        assertEquals("#1", vm.uiState.value.comments.last().floor)
+
+        database.postDetailDao().updateReactions(42, refreshed.comments.last().commentId!!) { PostReactions(likeCount = 1) }
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.comments.last().reactions?.likeCount)
+        assertEquals(PendingScroll(1, "#2"), vm.uiState.value.pendingScroll)
+    }
 
     @Test
     fun `a notification refetches a fresh cached page when its new reply is missing`() = runTest(dispatcher) {
@@ -1534,7 +1611,7 @@ class PostDetailViewModelTest {
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val reactions = GatedReactionRepository(repository, gate)
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1559,7 +1636,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "鸡腿不足"),
                 )
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1580,7 +1657,7 @@ class PostDetailViewModelTest {
     fun `toggling does nothing while the collection state is unknown`() =
         runTest(dispatcher) {
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
             assertNull(vm.uiState.value.collected)
 
@@ -1597,7 +1674,7 @@ class PostDetailViewModelTest {
                 FakePostRemoteDataSource.detail(postId, page, collected = true, collectionCount = 7)
             }
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1615,7 +1692,7 @@ class PostDetailViewModelTest {
             }
             val gate = CompletableDeferred<Unit>()
             val collecting = CollectingRepository(repository, gate = gate)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1642,7 +1719,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "收藏夹已满"),
                 )
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
