@@ -34,9 +34,8 @@ import okio.IOException
 /**
  * The single source of truth for user settings.
  *
- * Everything that reads a setting collects [settings]; nothing keeps its own copy. That rule is the
- * whole point — settings duplicated into a ViewModel field or an `object` cache is how a settings
- * screen and the rest of the app drift apart.
+ * Both [settings] and individual preferences read the same DataStore. Keeping a separate copy in
+ * a ViewModel or an `object` cache lets the settings screen and the rest of the app drift apart.
  *
  * @param devChannelDefault what 接收 dev 版更新 reads as before anyone touches the switch. Wired to
  * "this build is itself a test build" rather than to a constant: a phone running `1.2.9-dev.3` that
@@ -70,9 +69,14 @@ class SettingsRepository(
     /** 表情管理's settings — CDN choice, group order — kept in this same store; see [StickerSettingsStore]. */
     val stickerSettings: StickerSettingsStore = StickerSettingsStore(dataStore)
 
-    val settings: Flow<UserSettings> = dataStore.data
+    private val preferenceData = dataStore.data
         // A corrupt or unreadable store must not take the app down; fall back to defaults.
         .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
+
+    /** Coil checks each request, including cache hits. Avoid decoding themes and search history. */
+    val imagesOnWifiOnly: Flow<Boolean> = preferenceData.map(::readImagesOnWifiOnly)
+
+    val settings: Flow<UserSettings> = preferenceData
         .map { preferences ->
             UserSettings(
                 themeMode = preferences[KEY_THEME_MODE]
@@ -132,7 +136,7 @@ class SettingsRepository(
                 showSearchAvatar = preferences[KEY_SEARCH_AVATAR] ?: true,
                 searchAvatarSize = (preferences[KEY_SEARCH_AVATAR_DP] ?: DEFAULT_SEARCH_AVATAR_DP)
                     .coerceIn(MIN_SEARCH_AVATAR_DP, MAX_SEARCH_AVATAR_DP),
-                imagesOnWifiOnly = preferences[KEY_IMAGES_WIFI_ONLY] ?: false,
+                imagesOnWifiOnly = readImagesOnWifiOnly(preferences),
                 reportFormat = preferences[KEY_REPORT_FORMAT]
                     ?.let { runCatching { ReportFormat.valueOf(it) }.getOrNull() }
                     ?: ReportFormat.SOURCE,
@@ -667,11 +671,9 @@ class SettingsRepository(
     override suspend fun setPostponedUpdateVersion(versionName: String) =
         edit { it[KEY_UPDATE_POSTPONED] = versionName }
 
-    /** One snapshot of the store, with the same IOException fallback [settings] has. */
-    private suspend fun preferences(): Preferences =
-        dataStore.data
-            .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
-            .first()
+    private suspend fun preferences(): Preferences = preferenceData.first()
+
+    private fun readImagesOnWifiOnly(preferences: Preferences): Boolean = preferences[KEY_IMAGES_WIFI_ONLY] ?: false
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit(block)

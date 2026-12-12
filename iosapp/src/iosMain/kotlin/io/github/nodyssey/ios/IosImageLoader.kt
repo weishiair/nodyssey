@@ -11,6 +11,7 @@ import coil3.network.NetworkResponse
 import coil3.network.NetworkResponseBody
 import coil3.network.cachecontrol.CacheControlCacheStrategy
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.AppleEchResponse
 import io.github.plaza.designsys.image.ImageNetworkPolicyInterceptor
 import io.github.plaza.designsys.image.LongLivedImageCacheStrategy
@@ -37,6 +38,7 @@ import okio.Path.Companion.toPath
 @OptIn(coil3.annotation.ExperimentalCoilApi::class)
 internal fun nodysseyImageLoader(
     context: PlatformContext,
+    dispatchers: AppDispatchers,
     offlineFiles: IosOfflineFileStore,
     imagesOnWifiOnly: Flow<Boolean>,
     scope: CoroutineScope,
@@ -44,6 +46,8 @@ internal fun nodysseyImageLoader(
 ): ImageLoader =
     ImageLoader
         .Builder(context)
+        // Offline file lookups run before Coil checks memory, even for a cached avatar.
+        .interceptorCoroutineContext(dispatchers.io)
         .components {
             add(StoredImageInterceptor(offlineFiles::pathOf))
             add(ImageNetworkPolicyInterceptor(imagesOnWifiOnly, IosImageNetworkMonitor()::hasUnmeteredNetwork))
