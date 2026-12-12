@@ -16,7 +16,7 @@ import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadHistoryRow
 import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.ReadingPositionEntity
-import io.github.nodyssey.data.local.toSnapshot
+import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toSummary
 import io.github.nodyssey.data.local.writeTransaction
 import io.github.nodyssey.data.settings.SettingsRepository
@@ -553,7 +553,10 @@ class OfflineFirstPostRepository(
     }
 
     override fun thread(postId: Long): Flow<ThreadSnapshot?> =
-        database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }.keepingUnchangedFloors()
+        flow {
+            val decoder = ThreadSnapshotDecoder()
+            database.postDetailDao().observeThread(postId).collect { emit(decoder.decode(it)) }
+        }
 
     override suspend fun threadReplyCount(postId: Long): Int? {
         val thread = thread(postId).first() ?: return null
@@ -944,39 +947,6 @@ private fun FeedPostRow.toFeedPost(): FeedPost {
         // coerceAtLeast because a deleted comment can push the current count below the seen one.
         newCommentCount = if (seen == null) 0 else ((post.commentCount ?: 0) - seen).coerceAtLeast(0),
         page = feedPage,
-    )
-}
-
-/**
- * Hands each emission back with the floors that did not change as the objects the last one held.
- *
- * Room answers any write to a thread — a page appended, one reaction landed — by decoding the whole
- * thread again, so every floor arrives as a new object when only one of them changed. The screen
- * compares floors by instance, and a new instance of an unchanged floor redraws it all the same.
- * Comparing by value in the UI instead is what Compose advises against for a model carrying a tree
- * this size, which is why the instances are kept here, once per emission, rather than compared on
- * every recomposition there.
- *
- * Matched by comment id and kept only when equal, so an edited floor or a new tally always arrives
- * as the new value. A floor with no id is never matched; it is simply taken as it came.
- */
-private fun Flow<ThreadSnapshot?>.keepingUnchangedFloors(): Flow<ThreadSnapshot?> =
-    flow {
-        var previous: ThreadSnapshot? = null
-        collect { snapshot ->
-            val kept = previous?.let { earlier -> snapshot?.keepingFloorsOf(earlier) } ?: snapshot
-            previous = kept
-            emit(kept)
-        }
-    }
-
-private fun ThreadSnapshot.keepingFloorsOf(earlier: ThreadSnapshot): ThreadSnapshot {
-    // Grouped rather than one per id: a featured reply is sent twice, on page 1 and at its own
-    // floor, and the two copies need not be equal — keeping one per id would leave the other new.
-    val byId = earlier.comments.filter { it.commentId != null }.groupBy { it.commentId }
-    return copy(
-        body = earlier.body?.takeIf { it == body } ?: body,
-        comments = comments.map { floor -> byId[floor.commentId]?.firstOrNull { it == floor } ?: floor },
     )
 }
 
