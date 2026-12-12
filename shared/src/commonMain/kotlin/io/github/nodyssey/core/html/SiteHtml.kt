@@ -13,7 +13,7 @@ import io.github.nodyssey.core.NodeSeekSite
  */
 internal object SiteHtml {
 
-    fun parse(html: String): Document = Ksoup.parse(html, NodeSeekSite.BASE_URL).also(::restoreEmails)
+    fun parse(html: String): Document = Ksoup.parse(html, NodeSeekSite.BASE_URL).also { restoreEmails(it, html) }
 
     /**
      * Cloudflare's Email Address Obfuscation, undone.
@@ -32,17 +32,19 @@ internal object SiteHtml {
      * author wrote as a link carries both, and ends up as text either way — the placeholder is what
      * the anchor says, and an anchor reading `[email protected]` is worth less than the address.
      */
-    private fun restoreEmails(document: Document) {
-        for (anchor in document.select("a[href]")) {
-            val href = anchor.attr("href")
-            if (!href.startsWith(EMAIL_PROTECTION_PATH)) continue
-            val address = decodeCfEmail(href.substringAfter('#', missingDelimiterValue = "")) ?: continue
-            // The author's own link text is kept: this branch is the `[联系我](mailto:…)` case, where
-            // the address is the destination rather than the words on the page.
-            anchor.attr("href", "mailto:$address")
+    private fun restoreEmails(document: Document, html: String) {
+        if (EMAIL_PROTECTION_PATH in html) {
+            for (anchor in document.select(Selectors.MAIL_LINK)) {
+                val href = anchor.attr("href")
+                if (!href.startsWith(EMAIL_PROTECTION_PATH)) continue
+                val address = decodeCfEmail(href.substringAfter('#', missingDelimiterValue = "")) ?: continue
+                // Keep the author's own words when only the destination was obfuscated.
+                anchor.attr("href", "mailto:$address")
+            }
         }
-        for (element in document.select("[data-cfemail]")) {
-            val address = decodeCfEmail(element.attr("data-cfemail")) ?: continue
+        if (!html.contains(Selectors.CF_EMAIL_ATTRIBUTE, ignoreCase = true)) return
+        for (element in document.select(Selectors.CF_EMAIL_PLACEHOLDER)) {
+            val address = decodeCfEmail(element.attr(Selectors.CF_EMAIL_ATTRIBUTE)) ?: continue
             // Replaced by bare text, not by a `mailto:` link, because that is what the site's own
             // page ends up as: the authors write the address in running text, and Cloudflare's
             // script puts a text node back exactly where the placeholder stood.
