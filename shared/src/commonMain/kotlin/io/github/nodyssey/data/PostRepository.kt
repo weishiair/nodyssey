@@ -263,19 +263,17 @@ interface PostRepository {
     suspend fun cachedPages(postId: Long): IntRange?
 
     /**
-     * Records that the user has opened this thread.
-     *
-     * The baseline for "new since" is taken from the stored post rather than passed in, so the badge
-     * later compares like with like.
+     * Records a read up to the feed count or [loadedFloor], whichever is newer. The latter is the
+     * highest numbered reply in the displayed window, excluding featured copies from later pages.
      */
-    suspend fun markThreadRead(postId: Long)
+    suspend fun markThreadRead(postId: Long, loadedFloor: Int = 0)
 
     /**
      * Advances the unread baseline for one reply this account has just published.
      *
-     * A normal read takes its baseline from the last feed refresh. That count necessarily predates
-     * a reply sent from the detail screen, so leaving it unchanged makes the user's own floor appear
-     * as "1 条新回复" when the feed next refreshes.
+     * The last read can predate a reply sent from the detail screen. Until that floor reaches
+     * the screen, leaving the baseline unchanged would make the user's own floor appear as
+     * "1 条新回复" when the feed next refreshes.
      */
     suspend fun noteOwnReplyPublished(postId: Long)
 
@@ -703,22 +701,24 @@ class OfflineFirstPostRepository(
     override suspend fun cachedPages(postId: Long): IntRange? =
         database.postDetailDao().findDetail(postId)?.let { it.firstLoadedPage..it.lastLoadedPage }
 
-    override suspend fun markThreadRead(postId: Long) = historyAccounts.withCurrent {
+    override suspend fun markThreadRead(postId: Long, loadedFloor: Int) = historyAccounts.withCurrent {
         val listRow = database.feedDao().findPost(postId)
         // The cached thread is the better source for a deep link: it is what was just rendered,
         // whereas `posts` holds nothing at all for a thread no feed ever carried.
         val cached = database.postDetailDao().findDetail(postId)
+        val seen = maxOf(listRow?.commentCount ?: 0, loadedFloor)
+        // A deep link to page one can advance the read mark without telling us the thread total.
+        val knownTotal = listRow?.commentCount != null ||
+            (loadedFloor > 0 && cached != null && cached.lastLoadedPage >= cached.totalPages)
         database.readMarkDao().markRead(
             postId = postId,
-            // Zero when the post was never in a cached list (a deep link), which is the honest
-            // baseline: every reply is then genuinely new to this user.
-            commentCount = listRow?.commentCount ?: 0,
+            commentCount = seen,
             nowMillis = clock.nowMillis(),
             title = cached?.title ?: listRow?.title,
             authorName = cached?.body?.authorName ?: listRow?.authorName,
             authorUid = cached?.body?.authorUid ?: listRow?.authorUid,
             categoryTitle = cached?.body?.categoryTitle ?: listRow?.categoryTitle,
-            totalComments = listRow?.commentCount,
+            totalComments = seen.takeIf { knownTotal },
         )
         trimReadHistory()
     }

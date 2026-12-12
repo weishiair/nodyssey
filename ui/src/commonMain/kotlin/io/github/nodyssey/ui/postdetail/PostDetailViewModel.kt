@@ -246,7 +246,7 @@ class PostDetailViewModel(
                 // Marking read on *opening* instead looked equivalent and was not: opening an
                 // uncached post offline shows nothing but an error, and the thread still ended up
                 // dimmed in the list as though it had been read.
-                if (!sourceState.value.onlyAuthor) repository.markThreadRead(postId)
+                if (!sourceState.value.onlyAuthor) repository.markThreadRead(postId, prepared.loadedFloor)
                 // Reading the last page is being told about every reply on it, so a followed thread
                 // must not announce those replies later. Only the last page: floor #10 on page 1 of
                 // forty says nothing about how many replies the thread has.
@@ -1311,7 +1311,14 @@ enum class TrackMessage { TRACKED, FULL }
 private class PreparedThread(val thread: ThreadSnapshot, state: PostDetailUiState) {
     val replyUids = thread.comments.mapNotNullTo(mutableSetOf()) { it.authorUid }
     val lastFloor = thread.takeUnless { it.hasNextPage }?.let { lastFloorNumber(it.comments) }
-    val readingViews = ReadingViewCache().also { it.viewOf(mergeInto(state)) }
+    val readingViews = ReadingViewCache()
+    val loadedFloor: Int
+
+    init {
+        val source = mergeInto(state)
+        loadedFloor = source.lastLoadedFloor()
+        readingViews.viewOf(source)
+    }
 
     fun mergeInto(state: PostDetailUiState): PostDetailUiState =
         state.copy(
