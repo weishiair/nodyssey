@@ -2,7 +2,6 @@ package io.github.plaza.designsys.richtext
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -113,6 +112,7 @@ import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
 import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
@@ -1524,7 +1524,7 @@ private fun InlineText(
                             ImageFallback(modifier = modifier, deferred = failed == StickerFailure.Deferred)
                             return@InlineTextContent
                         }
-                        Image(painter = painter, contentDescription = description, modifier = modifier)
+                        FrameAwareImage(painter = painter, contentDescription = description, modifier = modifier)
                     }
                 }
             }
