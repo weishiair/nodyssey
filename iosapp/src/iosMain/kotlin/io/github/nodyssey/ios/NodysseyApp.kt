@@ -17,7 +17,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
 
@@ -181,8 +180,9 @@ object NodysseyApp {
     private fun imageLoader(context: PlatformContext, container: IosAppContainer): ImageLoader =
         nodysseyImageLoader(
             context = context,
+            dispatchers = container.dispatchers,
             offlineFiles = IosOfflineFileStore.of(applicationSupportDirectory()),
-            imagesOnWifiOnly = container.settingsRepository.settings.map { it.imagesOnWifiOnly },
+            imagesOnWifiOnly = container.settingsRepository.imagesOnWifiOnly,
             scope = scope,
             fetch = { container.fetchForumImage(it) },
         )

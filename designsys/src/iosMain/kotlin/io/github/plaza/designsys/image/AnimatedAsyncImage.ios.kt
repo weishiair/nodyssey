@@ -1,6 +1,5 @@
 package io.github.plaza.designsys.image
 
-import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -9,11 +8,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -33,7 +29,6 @@ import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
-import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 
 private object AnimationClock {
@@ -74,7 +69,7 @@ actual fun AnimatedAsyncImage(
         onSuccess = onSuccess,
         onError = onError,
     )
-    Image(
+    FrameAwareImage(
         painter = rememberAnimatedPainter(painter),
         contentDescription = contentDescription,
         modifier = if (request.sizeResolver === constraints) modifier.then(constraints) else modifier,
@@ -97,10 +92,15 @@ internal actual fun rememberAnimatedPainter(painter: AsyncImagePainter): Painter
 private fun rememberFramePainter(animated: AnimatedFramesImage): Painter {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val frameIndex = remember(animated) { mutableIntStateOf(0) }
+    val painter = remember(animated) {
+        AnimatedFramePainter(animated.sourceSize) { animated.frames[frameIndex.intValue].bitmap }
+    }
     LaunchedEffect(animated, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            AnimationClock.active.collectLatest { active ->
-                if (active) {
+        painter.visible.collectLatest { visible ->
+            if (!visible) return@collectLatest
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                AnimationClock.active.collectLatest play@{ active ->
+                    if (!active) return@play
                     while (true) {
                         val elapsed = AnimationClock.epoch.elapsedNow().inWholeMilliseconds
                         frameIndex.intValue = animated.frameIndexAt(elapsed)
@@ -110,18 +110,5 @@ private fun rememberFramePainter(animated: AnimatedFramesImage): Painter {
             }
         }
     }
-    return remember(animated) {
-        object : Painter() {
-            override val intrinsicSize = Size(animated.sourceSize.width.toFloat(), animated.sourceSize.height.toFloat())
-
-            override fun DrawScope.onDraw() {
-                val destination = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                if (destination.width <= 0 || destination.height <= 0) return
-                drawImage(
-                    image = animated.frames[frameIndex.intValue].bitmap,
-                    dstSize = destination,
-                )
-            }
-        }
-    }
+    return painter
 }

@@ -227,7 +227,8 @@ interface PostRepository {
     )
 
     /**
-     * Fetches [page] and adds it to the cached slice, keeping what is already there. Throws on failure.
+     * Adds [page] to the cached slice and returns the total page count reported by that page.
+     * Throws on failure.
      *
      * For the pages a reader reaches by continuing — the next one as they scroll off the end, the
      * previous one as they page back. A [page] that does not adjoin the cached slice cannot be
@@ -236,7 +237,7 @@ interface PostRepository {
     suspend fun extendThread(
         postId: Long,
         page: Int,
-    )
+    ): Int
 
     /** True when the cached thread is recent enough that opening it need not hit the network. */
     suspend fun isThreadFresh(postId: Long): Boolean
@@ -587,18 +588,20 @@ class OfflineFirstPostRepository(
     override suspend fun refreshThread(
         postId: Long,
         page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = true)
+    ) {
+        loadThreadPage(postId, page, replacesWindow = true)
+    }
 
     override suspend fun extendThread(
         postId: Long,
         page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = false)
+    ): Int = loadThreadPage(postId, page, replacesWindow = false)
 
     private suspend fun loadThreadPage(
         postId: Long,
         page: Int,
         replacesWindow: Boolean,
-    ) {
+    ): Int {
         val fetched =
             runCatchingExceptCancellation { remote.loadDetail(postId, page) to clock.nowMillis() }
                 .recoverCatching { thrown ->
@@ -629,6 +632,7 @@ class OfflineFirstPostRepository(
         )
         database.postDetailDao().trimTo(MAX_CACHED_THREADS)
         rememberFromPage(detail)
+        return detail.totalPages
     }
 
     /**
