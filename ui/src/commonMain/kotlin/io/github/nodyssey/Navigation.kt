@@ -290,6 +290,9 @@ fun MainNavigation(
     val isListDetailExpanded = paneDirective.maxHorizontalPartitions > 1
     val currentListDetailExpanded by rememberUpdatedState(isListDetailExpanded)
     val currentPredictiveBack by rememberUpdatedState(navigationSettings.predictiveBack)
+    val sharedThreadTransitions by rememberUpdatedState(
+        navigationSettings.sharedElementTransition && !isListDetailExpanded && !LocalEinkMode.current,
+    )
     val layers = LocalPlazaLayers.current
     val defaultSuiteType = NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
     val isBottomBarLayout =
@@ -446,6 +449,7 @@ fun MainNavigation(
             homeReselectRequests = { homeReselectRequests },
             notificationsScrollToTopRequests = { notificationsScrollToTopRequests },
             isListDetailExpanded = { currentListDetailExpanded },
+            sharedThreadTransitions = { sharedThreadTransitions },
             onTabBarHiddenByScroll = { tabBarHiddenByScroll = it },
             selectTab = { currentTab = it },
             scope = scope,
@@ -764,7 +768,7 @@ fun MainNavigation(
                             eink = eink,
                             sceneStrategies = listOf(listDetailSceneStrategy),
                             sharedTransitionScope = this@SharedTransitionLayout,
-                            sharedThreadTransitions = !isListDetailExpanded,
+                            sharedThreadTransitions = sharedThreadTransitions,
                             onBack = navigateBack,
                         )
                     }
@@ -925,6 +929,7 @@ internal fun destinationProvider(
             homeReselectRequests = dependencies.homeReselectRequests,
             notificationsScrollToTopRequests = dependencies.notificationsScrollToTopRequests,
             isListDetailExpanded = dependencies.isListDetailExpanded,
+            sharedThreadTransitions = dependencies.sharedThreadTransitions,
             onTabBarHiddenByScroll = dependencies.onTabBarHiddenByScroll,
             openExternalUrl = dependencies.openExternalUrl,
             openWebUrl = openWebUrl,

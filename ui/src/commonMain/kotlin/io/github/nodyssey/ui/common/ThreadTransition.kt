@@ -28,8 +28,7 @@ import io.github.nodyssey.predictiveBackAnimationSpec
  * The scope a thread's own things travel in on their way from a list row to the thread it opens, or
  * null wherever they must not travel.
  *
- * Null in two situations, and both matter:
- *
+ * - When shared elements are disabled in settings or by e-ink mode.
  * - Outside `NavDisplay` entirely — a `@Preview`, a screen test. Every modifier below reads this
  *   before it reaches for `LocalNavAnimatedContentScope`, which throws rather than defaulting when
  *   nothing has provided it, so a screen rendered on its own draws plain content and no scope is
@@ -132,6 +131,11 @@ private enum class ThreadPart {
 
 private fun threadPartKey(part: ThreadPart, postId: Long, origin: String): String = "$origin-${part.name}-$postId"
 
+private val ThreadTextResizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+    contentScale = ContentScale.FillWidth,
+    alignment = Alignment.TopStart,
+)
+
 private const val THREAD_SURFACE_Z_INDEX = 1f
 private const val THREAD_CONTENT_Z_INDEX = 2f
 
@@ -233,7 +237,7 @@ private fun threadBoundsTransform(): BoundsTransform {
     } else {
         MaterialTheme.motionScheme.defaultSpatialSpec<Rect>()
     }
-    return BoundsTransform { _, _ -> spec }
+    return remember(spec) { BoundsTransform { _, _ -> spec } }
 }
 
 @Composable
@@ -279,11 +283,7 @@ private fun Modifier.sharedThreadBounds(
             exit = fadeOut(effectsSpec),
             boundsTransform = boundsTransform,
             zIndexInOverlay = THREAD_CONTENT_Z_INDEX,
-            resizeMode =
-            SharedTransitionScope.ResizeMode.scaleToBounds(
-                contentScale = ContentScale.FillWidth,
-                alignment = Alignment.TopStart,
-            ),
+            resizeMode = ThreadTextResizeMode,
         )
     }
 }
