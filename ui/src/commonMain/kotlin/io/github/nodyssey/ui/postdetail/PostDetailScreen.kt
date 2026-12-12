@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -528,62 +529,49 @@ fun PostDetailScreen(
     // Measure the title's actual bottom so a multiline title only enters the bar after it leaves
     // the viewport. The constant is only the first frame's answer, before placement.
     var collapsedTitleThreshold by remember { mutableIntStateOf(with(density) { 72.dp.roundToPx() }) }
-    val showCollapsedTitle by remember {
+    val showCollapsedTitle by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 ||
                 listState.firstVisibleItemScrollOffset > collapsedTitleThreshold
         }
     }
 
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= listState.layoutInfo.totalItemsCount - 4
-        }
-    }
-    // `canScrollBackward` is the predicate itself, already maintained by LazyListState as plain
-    // state — no derivedStateOf and no per-frame read of the two scroll fields.
-    val atListTop = !listState.canScrollBackward
-    LaunchedEffect(shouldLoadMore, state.comments.size, isScrollbarDragging) {
-        if (shouldLoadMore && !isScrollbarDragging) onLoadMore()
+    val latestState by rememberUpdatedState(state)
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+    val latestOnReadingPositionChange by rememberUpdatedState(onReadingPositionChange)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearEnd = lastVisible >= layout.totalItemsCount - 4
+            latestState.comments.size.takeIf { nearEnd && !isScrollbarDragging }
+        }.collect { if (it != null) latestOnLoadMore() }
     }
 
-    // The page the reader is looking at, not the furthest page fetched. Pages already in the list
-    // are navigated by scrolling; only pages outside the loaded slice involve the network.
-    val visiblePage by remember(state.commentPages, state.body != null, state.firstLoadedPage) {
+    // Only the refresh action and position recorder need the current page, not the whole screen.
+    val visiblePage by remember(listState) {
         derivedStateOf {
-            val commentIndex = listState.firstVisibleItemIndex - state.headerItemCount
-            if (commentIndex < 0) {
-                state.firstLoadedPage
-            } else {
-                state.commentPages.getOrNull(commentIndex)
-                    ?: state.commentPages.lastOrNull()
-                    ?: state.firstLoadedPage
+            val current = latestState
+            val index = listState.firstVisibleItemIndex - current.headerItemCount
+            when {
+                index < 0 -> current.firstLoadedPage
+                else -> current.commentPages.getOrNull(index) ?: current.commentPages.lastOrNull() ?: current.firstLoadedPage
             }
         }
     }
-
-    // The topmost floor on screen, which is what makes a return exact rather than page-accurate. Null
-    // above the first comment — the title and the opening post belong to no page's floors.
-    val visibleFloor by remember(state.comments, state.body != null) {
-        derivedStateOf {
-            state.comments
-                .getOrNull(listState.firstVisibleItemIndex - state.headerItemCount)
-                ?.floor
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val current = latestState
+            val page = visiblePage
+            // Opening at the top and immediately leaving must not overwrite a previous position.
+            if (!current.hasContent || (page == 1 && !listState.canScrollBackward)) return@snapshotFlow null
+            val floor = current.comments.getOrNull(listState.firstVisibleItemIndex - current.headerItemCount)?.floor
+            page to floor
+        }.collect { position ->
+            if (position != null) latestOnReadingPositionChange(position.first, position.second)
         }
     }
-    // Two gates, both against overwriting a real read's place with a visit that never happened. There
-    // has to be a thread to be positioned in — an empty screen mid-fetch reports page 1 — and the
-    // reader has to have got somewhere: every thread parks at its top on open, so opening one and
-    // backing straight out would otherwise reset it to page 1.
-    val positionWorthRecording = state.hasContent && (visiblePage > 1 || !atListTop)
-    LaunchedEffect(visiblePage, visibleFloor, positionWorthRecording) {
-        if (positionWorthRecording) onReadingPositionChange(visiblePage, visibleFloor)
-    }
 
-    // The state as it is *now*, for the waits below: `state` is this composition's value and a
-    // coroutine holding it would never see the floors it is waiting for.
-    val latestState by rememberUpdatedState(state)
     val latestVisibleAuthorsChange by rememberUpdatedState(onVisibleAuthorsChange)
     val latestReplyOpen by rememberUpdatedState(replyOpen)
     LaunchedEffect(listState) {
@@ -773,13 +761,37 @@ fun PostDetailScreen(
     val readingLayoutReady by remember(readingItemKeys) {
         derivedStateOf { listState.layoutInfo.matchesReadingItems(readingItemKeys) }
     }
-    val displayedFloor =
-        rememberStableReadingFloor(
-            currentFloor = currentFloor,
-            loading = readerLoading,
-            positionReady = state.hasContent && readingLayoutReady &&
-                state.pendingScroll == null && prependAnchor == null && !pendingBottom,
+    // Read floor changes in the controls' own composition scope, independently of the thread list.
+    val readingOverlays: @Composable BoxScope.(Dp, Dp) -> Unit = { topInset, bottomInset ->
+        val displayedFloor =
+            rememberStableReadingFloor(
+                currentFloor = currentFloor,
+                loading = readerLoading,
+                positionReady = state.hasContent && readingLayoutReady &&
+                    state.pendingScroll == null && prependAnchor == null && !pendingBottom,
+            )
+        if (state.hasContent && state.comments.isNotEmpty()) {
+            LoadedReadingScrollbar(
+                listState = listState,
+                itemKeys = readingItemKeys,
+                currentFloor = displayedFloor,
+                onDraggingChanged = { isScrollbarDragging = it },
+                // The list scrolls behind the glass header; this touch target starts below it.
+                modifier = Modifier.align(Alignment.CenterEnd).padding(top = topInset, bottom = bottomInset),
+            )
+        }
+
+        ThreadReadingControls(
+            currentFloor = displayedFloor,
+            lastFloor = lastFloor,
+            onJump = { showPageSheet = true },
+            onReply = { onReply(null) },
+            visible = state.hasContent && !replyOpen,
+            bottomInset = bottomInset,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+
     fun jumpToFloor(floor: String) {
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         val index = state.indexOfFloor(number)
@@ -824,7 +836,7 @@ fun PostDetailScreen(
                         collectPending = state.collectPending,
                         onCollect = { if (state.isSignedIn) onCollect() else onSignIn() },
                         pageColor = pageColor,
-                        contentUnderBar = !atListTop,
+                        contentUnderBar = listState.canScrollBackward,
                     )
                 }
             },
@@ -986,26 +998,7 @@ fun PostDetailScreen(
                         }
                 }
 
-                if (state.hasContent && state.comments.isNotEmpty()) {
-                    LoadedReadingScrollbar(
-                        listState = listState,
-                        itemKeys = readingItemKeys,
-                        currentFloor = displayedFloor,
-                        onDraggingChanged = { isScrollbarDragging = it },
-                        // The list scrolls behind the glass header; this touch target starts below it.
-                        modifier = Modifier.align(Alignment.CenterEnd).padding(top = topInset, bottom = bottomInset),
-                    )
-                }
-
-                ThreadReadingControls(
-                    currentFloor = displayedFloor,
-                    lastFloor = lastFloor,
-                    onJump = { showPageSheet = true },
-                    onReply = { onReply(null) },
-                    visible = state.hasContent && !replyOpen,
-                    bottomInset = bottomInset,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                readingOverlays(topInset, bottomInset)
 
                 // A jump replaces the whole list, so the append spinner at its foot would be pointing at
                 // content that is on its way out. This says "a different page is coming" where the reader
@@ -1754,7 +1747,7 @@ private fun ThreadList(
             // A type of its own, apart from the opening post above: the list averages how long an
             // item takes per type to decide whether a prefetch fits the frame, and a long first
             // floor counted as a reply would make every reply look too slow to prefetch.
-            contentType = { _, _ -> "comment" },
+            contentType = { _, comment -> if (comment.isBlocked && !state.showBlockedContent) "blocked" else "comment" },
         ) { index, comment ->
             // The site page this floor came from, which is the only page whose `__config__` carries
             // its Markdown. Read from the index rather than derived from the floor number: the list
