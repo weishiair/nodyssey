@@ -182,6 +182,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setOneHandMode(value) }
     }
 
+    fun setSharedElementTransition(value: Boolean) {
+        viewModelScope.launch { settings.setSharedElementTransition(value) }
+    }
+
     fun setPredictiveBack(value: Boolean) {
         viewModelScope.launch { settings.setPredictiveBack(value) }
     }

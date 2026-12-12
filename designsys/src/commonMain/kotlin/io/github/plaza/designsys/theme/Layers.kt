@@ -12,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -197,24 +198,22 @@ val LocalPlazaLayers = staticCompositionLocalOf { plazaLayers(lightColorScheme()
  */
 private val ShadowInk = Color(0xFF172830)
 
-/**
- * A card's shadow — two layers, a tight contact shadow and a wide soft one, because a single blur
- * either looks like a smudge (wide) or like a border (tight).
- *
- * A plain function of [enabled] rather than a composable modifier: a caller reads
- * [PlazaLayers.shadows] once and passes it, which keeps this an ordinary chain of `dropShadow`s.
- */
+private val CardShadowInk = ShadowInk.copy(alpha = 0.55f)
+
+/** `dropShadow` would rasterize the full height of a long post, exceeding Android's bitmap limit. */
 fun Modifier.cardShadow(
     shape: Shape,
     enabled: Boolean,
-): Modifier =
-    if (!enabled) {
-        this
-    } else {
-        this
-            .dropShadow(shape, Shadow(radius = 2.dp, color = ShadowInk, offset = DpOffset(0.dp, 1.dp), alpha = 0.05f))
-            .dropShadow(shape, Shadow(radius = 18.dp, color = ShadowInk, offset = DpOffset(0.dp, 6.dp), alpha = 0.06f))
-    }
+): Modifier {
+    if (!enabled) return this
+    return shadow(
+        elevation = 2.dp,
+        shape = shape,
+        clip = false,
+        ambientColor = CardShadowInk,
+        spotColor = CardShadowInk,
+    )
+}
 
 /** One step above [cardShadow]: a FAB, a floating toolbar, a popup menu. */
 fun Modifier.floatShadow(

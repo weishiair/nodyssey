@@ -19,13 +19,14 @@ object PostDetailParser {
         // blob, keyed by the same `data-comment-id` the markup carries. Read once for the page, not
         // once per floor.
         val config = PostConfigParser.parse(document)
+        val css = PageSelectors()
 
         // Null rather than a blank placeholder: page 2 onwards has no opening post, and the cache
         // must not mistake "not on this page" for "the author wrote nothing".
         val body = document.selectFirst(Selectors.DETAIL_BODY_ITEM)
-            ?.let { parseContent(it, isBody = true, config = config) }
+            ?.let { parseContent(it, isBody = true, config = config, css = css) }
         val comments = document.select(Selectors.DETAIL_COMMENTS)
-            .map { parseContent(it, isBody = false, config = config) }
+            .map { parseContent(it, isBody = false, config = config, css = css) }
 
         val pager = document.selectFirst(Selectors.DETAIL_PAGER)
         // The href, not the text: the last-page shortcut on a long thread renders as "..37", which
@@ -72,40 +73,41 @@ object PostDetailParser {
         element: Element,
         isBody: Boolean,
         config: PostConfig,
+        css: PageSelectors,
     ): PostContent {
         val commentId = element.attr("data-comment-id").toLongOrNull()
-        val authorLink = element.selectFirst(Selectors.CONTENT_AUTHOR)
-        val createdAt = element.selectFirst(Selectors.CONTENT_CREATED_AT)
-        val posterBadge = element.selectFirst(Selectors.CONTENT_POSTER_BADGE)
+        val authorLink = element.selectFirst(css[Selectors.CONTENT_AUTHOR])
+        val createdAt = element.selectFirst(css[Selectors.CONTENT_CREATED_AT])
+        val posterBadge = element.selectFirst(css[Selectors.CONTENT_POSTER_BADGE])
         // The blob's own `time.editedDate*` first: it carries the moment, where the markup marker
         // carries only whatever the site chose to print next to it. The marker stays as the fallback
         // for a page whose blob we could not read.
         val edited = commentId?.let(config.editedTimes::get)
-            ?: element.selectFirst(Selectors.CONTENT_INFO)?.let(::findEditedMarker)
+            ?: element.selectFirst(css[Selectors.CONTENT_INFO])?.let(::findEditedMarker)
 
         return PostContent(
             commentId = commentId,
-            floor = element.selectFirst(Selectors.CONTENT_FLOOR)?.text()?.trim()?.ifBlank { null },
+            floor = element.selectFirst(css[Selectors.CONTENT_FLOOR])?.text()?.trim()?.ifBlank { null },
             authorName = authorLink?.text()?.trim().orEmpty(),
             authorUid = NodeSeekSite.parseUid(authorLink?.attr("href")),
             avatarUrl = NodeSeekSite.absoluteUrl(
-                element.selectFirst(Selectors.CONTENT_AVATAR)?.attr("src"),
+                element.selectFirst(css[Selectors.CONTENT_AVATAR])?.attr("src"),
             ),
             // The opening post carries the 楼主 badge; comments only carry it when the OP replies.
             isOriginalPoster = isBody || posterBadge != null,
-            badges = element.select(Selectors.CONTENT_BADGES)
+            badges = element.select(css[Selectors.CONTENT_BADGES])
                 .map { it.text().trim() }
                 .filter { it.isNotEmpty() }
                 .distinct(),
             createdAtText = createdAt?.text()?.trim()?.ifBlank { null },
             createdAtTitle = createdAt?.attr("title")?.ifBlank { null },
-            categoryTitle = element.selectFirst(Selectors.CONTENT_CATEGORY)?.text()?.trim()
+            categoryTitle = element.selectFirst(css[Selectors.CONTENT_CATEGORY])?.text()?.trim()
                 ?.ifBlank { null },
-            nodes = RichContentParser.parse(element.selectFirst(Selectors.CONTENT_ARTICLE)),
+            nodes = RichContentParser.parse(element.selectFirst(css[Selectors.CONTENT_ARTICLE])),
             isEdited = edited != null,
             editedAtText = edited?.relative,
             editedAtTitle = edited?.absolute,
-            signatureNodes = RichContentParser.parse(element.selectFirst(Selectors.CONTENT_SIGNATURE)),
+            signatureNodes = RichContentParser.parse(element.selectFirst(css[Selectors.CONTENT_SIGNATURE])),
             reactions = commentId?.let(config.reactions::get),
             // Either source will do, and they answer for different pages: the blob covers a floor the
             // markup renders unmarked, the class covers a page whose blob we could not read.
@@ -119,9 +121,9 @@ object PostDetailParser {
             // Either source will do: the badge is the one a signed-out read still carries, and the
             // blob covers a page whose badge we did not match.
             isPinned =
-            element.selectFirst(Selectors.CONTENT_PINNED_BADGE) != null ||
+            element.selectFirst(css[Selectors.CONTENT_PINNED_BADGE]) != null ||
                 (commentId != null && commentId in config.pinnedCommentIds),
-            isHot = !isBody && (commentId?.let(config.hotByCommentId::get) ?: (element.selectFirst(Selectors.CONTENT_HOT_BADGE) != null)),
+            isHot = !isBody && (commentId?.let(config.hotByCommentId::get) ?: (element.selectFirst(css[Selectors.CONTENT_HOT_BADGE]) != null)),
         )
     }
 
@@ -131,8 +133,8 @@ object PostDetailParser {
      * in case the marker is not wrapped at all — and takes whatever starts like the marker.
      */
     private fun findEditedMarker(contentInfo: Element): FloorEditTime? =
-        (contentInfo.select("*").map { it.ownText() } + contentInfo.ownText())
-            .map { it.trim() }
+        contentInfo.stream()
+            .map { it.ownText().trim() }
             .firstOrNull { EDITED_MARKER.containsMatchIn(it) }
             ?.let { marker ->
                 // "edited 5min ago" → "5min ago"; a bare 已编辑 leaves nothing, which is the null the

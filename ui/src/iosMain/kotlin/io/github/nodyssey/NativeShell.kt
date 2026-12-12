@@ -385,6 +385,7 @@ private class NativeShell(
             homeReselectRequests = { homeReselectRequests },
             notificationsScrollToTopRequests = { notificationsScrollToTopRequests },
             isListDetailExpanded = { listDetailExpanded },
+            sharedThreadTransitions = { false },
             onTabBarHiddenByScroll = {},
             selectTab = ::selectTab,
             scope = scope,

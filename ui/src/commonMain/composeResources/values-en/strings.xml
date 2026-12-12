@@ -1938,6 +1938,8 @@
     <string name="post_loaded_scroll_position">Scroll position in loaded replies</string>
     <string name="post_floor_range">Floor range: 0–%1$d</string>
     <string name="post_reading_end">You have reached the last reply</string>
+    <string name="settings_shared_element">Shared element transitions</string>
+    <string name="settings_shared_element_hint">Animate the title and avatar from the list into the thread</string>
     <string name="settings_predictive_back">Predictive back animation</string>
     <string name="settings_predictive_back_hint">Preview the previous screen while swiping; turn off to navigate only on release</string>
     <string name="settings_search_history_limit">Search history limit</string>

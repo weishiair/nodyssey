@@ -92,8 +92,27 @@ class PostReactionWriteBackTest {
             assertNull(requireNotNull(after.body).reactions)
         }
 
+    @Test
+    fun `a reaction updates the featured copy and original but not a longer matching id`() = runTest {
+        val repository = repository(api("""{"success":true,"current":4}"""))
+        val reply = FakePostRemoteDataSource.content("reply").copy(commentId = 1234, floor = "#12")
+        val other = FakePostRemoteDataSource.content("quotes 1234").copy(commentId = 12345, floor = "#1")
+        val pages = listOf(listOf(other, reply.copy(isHot = true)), listOf(reply))
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = pages.size).copy(comments = pages[page - 1])
+        }
+        repository.refreshThread(42, 1)
+        repository.extendThread(42, 2)
+
+        repository.react(postId = 42, commentId = 1234, action = ReactionAction.ChickenLeg)
+
+        val comments = requireNotNull(repository.thread(42).first()).comments
+        assertEquals(listOf(null, 4, 4), comments.map { it.reactions?.likeCount })
+        assertEquals(listOf(false, true, false), comments.map { it.isHot })
+    }
+
     /**
-     * Room answers the one-row write by decoding the whole thread again. The floors it did not touch
+     * Room answers the one-row write by returning the whole thread again. The floors it did not touch
      * have to come back as the objects the open screen already holds, or every floor on screen redraws
      * for one tally; the touched floor has to be the new value and never the kept one.
      */

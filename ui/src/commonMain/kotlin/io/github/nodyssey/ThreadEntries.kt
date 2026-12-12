@@ -71,7 +71,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
          * Threads without a preview retain the display's directional entrance too.
          */
         metadata = { key ->
-            if (key.preview == null) emptyMap() else stationaryPageEntrance()
+            if (key.preview != null && sharedThreadTransitions()) stationaryPageEntrance() else emptyMap()
         },
     ) { key ->
         // Keyed so navigating to a different post builds a fresh ViewModel.

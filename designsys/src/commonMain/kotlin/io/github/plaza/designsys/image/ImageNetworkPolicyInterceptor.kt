@@ -24,14 +24,10 @@ class ImageNetworkPolicyInterceptor(
     private val hasUnmeteredNetwork: suspend () -> Boolean,
 ) : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
-        val deferred =
-            shouldDeferImage(
-                request = chain.request,
-                imagesOnWifiOnly = imagesOnWifiOnly.first(),
-                hasUnmeteredNetwork = if (chain.request.isRemoteImage()) hasUnmeteredNetwork() else true,
-            )
-        val request = if (deferred) chain.request.withoutNetwork() else chain.request
-        val result = chain.withRequest(request).proceed()
+        if (!chain.request.isRemoteImage() || chain.request.getExtra(AllowMeteredImage)) return chain.proceed()
+        val deferred = imagesOnWifiOnly.first() && !hasUnmeteredNetwork()
+        if (!deferred) return chain.proceed()
+        val result = chain.withRequest(chain.request.withoutNetwork()).proceed()
         /*
          * Re-label the failure as ours.
          *
@@ -41,7 +37,7 @@ class ImageNetworkPolicyInterceptor(
          * whose only problem was this switch plus a VPN whose tunnel does not report NOT_METERED).
          * The app declined on purpose; it should say so — and offer to fetch it anyway.
          */
-        return if (deferred && result is ErrorResult) {
+        return if (result is ErrorResult) {
             ErrorResult(
                 image = result.image,
                 request = result.request,
@@ -52,14 +48,6 @@ class ImageNetworkPolicyInterceptor(
         }
     }
 }
-
-/** True when this request must not touch the network, i.e. the user has not asked for it by hand. */
-internal fun shouldDeferImage(
-    request: ImageRequest,
-    imagesOnWifiOnly: Boolean,
-    hasUnmeteredNetwork: Boolean,
-): Boolean =
-    imagesOnWifiOnly && !hasUnmeteredNetwork && !request.getExtra(AllowMeteredImage)
 
 /**
  * Disables only network reads. Coil can still satisfy the request from memory or its disk cache, so

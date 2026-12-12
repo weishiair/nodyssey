@@ -220,6 +220,9 @@ class PostDetailViewModelTest {
 
         assertEquals(listOf(1), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply), vm.uiState.value.comments)
+        val firstRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(3, firstRead.lastSeenCommentCount)
+        assertNull(firstRead.commentCount)
 
         vm.loadNextPage()
         advanceUntilIdle()
@@ -227,6 +230,9 @@ class PostDetailViewModelTest {
         val state = vm.uiState.value
         assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        val lastRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(12, lastRead.lastSeenCommentCount)
+        assertEquals(12, lastRead.commentCount)
         assertEquals(listOf(laterReply), state.comments.filterIndexed { index, _ -> state.matchesFloor(index, 12) })
         assertEquals(listOf(1, 1, 1, 1, 2), state.commentPages)
         assertEquals(state.comments.size, state.comments.indices.map(state::commentKey).toSet().size)
@@ -323,6 +329,7 @@ class PostDetailViewModelTest {
         assertEquals(2, state.totalPages)
         assertEquals(12, state.replyCount)
         assertEquals(30, state.readerLastFloor())
+        assertEquals(20, database.readMarkDao().find(42)?.lastSeenCommentCount)
     }
 
     @Test
@@ -937,6 +944,24 @@ class PostDetailViewModelTest {
         assertEquals(listOf("#1"), vm.uiState.value.comments.map { it.floor })
         assertEquals(SiteError.Network, vm.uiState.value.error)
         assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun `replies seen on a thread refresh are not new when the feed catches up`() = runTest(dispatcher) {
+        givenListedPost(postId = 42, commentCount = 5)
+        remote.detailResult = { _, _ -> detailWithFloors(5) }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> detailWithFloors(8) }
+        vm.refresh()
+        advanceUntilIdle()
+
+        givenListedPost(postId = 42, commentCount = 8)
+        assertNull(repository.seenRepliesIfUnread(42))
+        assertEquals(8, database.readMarkDao().find(42)?.commentCount)
+        givenListedPost(postId = 42, commentCount = 9)
+        assertEquals(8, repository.seenRepliesIfUnread(42))
     }
 
     /**

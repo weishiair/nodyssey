@@ -875,7 +875,7 @@ fun PostListScreen(
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
-                    sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
+                    sharedWithThread = LocalThreadTransition.current != null && index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
                     onOpenBrowser = onOpenBrowser,
@@ -973,6 +973,8 @@ private fun BoardFeed(
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
+    // Save the source row across navigation so the return can match it without registering every row.
+    var transitionPostId by rememberSaveable(board.slug, sort) { mutableStateOf<Long?>(null) }
     val refreshPosts =
         rememberPagingRefreshScrollToTop(
             posts = posts,
@@ -1087,8 +1089,11 @@ private fun BoardFeed(
                             else ->
                                 PostRow(
                                     post = post,
-                                    onClick = { onPostClick(post) },
-                                    sharedWithThread = sharedWithThread,
+                                    onClick = {
+                                        if (sharedWithThread) transitionPostId = post.summary.postId
+                                        onPostClick(post)
+                                    },
+                                    sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
                                 )
                         }
                     }

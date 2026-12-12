@@ -74,6 +74,10 @@ object QualityReportParser {
      */
     private val SIGNED_RUN = Regex("""^([+-][^+-]+){3,}$""")
 
+    private val SIGNED_BADGE = Regex("""[+-][^+-]+""")
+    private val PADDING = Regex("""\s{2,}""")
+    private val CJK_SPACING = Regex("""(?<=[一-鿿]) (?=[一-鿿])""")
+
     /** ANSI palette indices the scripts colour their verdicts with; 8 above each is its bright half. */
     private const val ANSI_RED = 1
     private const val ANSI_GREEN = 2
@@ -98,17 +102,22 @@ object QualityReportParser {
 
     /** IPv4 and IPv6 reports are often pasted into the same code fence. Keep their identities. */
     fun parseAll(code: String, spans: List<AnsiSpan> = emptyList()): List<Part> {
+        // Both TITLE and the fallback META require this marker. Most code blocks need no line scan.
+        if ("报告" !in code) return emptyList()
         val lines = code.lines()
         val rules = lines.indices.filter { RULE.matches(lines[it].trim()) }
+        if (rules.size < 2) return emptyList()
+
+        fun singleReport() = listOfNotNull(parseReport(code, spans, lines, rules)?.let { Part(it, code, spans) })
         val starts = rules.zipWithNext().mapNotNull { (from, until) ->
             if (lines[from].trim() != lines[until].trim()) return@mapNotNull null
             val banner = lines.subList(from + 1, until)
-            val named = banner.any { TITLE.matches(it.trim()) }
-            val project = banner.any { PROJECT.containsMatchIn(it) }
-            val dated = banner.any { META.containsMatchIn(it) }
-            from.takeIf { named || (project && dated) }
+            from.takeIf {
+                banner.any { TITLE.matches(it.trim()) } ||
+                    (banner.any { PROJECT.containsMatchIn(it) } && banner.any { META.containsMatchIn(it) })
+            }
         }
-        if (starts.size < 2) return listOfNotNull(parse(code, spans)?.let { Part(it, code, spans) })
+        if (starts.size < 2) return singleReport()
 
         val offsets = lineOffsets(lines, code)
         val parts = starts.mapIndexed { index, start ->
@@ -124,7 +133,7 @@ object QualityReportParser {
             parse(source, localSpans)?.let { Part(it, source, localSpans) }
         }
         // A malformed prefix must not make part of the posted text disappear.
-        if (parts.any { it == null }) return listOfNotNull(parse(code, spans)?.let { Part(it, code, spans) })
+        if (parts.any { it == null }) return singleReport()
         return parts.filterNotNull()
     }
 
@@ -133,11 +142,17 @@ object QualityReportParser {
         spans: List<AnsiSpan> = emptyList(),
     ): QualityReport? {
         val lines = code.lines()
-        val offsets = lineOffsets(lines, code)
-
         val rules = lines.indices.filter { RULE.matches(lines[it].trim()) }
         if (rules.size < 2) return null
+        return parseReport(code, spans, lines, rules)
+    }
 
+    private fun parseReport(
+        code: String,
+        spans: List<AnsiSpan>,
+        lines: List<String>,
+        rules: List<Int>,
+    ): QualityReport? {
         val banner = lines.subList(rules.first() + 1, rules[1])
         val meta = banner.firstNotNullOfOrNull { META.find(it) }
         val title = banner.firstNotNullOfOrNull { TITLE.find(it.trim()) }
@@ -159,7 +174,7 @@ object QualityReportParser {
             sections =
             sections(
                 lines = lines,
-                offsets = offsets,
+                offsets = lineOffsets(lines, code),
                 from = rules[1] + 1,
                 until = closing,
                 colours = Colours(code, spans),
@@ -397,7 +412,7 @@ object QualityReportParser {
     }
 
     private fun signedBadges(value: String): List<QualityReport.Badge> =
-        Regex("""[+-][^+-]+""").findAll(value).map { match ->
+        SIGNED_BADGE.findAll(value).map { match ->
             QualityReport.Badge(
                 text = match.value.drop(1).trim(),
                 tone = if (match.value.first() == '+') QualityReport.Tone.Good else QualityReport.Tone.Bad,
@@ -416,6 +431,18 @@ object QualityReportParser {
      * what the colour means. Reading those as verdicts would paint a page of ordinary numbers red.
      */
     private class Colours(private val text: String, private val spans: List<AnsiSpan>) {
+        private val hasBackground = spans.any { it.bg != null }
+        private val ordered = spans.indices.all { it == 0 || spans[it - 1].end <= spans[it].start }
+
+        /** AnsiDecoder emits disjoint runs in screen order. Preserve input order for overlapping styles. */
+        private fun overlapping(from: Int, until: Int): List<AnsiSpan> {
+            if (!ordered) return spans.filter { it.start < until && it.end > from }
+            val hit = spans.binarySearchBy(from, selector = AnsiSpan::end)
+            val first = if (hit >= 0) hit + 1 else hit.inv()
+            var end = first
+            while (end < spans.size && spans[end].start < until) end++
+            return spans.subList(first, end)
+        }
 
         /**
          * What the escape sequences over `[from, until)` were saying about that text.
@@ -442,15 +469,21 @@ object QualityReportParser {
          *   under those while leaving the glyph its own colour.
          */
         fun toneAt(from: Int, until: Int, filled: Boolean = false): QualityReport.Tone {
-            if (from >= until) return QualityReport.Tone.Neutral
-            val covering = spans.filter { it.start < until && it.end > from }
+            if (from >= until || spans.isEmpty()) return QualityReport.Tone.Neutral
+            val covering = overlapping(from, until)
+            if (covering.isEmpty()) return QualityReport.Tone.Neutral
 
             covering.firstNotNullOfOrNull { span -> if (span.bold) toneOf(span.fg) else null }
                 ?.let { return it }
 
-            val fills = covering.filter { filled || it.fg.isChipInk() }.mapNotNull { toneOf(it.bg) }.distinct()
-            if (fills.size == 1) return fills.single()
-            if (fills.isNotEmpty()) return QualityReport.Tone.Neutral
+            var fill: QualityReport.Tone? = null
+            for (span in covering) {
+                if (!filled && !span.fg.isChipInk()) continue
+                val tone = toneOf(span.bg) ?: continue
+                if (fill != null && fill != tone) return QualityReport.Tone.Neutral
+                fill = tone
+            }
+            if (fill != null) return fill
 
             if (drawsBars(from, until)) return QualityReport.Tone.Neutral
             return covering.firstNotNullOfOrNull { span ->
@@ -462,9 +495,10 @@ object QualityReportParser {
 
         /** Whether the row this range sits on fills anything, which makes it a drawing. */
         private fun drawsBars(from: Int, until: Int): Boolean {
+            if (!hasBackground) return false
             val start = text.lastIndexOf('\n', (from - 1).coerceAtLeast(0)) + 1
             val end = text.indexOf('\n', until).takeIf { it >= 0 } ?: text.length
-            return spans.any { it.bg != null && it.start < end && it.end > start }
+            return overlapping(start, end).any { it.bg != null }
         }
 
         /** What a run actually put on screen, so that a run and a value can be compared as text. */
@@ -714,7 +748,7 @@ object QualityReportParser {
     private fun collapseSpaces(text: String): String =
         text
             .trim()
-            .replace(Regex("""\s{2,}"""), " ")
+            .replace(PADDING, " ")
             // The GB5 rows draw a bar and mark the result's place on it with a pipe. With the bar's
             // colours and its backspace gone, a leading pipe is all that is left of the drawing.
             .removePrefix("|")
@@ -727,7 +761,7 @@ object QualityReportParser {
      * neither side of it is CJK.
      */
     private fun tightenCjk(text: String): String =
-        Regex("""(?<=[一-鿿]) (?=[一-鿿])""").replace(text, "")
+        CJK_SPACING.replace(text, "")
 
     private fun lineOffsets(lines: List<String>, source: String): List<Int> {
         var offset = 0

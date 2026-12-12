@@ -240,6 +240,7 @@ class DefaultAppContainer(
     override val dispatchers: AppDispatchers = AppDispatchers(),
     override val clock: AppClock = AppClock.System,
     private val databases: AndroidSiteDatabases = AndroidSiteDatabases(context),
+    private val offlineFiles: AndroidOfflineFileStore = AndroidOfflineFileStore.of(context.filesDir),
     private val webViewNetworkState: (() -> StateFlow<WebViewNetworkState>)? = null,
 ) : AndroidAppContainer {
     private val appContext = context.applicationContext
@@ -820,7 +821,7 @@ class DefaultAppContainer(
         RoomOfflineLibrary(
             dao = database.offlineDao(),
             remote = remotePosts,
-            files = AndroidOfflineFileStore.of(appContext.filesDir),
+            files = offlineFiles,
             // The app's own client, so a stored picture arrives under the same cookies and headers
             // as one on screen — see [OkHttpOfflineImageSource]. Lazily, because building it starts
             // the proxy machinery and a graph that never downloads anything should not pay for that.

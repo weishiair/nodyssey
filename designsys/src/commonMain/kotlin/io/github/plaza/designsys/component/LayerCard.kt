@@ -47,9 +47,7 @@ val LayerPageGutter = 8.dp
  * this way.
  *
  * A Material [Card] underneath rather than a `Box` with a background, so the press ripple, the click
- * semantics and the shape clip are Material's. The shadow is drawn beside it rather than through the
- * card's own `elevation`, because Material's elevation shadow is a single hard-edged ambient shadow
- * the platform draws in its own colour; the design asks for two soft layers in the page's hue.
+ * semantics and the shape clip are Material's. [cardShadow] follows the page's shadow policy.
  */
 @Composable
 fun LayerCard(

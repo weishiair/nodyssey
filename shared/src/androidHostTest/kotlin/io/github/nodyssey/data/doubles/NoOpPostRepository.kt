@@ -57,7 +57,7 @@ internal open class NoOpPostRepository : PostRepository {
 
     override suspend fun cachedPages(postId: Long): IntRange? = null
 
-    override suspend fun markThreadRead(postId: Long) = Unit
+    override suspend fun markThreadRead(postId: Long, loadedFloor: Int) = Unit
 
     override suspend fun noteOwnReplyPublished(postId: Long) = Unit
 

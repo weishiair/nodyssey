@@ -102,12 +102,6 @@ fun NodysseyRoot(
     modifier: Modifier = Modifier,
 ) {
     NodysseyChrome(container, initialSettings, modifier) { storedSettings ->
-        // Read here rather than inside the guide so that a Compose preview of it stays platform-free,
-        // and so the answer is re-read on resume — which is how coming back from the system settings
-        // with the switch thrown turns the guide's button into its own confirmation.
-        val appLinksEnabled = rememberAppLinkHandlingEnabled()
-        val openAppLinkSettings = rememberAppLinkSettingsLauncher()
-        val scope = rememberCoroutineScope()
         Box {
             AccountBoundary(container) {
                 MainNavigation(
@@ -133,6 +127,9 @@ fun NodysseyRoot(
              * to everyone, once, on every launch.
              */
             if (storedSettings?.onboardingSeen == false) {
+                val appLinksEnabled = rememberAppLinkHandlingEnabled()
+                val openAppLinkSettings = rememberAppLinkSettingsLauncher()
+                val scope = rememberCoroutineScope()
                 OnboardingScreen(
                     onFinish = {
                         scope.launch { container.settingsRepository.setOnboardingSeen(true) }
@@ -285,9 +282,9 @@ internal fun NodysseyChrome(
                 LocalAccountBadgeStyle provides settings.accountBadgeStyleInForce(),
                 // 我的表情 rides here for the reason the basket does: three editors draw the panel and
                 // every post body's long press can add to it. See `LocalStickerLibrary`.
-                LocalStickerLibrary provides container.stickerLibrary,
+                LocalStickerLibrary providesComputed { container.stickerLibrary },
                 // The editors' 图床 key, for the same reason: three screens, no ViewModel of theirs.
-                LocalImageHostRepository provides container.imageHostRepository,
+                LocalImageHostRepository providesComputed { container.imageHostRepository },
                 // The one thing on this list that is not a setting: it is what the platform says this
                 // build is called, so that a debug build's screens say "Nodyssey·D" like its launcher
                 // icon does. See `LocalAppName`.

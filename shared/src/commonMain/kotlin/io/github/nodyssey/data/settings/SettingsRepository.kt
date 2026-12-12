@@ -111,6 +111,7 @@ class SettingsRepository(
                 bottomBarPosition = preferences[KEY_BOTTOM_BAR_POSITION]
                     ?.let { runCatching { BottomBarPosition.valueOf(it) }.getOrNull() }
                     ?: BottomBarPosition.MEDIUM,
+                sharedElementTransition = preferences[KEY_SHARED_ELEMENT_TRANSITION] ?: false,
                 predictiveBack = preferences[KEY_PREDICTIVE_BACK] ?: true,
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
@@ -461,6 +462,8 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setSharedElementTransition(enabled: Boolean) = edit { it[KEY_SHARED_ELEMENT_TRANSITION] = enabled }
+
     suspend fun setPredictiveBack(enabled: Boolean) = edit { it[KEY_PREDICTIVE_BACK] = enabled }
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
@@ -776,6 +779,7 @@ class SettingsRepository(
         private val KEY_FROSTED_GLASS = booleanPreferencesKey("frosted_glass")
         private val KEY_BOTTOM_BAR_STYLE = stringPreferencesKey("bottom_bar_style")
         private val KEY_BOTTOM_BAR_POSITION = stringPreferencesKey("bottom_bar_position")
+        private val KEY_SHARED_ELEMENT_TRANSITION = booleanPreferencesKey("shared_element_transition")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
@@ -1011,6 +1015,7 @@ data class UserSettings(
     val frostedGlass: Boolean = true,
     val bottomBarStyle: BottomBarStyle = BottomBarStyle.FLOATING,
     val bottomBarPosition: BottomBarPosition = BottomBarPosition.MEDIUM,
+    val sharedElementTransition: Boolean = false,
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,

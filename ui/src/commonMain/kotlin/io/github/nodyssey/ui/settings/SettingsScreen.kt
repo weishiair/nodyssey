@@ -133,6 +133,8 @@ import io.github.nodyssey.ui.resources.settings_section_interaction
 import io.github.nodyssey.ui.resources.settings_section_lists
 import io.github.nodyssey.ui.resources.settings_section_storage
 import io.github.nodyssey.ui.resources.settings_section_thread
+import io.github.nodyssey.ui.resources.settings_shared_element
+import io.github.nodyssey.ui.resources.settings_shared_element_hint
 import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
@@ -206,6 +208,7 @@ fun SettingsRoute(
         onReadMarkColorChange = viewModel::setReadMarkColor,
         onAppLanguageChange = viewModel::setAppLanguage,
         onOneHandModeChange = viewModel::setOneHandMode,
+        onSharedElementTransitionChange = viewModel::setSharedElementTransition,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
@@ -284,6 +287,7 @@ fun SettingsScreen(
     onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
     onDisplayDensityChange: (DisplayDensity) -> Unit = {},
     onScrollDampingChange: (ScrollDamping) -> Unit = {},
+    onSharedElementTransitionChange: (Boolean) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
@@ -524,6 +528,16 @@ fun SettingsScreen(
         }
         // Only where Compose runs the back stack; UIKit owns the iOS gesture and its animation.
         if (platformHasPredictiveBack) {
+            add(
+                SettingsItem.Toggle(
+                    key = "shared-element-transition",
+                    title = stringResource(Res.string.settings_shared_element),
+                    description = stringResource(Res.string.settings_shared_element_hint),
+                    icon = PlazaIcons.SwapHoriz,
+                    checked = settings.sharedElementTransition,
+                    onCheckedChange = onSharedElementTransitionChange,
+                ),
+            )
             add(
                 SettingsItem.Toggle(
                     key = "predictive-back",

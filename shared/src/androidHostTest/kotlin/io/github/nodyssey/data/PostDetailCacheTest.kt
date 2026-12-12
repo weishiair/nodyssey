@@ -3,8 +3,8 @@ package io.github.nodyssey.data
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.RichContentJson
+import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toEntity
-import io.github.nodyssey.data.local.toSnapshot
 import io.github.nodyssey.model.TitleKeywordKind
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
@@ -425,6 +425,43 @@ class PostDetailCacheTest {
         )
     }
 
+    @Test
+    fun `only changed floors decode again and clearing a thread forgets its content`() = runTest {
+        val original = FakePostRemoteDataSource.content("reply").copy(commentId = 12, floor = "#12")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = listOf(original.copy(isHot = page == 1)),
+            )
+        }
+        repository.refreshThread(42, 1)
+        repository.extendThread(42, 2)
+        val raw = requireNotNull(database.postDetailDao().observeThread(42).first())
+        var decodes = 0
+        val decoder = ThreadSnapshotDecoder { json ->
+            decodes++
+            RichContentJson.format.decodeFromString(json)
+        }
+        val first = requireNotNull(decoder.decode(raw))
+        assertEquals(3, decodes)
+        assertEquals(listOf(true, false), first.comments.map { it.isHot })
+
+        val collected = requireNotNull(decoder.decode(raw.copy(collected = true)))
+        assertEquals(true, collected.collected)
+        assertEquals(3, decodes)
+
+        val updated = raw.comments.map { row ->
+            if (row.page == 1) return@map row
+            row.copy(content = RichContentJson.format.encodeToString(original.copy(isEdited = true)))
+        }
+        val edited = requireNotNull(decoder.decode(raw.copy(comments = updated.reversed())))
+        assertEquals(listOf(false, true), edited.comments.map { it.isEdited })
+        assertEquals(4, decodes)
+
+        assertNull(decoder.decode(null))
+        assertEquals(first, decoder.decode(raw))
+        assertEquals(7, decodes)
+    }
+
     /** Rich content survives a round trip through JSON, including the sealed-node discriminators. */
     @Test
     fun `stored rich content round trips`() =
@@ -456,7 +493,7 @@ class PostDetailCacheTest {
 
             repository.refreshThread(postId = 42, page = 1)
 
-            val stored = requireNotNull(database.postDetailDao().observeThread(42).first()).toSnapshot()
+            val stored = requireNotNull(repository.thread(42).first())
             assertEquals(nodes, requireNotNull(stored.body).nodes)
         }
 }

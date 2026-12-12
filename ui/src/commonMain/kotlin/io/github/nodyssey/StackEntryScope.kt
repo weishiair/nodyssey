@@ -33,6 +33,7 @@ internal class NavigationDependencies(
     val homeReselectRequests: () -> Int,
     val notificationsScrollToTopRequests: () -> Int,
     val isListDetailExpanded: () -> Boolean,
+    val sharedThreadTransitions: () -> Boolean,
     val onTabBarHiddenByScroll: (Boolean) -> Unit,
     /** Brings a tab to the front. The host owns which tab is current, so it owns the switch too. */
     val selectTab: (TopLevelDestination) -> Unit,
@@ -78,6 +79,7 @@ internal class StackEntryScope(
     val homeReselectRequests: () -> Int,
     val notificationsScrollToTopRequests: () -> Int,
     val isListDetailExpanded: () -> Boolean,
+    val sharedThreadTransitions: () -> Boolean,
     val onTabBarHiddenByScroll: (Boolean) -> Unit,
     /** A browser link — Custom Tab or the system browser, per the user's setting. */
     val openExternalUrl: (String) -> Unit,

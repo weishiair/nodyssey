@@ -16,7 +16,7 @@ import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadHistoryRow
 import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.ReadingPositionEntity
-import io.github.nodyssey.data.local.toSnapshot
+import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toSummary
 import io.github.nodyssey.data.local.writeTransaction
 import io.github.nodyssey.data.settings.SettingsRepository
@@ -263,19 +263,17 @@ interface PostRepository {
     suspend fun cachedPages(postId: Long): IntRange?
 
     /**
-     * Records that the user has opened this thread.
-     *
-     * The baseline for "new since" is taken from the stored post rather than passed in, so the badge
-     * later compares like with like.
+     * Records a read up to the feed count or [loadedFloor], whichever is newer. The latter is the
+     * highest numbered reply in the displayed window, excluding featured copies from later pages.
      */
-    suspend fun markThreadRead(postId: Long)
+    suspend fun markThreadRead(postId: Long, loadedFloor: Int = 0)
 
     /**
      * Advances the unread baseline for one reply this account has just published.
      *
-     * A normal read takes its baseline from the last feed refresh. That count necessarily predates
-     * a reply sent from the detail screen, so leaving it unchanged makes the user's own floor appear
-     * as "1 条新回复" when the feed next refreshes.
+     * The last read can predate a reply sent from the detail screen. Until that floor reaches
+     * the screen, leaving the baseline unchanged would make the user's own floor appear as
+     * "1 条新回复" when the feed next refreshes.
      */
     suspend fun noteOwnReplyPublished(postId: Long)
 
@@ -555,7 +553,10 @@ class OfflineFirstPostRepository(
     }
 
     override fun thread(postId: Long): Flow<ThreadSnapshot?> =
-        database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }.keepingUnchangedFloors()
+        flow {
+            val decoder = ThreadSnapshotDecoder()
+            database.postDetailDao().observeThread(postId).collect { emit(decoder.decode(it)) }
+        }
 
     override suspend fun threadReplyCount(postId: Long): Int? {
         val thread = thread(postId).first() ?: return null
@@ -703,22 +704,24 @@ class OfflineFirstPostRepository(
     override suspend fun cachedPages(postId: Long): IntRange? =
         database.postDetailDao().findDetail(postId)?.let { it.firstLoadedPage..it.lastLoadedPage }
 
-    override suspend fun markThreadRead(postId: Long) = historyAccounts.withCurrent {
+    override suspend fun markThreadRead(postId: Long, loadedFloor: Int) = historyAccounts.withCurrent {
         val listRow = database.feedDao().findPost(postId)
         // The cached thread is the better source for a deep link: it is what was just rendered,
         // whereas `posts` holds nothing at all for a thread no feed ever carried.
         val cached = database.postDetailDao().findDetail(postId)
+        val seen = maxOf(listRow?.commentCount ?: 0, loadedFloor)
+        // A deep link to page one can advance the read mark without telling us the thread total.
+        val knownTotal = listRow?.commentCount != null ||
+            (loadedFloor > 0 && cached != null && cached.lastLoadedPage >= cached.totalPages)
         database.readMarkDao().markRead(
             postId = postId,
-            // Zero when the post was never in a cached list (a deep link), which is the honest
-            // baseline: every reply is then genuinely new to this user.
-            commentCount = listRow?.commentCount ?: 0,
+            commentCount = seen,
             nowMillis = clock.nowMillis(),
             title = cached?.title ?: listRow?.title,
             authorName = cached?.body?.authorName ?: listRow?.authorName,
             authorUid = cached?.body?.authorUid ?: listRow?.authorUid,
             categoryTitle = cached?.body?.categoryTitle ?: listRow?.categoryTitle,
-            totalComments = listRow?.commentCount,
+            totalComments = seen.takeIf { knownTotal },
         )
         trimReadHistory()
     }
@@ -944,39 +947,6 @@ private fun FeedPostRow.toFeedPost(): FeedPost {
         // coerceAtLeast because a deleted comment can push the current count below the seen one.
         newCommentCount = if (seen == null) 0 else ((post.commentCount ?: 0) - seen).coerceAtLeast(0),
         page = feedPage,
-    )
-}
-
-/**
- * Hands each emission back with the floors that did not change as the objects the last one held.
- *
- * Room answers any write to a thread — a page appended, one reaction landed — by decoding the whole
- * thread again, so every floor arrives as a new object when only one of them changed. The screen
- * compares floors by instance, and a new instance of an unchanged floor redraws it all the same.
- * Comparing by value in the UI instead is what Compose advises against for a model carrying a tree
- * this size, which is why the instances are kept here, once per emission, rather than compared on
- * every recomposition there.
- *
- * Matched by comment id and kept only when equal, so an edited floor or a new tally always arrives
- * as the new value. A floor with no id is never matched; it is simply taken as it came.
- */
-private fun Flow<ThreadSnapshot?>.keepingUnchangedFloors(): Flow<ThreadSnapshot?> =
-    flow {
-        var previous: ThreadSnapshot? = null
-        collect { snapshot ->
-            val kept = previous?.let { earlier -> snapshot?.keepingFloorsOf(earlier) } ?: snapshot
-            previous = kept
-            emit(kept)
-        }
-    }
-
-private fun ThreadSnapshot.keepingFloorsOf(earlier: ThreadSnapshot): ThreadSnapshot {
-    // Grouped rather than one per id: a featured reply is sent twice, on page 1 and at its own
-    // floor, and the two copies need not be equal — keeping one per id would leave the other new.
-    val byId = earlier.comments.filter { it.commentId != null }.groupBy { it.commentId }
-    return copy(
-        body = earlier.body?.takeIf { it == body } ?: body,
-        comments = comments.map { floor -> byId[floor.commentId]?.firstOrNull { it == floor } ?: floor },
     )
 }
 

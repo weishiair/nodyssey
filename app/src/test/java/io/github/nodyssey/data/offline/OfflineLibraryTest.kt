@@ -70,6 +70,24 @@ class OfflineLibraryTest {
         )
 
     @Test
+    fun `offline lookups follow writes and cleanup across restarts`() {
+        val directory = Files.createTempDirectory("offline-index").toFile().apply { deleteOnExit() }
+        val store = AndroidOfflineFileStore.of(directory)
+        val url = "https://example.invalid/image.png"
+        val name = store.nameOf(url)
+        assertNull(store.fileOf(url))
+        store.write(name, byteArrayOf(1))
+        assertTrue(store.hasStored(url))
+        store.sweep(emptySet())
+        assertNull(store.fileOf(url))
+        store.write(name, byteArrayOf(2))
+        val restarted = AndroidOfflineFileStore.of(directory)
+        assertEquals(2.toByte(), restarted.fileOf(url)?.readBytes()?.single())
+        restarted.clear()
+        assertNull(restarted.fileOf(url))
+    }
+
+    @Test
     fun `a download stores every page of the thread, not just the one on screen`() =
         runTest {
             remote.detailResult = { postId, page ->

@@ -62,6 +62,21 @@ class MarkdownTest {
     }
 
     @Test
+    fun `an indented ordered list interrupts prose without swallowing the next paragraph`() {
+        val url = "https://example.com/path"
+        val item = RichNode.Paragraph(listOf(InlineNode.Link(url, url)))
+        val nodes = parseMarkdown("前文\n第二行\n  1) $url\n后文", linkify = true)
+        assertEquals(
+            listOf(
+                RichNode.Paragraph(listOf(InlineNode.Text("前文"), InlineNode.LineBreak, InlineNode.Text("第二行"))),
+                RichNode.ListBlock(ordered = true, items = listOf(listOf(item))),
+                RichNode.Paragraph(listOf(InlineNode.Text("后文"))),
+            ),
+            nodes,
+        )
+    }
+
+    @Test
     fun `turns a standalone markdown image into a block image`() {
         val image = parseMarkdown("![截图](https://example.com/a.png)").single() as RichNode.BlockImage
 

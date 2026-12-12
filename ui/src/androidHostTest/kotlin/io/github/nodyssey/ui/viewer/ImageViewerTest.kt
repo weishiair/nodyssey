@@ -35,8 +35,11 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
+import coil3.getExtra
 import coil3.intercept.Interceptor
+import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
+import coil3.request.ImageRequest
 import com.github.panpf.zoomimage.CoilZoomState
 import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.testSettingsRepository
@@ -47,6 +50,7 @@ import io.github.nodyssey.ui.sticker.ImageActionsState
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.nodyssey.ui.sticker.testStickerLibrary
 import io.github.plaza.designsys.image.ImageNetworkPolicyInterceptor
+import io.github.plaza.designsys.image.PreferDiskCache
 import io.github.plaza.designsys.image.StoredImageInterceptor
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -86,6 +90,36 @@ class ImageViewerTest {
     @After
     fun resetImageLoader() {
         SingletonImageLoader.reset()
+    }
+
+    @Test
+    fun `viewer reuses the inline preview and prefers disk only until retry`() {
+        val url = "https://example.test/photo.png"
+        val requests = mutableListOf<ImageRequest>()
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(ApplicationProvider.getApplicationContext<Context>())
+                .components {
+                    add(
+                        Interceptor { chain ->
+                            requests += chain.request
+                            ErrorResult(null, chain.request, IOException("offline"))
+                        },
+                    )
+                }
+                .build(),
+        )
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(urls = listOf(url), initialIndex = 0, onClose = {})
+            }
+        }
+        waitForImageState("initial request") { requests.isNotEmpty() }
+        assertEquals(MemoryCache.Key(url), requests.single().placeholderMemoryCacheKey)
+        assertTrue(requests.single().getExtra(PreferDiskCache))
+
+        composeRule.onNodeWithText("重试").performClick()
+        waitForImageState("retried request") { requests.size >= 2 }
+        assertFalse(requests.last().getExtra(PreferDiskCache))
     }
 
     @Test
