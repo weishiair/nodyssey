@@ -290,11 +290,11 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             # A re-run after a fix: replace the notes and the asset rather than failing on the
             # release that already exists.
-            gh release edit "$tag" --title "Nodyssey $tag" --notes-file release-notes.md "${prerelease_flag[@]}"
+            gh release edit "$tag" --title "Nodyssey Air $tag" --notes-file release-notes.md "${prerelease_flag[@]}"
             gh release upload "$tag" "${{ steps.apk.outputs.path }}" "${{ steps.mapping.outputs.path }}" --clobber
           else
             gh release create "$tag" \
-              --title "Nodyssey $tag" \
+              --title "Nodyssey Air $tag" \
               --notes-file release-notes.md \
               "${prerelease_flag[@]}" \
               "${{ steps.apk.outputs.path }}" \
@@ -366,7 +366,7 @@ jobs:
           # counted *bytes*: on Chinese notes it both cut the text a third short and sliced a
           # character in half, which is what earned that 400 on v1.2.9-dev.4. Cut by characters.
           {
-            echo "Nodyssey $tag"
+            echo "Nodyssey Air $tag"
             echo
             python3 -c 'import sys; sys.stdout.write(open("release-notes.md", encoding="utf-8").read()[:3800])'
           } > telegram-message.txt
@@ -391,7 +391,7 @@ jobs:
           if curl -sS --fail-with-body -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
             --form-string chat_id="${TELEGRAM_CHAT_ID}" \
             -F document=@"${{ steps.apk.outputs.path }}" \
-            --form-string caption="Nodyssey $tag"; then
+            --form-string caption="Nodyssey Air $tag"; then
             echo "Sent the APK to the channel."
           else
             echo "::warning::Could not send the APK to the channel; the text notice went out on its own."
@@ -761,7 +761,7 @@ jobs:
             exit 0
           fi
           tag="${{ needs.release.outputs.tag }}"
-          caption="Nodyssey $tag · iOS 测试包
+          caption="Nodyssey Air $tag · iOS 测试包
 
           这个 .ipa 没有签名，点开装不上。要用 AltStore、Sideloadly、TrollStore 或 Xcode，拿你自己的 Apple ID 重签之后再装；免费账号签出来 7 天到期，到期要重签。
 

@@ -108,9 +108,9 @@ def main() -> None:
         (args.out / name).write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (args.out / ".nojekyll").touch()
     (args.out / "index.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Nodyssey updates</title>'
-        f'<h1>Nodyssey</h1><p><a href="https://github.com/{args.repository}/releases">下载 / Releases</a></p>'
-        '<p>非官方分支，基于 <a href="https://github.com/5151561/nodyssey">Nodyssey</a>，GPL-3.0。</p>\n',
+        '<!doctype html><meta charset="utf-8"><title>Nodyssey Air updates</title>'
+        f'<h1>Nodyssey Air</h1><p><a href="https://github.com/{args.repository}/releases">下载 / Releases</a></p>'
+        '<p>非官方衍生分支，基于 <a href="https://github.com/5151561/nodyssey">Nodyssey</a>，GPL-3.0。</p>\n',
         encoding="utf-8",
     )
     print(f"Wrote fork manifests for {files['stable.json']['versionName']}")

@@ -75,7 +75,7 @@ def publish(tag, version, build_dir):
             # The Android release workflow deliberately excludes iOS-only test tags.
             gh(
                 "release", "create", tag, "--verify-tag", "--prerelease",
-                "--title", f"Nodyssey {tag}",
+                "--title", f"Nodyssey Air {tag}",
                 "--notes", "iOS 测试版；安装包未签名，需要自行签名后安装。",
             )
     else:

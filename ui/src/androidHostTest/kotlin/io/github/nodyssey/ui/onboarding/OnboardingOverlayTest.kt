@@ -81,7 +81,7 @@ class OnboardingOverlayTest {
 
         // The middle of the first screen: the figure's own area, which carries no control of its own
         // and is exactly where a stray tap would fall through.
-        composeRule.onNodeWithText("欢迎使用 Nodyssey").performClick()
+        composeRule.onNodeWithText("欢迎使用 Nodyssey Air").performClick()
 
         assertEquals(0, tapsUnderneath)
     }
@@ -102,7 +102,7 @@ class OnboardingOverlayTest {
             }
         }
 
-        composeRule.onNodeWithText("欢迎使用 Nodyssey").assertIsDisplayed()
+        composeRule.onNodeWithText("欢迎使用 Nodyssey Air").assertIsDisplayed()
 
         composeRule.onRoot().performTouchInput {
             swipeLeft(startX = right - 1f, endX = left + 1f)

@@ -18,15 +18,15 @@ body:
           required: true
         - label: 我装的是最新版本，问题仍然在
           required: true
-        - label: 这是 Nodyssey 的问题，不是 NodeSeek 站点本身的问题（网页端也这样的话，不归这里管）
+        - label: 这是 Nodyssey Air 的问题，不是 NodeSeek 站点本身的问题（网页端也这样的话，不归这里管）
           required: false
 
   - type: input
     id: app-version
     attributes:
       label: App 版本
-      description: 设置 → 关于 Nodyssey 里那行「版本 1.2.21 (43)」，整行抄过来。
-      placeholder: 1.2.21 (43)
+      description: 设置 → 关于 Nodyssey Air 里那行「版本 1.4.1 (216)」，整行抄过来。
+      placeholder: 1.4.1 (216)
     validations:
       required: true
 
