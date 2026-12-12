@@ -2,10 +2,13 @@ package io.github.nodyssey.benchmark
 
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.UiObject2
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +38,29 @@ class StartupBenchmark {
             CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
         )
 
+    @Test
+    fun scrollFeedWithBaselineProfile() = measureScroll { openFeed() }
+
+    @Test
+    fun scrollThreadWithBaselineProfile() = measureScroll {
+        openFeed()
+        openThread()
+    }
+
+    private fun measureScroll(prepare: MacrobenchmarkScope.() -> UiObject2) {
+        lateinit var list: UiObject2
+        benchmarkRule.measureRepeated(
+            packageName = APP,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+            startupMode = StartupMode.WARM,
+            iterations = 3,
+            setupBlock = { list = prepare() },
+        ) {
+            scrollReadingList(list)
+        }
+    }
+
     private fun measureColdStart(compilation: CompilationMode) {
         benchmarkRule.measureRepeated(
             packageName = APP,
@@ -46,9 +72,5 @@ class StartupBenchmark {
             pressHome()
             startActivityAndWait()
         }
-    }
-
-    private companion object {
-        const val APP = "io.github.nodyssey"
     }
 }

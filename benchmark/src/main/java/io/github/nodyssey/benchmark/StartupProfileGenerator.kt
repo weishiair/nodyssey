@@ -1,5 +1,7 @@
 package io.github.nodyssey.benchmark
 
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,69 +50,83 @@ class StartupProfileGenerator {
     @Test
     fun generate() {
         baselineProfileRule.collect(packageName = APP) {
-            pressHome()
-            startActivityAndWait()
-            // A fresh install opens on the welcome pages instead, and the generator always runs on
-            // a fresh install: waiting for the feed alone would time out on every iteration and
-            // record nothing past them. Skipping is remembered, so only the first iteration skips.
-            device.wait(Until.hasObject(By.pkg(APP).text(anyOf(FEED_TAB + SKIP_ONBOARDING))), LAUNCH_TIMEOUT_MS)
-            device.findObject(By.pkg(APP).text(anyOf(SKIP_ONBOARDING)))?.click()
-            // The feed has drawn once its tab label is on screen; scrolling from there exercises
-            // the row composables and the paging window the way a reader's first minute does.
-            device.wait(Until.hasObject(By.pkg(APP).text(anyOf(FEED_TAB))), LAUNCH_TIMEOUT_MS)
-            val list = device.findObject(By.pkg(APP).scrollable(true)) ?: return@collect
-            repeat(3) {
-                list.fling(Direction.DOWN)
-                device.waitForIdle()
+            scrollReadingList(openFeed())
+            scrollReadingList(openThread())
+            device.pressBack()
+            check(device.wait(Until.gone(By.pkg(APP).desc(READING_POSITION)), CONTENT_TIMEOUT_MS)) {
+                "Back did not leave the thread"
             }
-            readOneThread(list)
+            check(device.wait(Until.hasObject(By.pkg(APP).desc(REPLY_COUNT)), CONTENT_TIMEOUT_MS)) {
+                "Back did not restore the feed"
+            }
         }
     }
+}
 
-    /**
-     * Opens whichever row is on screen and reads a few screens of it.
-     *
-     * Any row will do — the profile is about the code a thread runs, not about which thread — and
-     * every wait is allowed to time out, like the feed's above: a run on a device that cannot reach
-     * the site still records the launch, which is better than a run that records nothing.
-     */
-    private fun MacrobenchmarkScope.readOneThread(feed: UiObject2) {
-        feed.findObject(By.clickable(true))?.click() ?: return
-        // The thread's app bar has a back button and the feed's does not.
-        if (!device.wait(Until.hasObject(By.pkg(APP).desc(anyOf(BACK))), LAUNCH_TIMEOUT_MS)) return
-        // Content has arrived once the comment header is drawn: "全部回复 12" in the card and flat
-        // layouts, "评论 · 12" in the original one. A long opening post can hold it below the fold,
-        // so a miss here costs only the wait and the reading goes on.
-        device.wait(Until.hasObject(By.pkg(APP).text(startingWithAnyOf(THREAD_HEADERS))), CONTENT_TIMEOUT_MS)
-        // The tallest scroller is the thread itself; a code block that scrolls sideways is one too.
-        device.findObjects(By.pkg(APP).scrollable(true)).maxByOrNull { it.visibleBounds.height() }?.let { thread ->
-            repeat(3) {
-                thread.fling(Direction.DOWN)
-                device.waitForIdle()
-            }
-        }
-        device.pressBack()
+internal const val APP = "io.github.nodyssey"
+private const val CONTENT_TIMEOUT_MS = 30_000L
+
+// tab_home, onboarding_skip, post_reply_count and the two reading position labels in :ui.
+private val SKIP_GUIDE = Pattern.compile("跳过|略過|Skip")
+private val HOME_OR_SKIP = Pattern.compile("首页|首頁|Home|${SKIP_GUIDE.pattern()}")
+private val REPLY_COUNT = Pattern.compile("""\d+ (?:回复|回覆|replies)""")
+private val READING_POSITION = Pattern.compile(
+    """正在读.*，点击跳楼|正在讀.*，點擊跳樓|Reading (?:the original post|floor \d+)\. Tap to jump\.""",
+)
+
+internal fun MacrobenchmarkScope.openFeed(): UiObject2 {
+    pressHome()
+    startActivityAndWait()
+    check(device.wait(Until.hasObject(By.pkg(APP).text(HOME_OR_SKIP)), CONTENT_TIMEOUT_MS)) {
+        "Neither the home tab nor onboarding appeared"
+    }
+    // The guide overlays the live feed, so the home tab and Skip can be present together.
+    device.waitForIdle()
+    val skip = By.pkg(APP).text(SKIP_GUIDE)
+    device.findObject(skip)?.let {
+        it.click()
+        check(device.wait(Until.gone(skip), CONTENT_TIMEOUT_MS)) { "Onboarding did not close" }
+    }
+    val post = checkNotNull(device.wait(Until.findObject(By.pkg(APP).desc(REPLY_COUNT)), CONTENT_TIMEOUT_MS)) {
+        "No posts loaded in the feed"
+    }
+    return readingList(post.visibleCenter.x)
+}
+
+internal fun MacrobenchmarkScope.openThread(): UiObject2 {
+    // Both feed densities expose a reply count. Prefer a busy thread over a pinned row or a
+    // one-screen post. The counter is part of the clickable card, not a separate button.
+    val counters = device.findObjects(By.pkg(APP).desc(REPLY_COUNT))
+    val counter = checkNotNull(counters.maxByOrNull { it.contentDescription.substringBefore(' ').toInt() }) {
+        "No feed row with a reply count is visible"
+    }
+    generateSequence(counter) { it.parent }.first { it.isClickable }.click()
+
+    // The jump control requires hasContent in all three layouts. Unlike the reply header it is
+    // visible even when a long opening post pushes the replies below the fold.
+    val position = checkNotNull(device.wait(Until.findObject(By.pkg(APP).desc(READING_POSITION)), CONTENT_TIMEOUT_MS)) {
+        "The thread did not load; check site access and permissions"
+    }
+    device.waitForIdle()
+    return readingList(position.visibleCenter.x)
+}
+
+private fun MacrobenchmarkScope.readingList(paneX: Int): UiObject2 {
+    // The other pane can still contain the feed; the board pager and code blocks scroll sideways.
+    val bounds = Rect()
+    return onElement(timeoutMs = CONTENT_TIMEOUT_MS) {
+        getBoundsInScreen(bounds)
+        packageName == APP && isVisibleToUser && isScrollable && paneX in bounds.left until bounds.right &&
+            actionList.contains(AccessibilityAction.ACTION_SCROLL_DOWN)
+    }.apply { setGestureMarginPercentage(0.2f) }
+}
+
+internal fun MacrobenchmarkScope.scrollReadingList(list: UiObject2) {
+    for (screen in 1..3) {
+        val canContinue = list.fling(Direction.DOWN)
         device.waitForIdle()
+        if (!canContinue) break
     }
-
-    private companion object {
-        const val APP = "io.github.nodyssey"
-        const val LAUNCH_TIMEOUT_MS = 30_000L
-        const val CONTENT_TIMEOUT_MS = 10_000L
-
-        // Every label is matched in each language the app ships — 简体中文, 繁體中文 and English —
-        // because the app follows the device's: a generator that knew only one would sit on the
-        // welcome page of an emulator set to another and record nothing past it. The spellings are
-        // `tab_home`, `onboarding_skip`, `action_back`, `post_all_replies` and `post_comments_header`
-        // in `ui/src/commonMain/composeResources/values{,-zh-rTW,-en}`.
-        val FEED_TAB = listOf("首页", "首頁", "Home")
-        val SKIP_ONBOARDING = listOf("跳过", "略過", "Skip")
-        val BACK = listOf("返回", "Back")
-        val THREAD_HEADERS = listOf("全部回复", "全部回覆", "All replies", "评论 · ", "評論 · ", "Comments · ")
-
-        fun anyOf(labels: List<String>): Pattern = Pattern.compile(labels.joinToString("|") { Pattern.quote(it) })
-
-        fun startingWithAnyOf(labels: List<String>): Pattern =
-            Pattern.compile("(" + labels.joinToString("|") { Pattern.quote(it) } + ").*", Pattern.DOTALL)
-    }
+    list.fling(Direction.UP)
+    device.waitForIdle()
 }
