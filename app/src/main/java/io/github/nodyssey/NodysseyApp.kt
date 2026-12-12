@@ -43,10 +43,12 @@ import io.github.plaza.designsys.image.LongLivedImageCacheStrategy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -61,6 +63,7 @@ open class NodysseyApp :
     lateinit var sites: SiteSwitchController<DefaultAppContainer>
         private set
     private val databases by lazy { AndroidSiteDatabases(this) }
+    private val offlineFiles by lazy { AndroidOfflineFileStore.of(filesDir) }
 
     /**
      * On-demand WorkManager initialization — the androidx.startup initializer is removed in the
@@ -105,11 +108,17 @@ open class NodysseyApp :
         super.onCreate()
         BundledEch.install()
         val webViewNetworkState = { webViewProxy.state }
+        fun newContainer() = DefaultAppContainer(
+            this,
+            databases = databases,
+            webViewNetworkState = webViewNetworkState,
+            offlineFiles = offlineFiles,
+        )
         sites = SiteSwitchController(
-            initial = DefaultAppContainer(this, databases = databases, webViewNetworkState = webViewNetworkState),
+            initial = newContainer(),
             siteOf = { it.site },
             install = ActiveSite::install,
-            build = { DefaultAppContainer(this, databases = databases, webViewNetworkState = webViewNetworkState) },
+            build = { newContainer() },
             retire = { it.shutdown() },
             store = { AndroidActiveSite.store(this, it) },
         )
@@ -149,7 +158,7 @@ open class NodysseyApp :
         // 离线内容保留 has to sweep a device nobody has opened 收藏 on for a fortnight, which is
         // exactly the case a check at screen-open misses. Scheduled unconditionally and cheap: the
         // sweep does nothing on a device that has downloaded nothing.
-        OfflineWork.ensureMaintenance(this)
+        applicationScope.launch(Dispatchers.IO) { OfflineWork.ensureMaintenance(this@NodysseyApp) }
         applicationScope.launch {
             sites.state.collectLatest { state ->
                 checkNotNull(state.graph.automaticAttendance).enabled
@@ -239,16 +248,19 @@ open class NodysseyApp :
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader
             .Builder(context)
+            .interceptorCoroutineContext(container.dispatchers.io)
             .components {
                 // Ahead of the data-usage policy on purpose: a downloaded picture is already on
                 // this device, so 仅 Wi-Fi 加载图片 has nothing to defer about it.
-                add(OfflineImageInterceptor(AndroidOfflineFileStore.of(filesDir)))
+                add(OfflineImageInterceptor(offlineFiles))
                 add(
                     ImageNetworkPolicyInterceptor(
                         // The interceptor is handed both rather than asking: which key means
                         // 仅 Wi-Fi 加载图片 is a settings question and what counts as Wi-Fi is the
                         // platform's, and it is testable without either.
-                        imagesOnWifiOnly = container.settingsRepository.settings.map { it.imagesOnWifiOnly },
+                        imagesOnWifiOnly = container.settingsRepository.imagesOnWifiOnly
+                            .distinctUntilChanged()
+                            .shareIn(applicationScope, SharingStarted.Eagerly, replay = 1),
                         hasUnmeteredNetwork = context::hasValidatedUnmeteredNetwork,
                     ),
                 )
