@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -73,7 +75,8 @@ class FloatingBottomTransitionTest {
     fun `page rail spring retraction never supplies negative padding`() = retractAndRevealControls(pageBarEnabled = true)
 
     @Test
-    fun `standalone FAB spring retraction never supplies negative padding`() = retractAndRevealControls(pageBarEnabled = false)
+    fun `standalone FAB keeps valid padding and drops the refresh target as soon as the bar returns`() =
+        retractAndRevealControls(pageBarEnabled = false)
 
     private fun retractAndRevealControls(pageBarEnabled: Boolean) {
         val posts = samplePosts()
@@ -112,7 +115,10 @@ class FloatingBottomTransitionTest {
         val listNode = composeRule.onAllNodes(
             hasScrollAction() and hasAnyDescendant(hasText("测试帖子标题 #", substring = true)),
         ).onLast()
+        val refresh = composeRule.onNode(hasContentDescription("刷新") and hasClickAction())
         for (delta in listOf(-250f, 250f)) {
+            val hidingRefresh = !pageBarEnabled && delta > 0f
+            if (hidingRefresh) refresh.assertExists()
             listNode.performTouchInput {
                 down(Offset(width / 2f, height / 2f))
                 advanceEventTime(16)
@@ -122,9 +128,10 @@ class FloatingBottomTransitionTest {
             }
             // The expressive spring crosses zero before settling. Advancing frame by frame
             // catches the negative-padding crash instead of skipping straight to its final value.
-            repeat(60) {
+            repeat(60) { frame ->
                 composeRule.mainClock.advanceTimeByFrame()
                 composeRule.waitForIdle()
+                if (hidingRefresh && frame == 0) refresh.assertDoesNotExist()
             }
         }
         // Ensure both animation targets were reached; a gesture that missed the list would hide
