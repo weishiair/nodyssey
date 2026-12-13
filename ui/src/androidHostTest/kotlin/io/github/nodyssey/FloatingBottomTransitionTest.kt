@@ -17,13 +17,17 @@ import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.data.settings.BottomBarPosition
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
+import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
+import io.github.nodyssey.ui.common.OverlayBottomClearanceState
 import io.github.nodyssey.ui.common.bottomBarClearance
 import io.github.nodyssey.ui.postlist.PostListScreen
 import io.github.nodyssey.ui.postlist.PostListUiState
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,9 +82,13 @@ class FloatingBottomTransitionTest {
     private fun retractAndRevealControls(pageBarEnabled: Boolean) {
         val posts = samplePosts()
         val visibilityChanges = mutableListOf<Boolean>()
+        val overlay = OverlayBottomClearanceState()
         composeRule.setContent {
             PlazaTheme(darkTheme = true, frostedGlass = true) {
-                CompositionLocalProvider(LocalFloatingBottomBarHeight provides BottomBarPosition.MEDIUM.bottomBarClearance) {
+                CompositionLocalProvider(
+                    LocalFloatingBottomBarHeight provides BottomBarPosition.MEDIUM.bottomBarClearance,
+                    LocalOverlayBottomClearance provides overlay,
+                ) {
                     val feed = remember {
                         flowOf(
                             PagingData.from(
@@ -108,6 +116,7 @@ class FloatingBottomTransitionTest {
             }
         }
         composeRule.waitForIdle()
+        val initialClearance = overlay.clearance
         composeRule.mainClock.autoAdvance = false
         val listNode = composeRule.onAllNodes(
             hasScrollAction() and hasAnyDescendant(hasText("测试帖子标题 #", substring = true)),
@@ -126,7 +135,11 @@ class FloatingBottomTransitionTest {
                 composeRule.mainClock.advanceTimeByFrame()
                 composeRule.waitForIdle()
             }
+            if (delta < 0f) {
+                assertTrue("The prompt must also clear the refresh action", overlay.clearance > FabOverlayBottomClearance)
+            }
         }
+        assertEquals(initialClearance, overlay.clearance)
         // Ensure both animation targets were reached; a gesture that missed the list would hide
         // the crash just as effectively as advancing past the spring's overshoot.
         assertEquals(listOf(true, false), visibilityChanges)

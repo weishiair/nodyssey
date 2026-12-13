@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -109,7 +110,6 @@ import io.github.nodyssey.ui.common.CollapsedRailAction
 import io.github.nodyssey.ui.common.CollapsedRailActionButton
 import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.EmptyFeedState
-import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.FeedSortOrder
 import io.github.nodyssey.ui.common.JumpDestination
 import io.github.nodyssey.ui.common.LocalDisplayDensity
@@ -739,7 +739,10 @@ fun PostListScreen(
     val keepBottomBarVisible = LocalKeepBottomBarVisibleOnScroll.current
     val targetBottomBarClearance =
         if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp
-    ReportOverlayBottomClearance(targetBottomBarClearance + FabOverlayBottomClearance)
+    // Measure the whole stack (including refresh or page keys) inside the animated navigation padding.
+    val density = LocalDensity.current
+    var controlsHeight by remember { mutableStateOf(PlazaFabHeight) }
+    val measureControls = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
     val animatedBottomBarClearance = animateDpAsState(
         targetValue = targetBottomBarClearance,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -759,6 +762,7 @@ fun PostListScreen(
     TabScaffold(
         modifier = modifier,
         snackbarHost = {
+            ReportOverlayBottomClearance(targetBottomBarClearance + Spacing.lg + controlsHeight)
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
                 PlazaSnackbarHost(
                     snackbarHostState,
@@ -814,7 +818,7 @@ fun PostListScreen(
                     // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
                     // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
                     Column(
-                        modifier = Modifier.bottomPadding(bottomBarClearance),
+                        modifier = Modifier.bottomPadding(bottomBarClearance).then(measureControls),
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
@@ -917,7 +921,9 @@ fun PostListScreen(
                         preferHorizontal = wide || LocalIosPad.current,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .bottomPadding { safeBottomInset + bottomBarClearance() },
+                            .bottomPadding { safeBottomInset + bottomBarClearance() }
+                            .padding(Spacing.lg)
+                            .then(measureControls),
                     )
                 }
             }
@@ -1139,7 +1145,7 @@ private fun FeedPageBar(
     val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
     // SubcomposeLayout instead of BoxWithConstraints so squeezing the list pane does not recompose
     // the floating native glass controls on every intermediate width when orientation is unchanged.
-    SubcomposeLayout(modifier.padding(Spacing.lg)) { constraints ->
+    SubcomposeLayout(modifier) { constraints ->
         // Base the fit on all three keys, so collapsing the shortcuts while scrolling keeps the
         // controls in the same place. A short viewport can otherwise compress the FAB.
         val short = constraints.maxHeight.toDp() < Sizes.minTouchTarget * 3 + PlazaFabHeight + gap + Spacing.sm
