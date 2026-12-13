@@ -1029,6 +1029,8 @@
     <string name="status_security_check_body_external">%1$s 临时开启了浏览器安全检查，App 内置网页也不被支持。可以用浏览器打开阅读，或稍后再试。</string>
     <string name="status_sign_in_title">需要登录后查看</string>
     <string name="status_sign_in_title_board">「%1$s」需要登录后查看</string>
+    <string name="status_post_sign_in_body">登录 %1$s 后会自动重新加载这个帖子。</string>
+    <string name="status_post_unavailable_title">帖子不存在或你没有阅读权限</string>
     <string name="status_sign_in_body">登录 %1$s 账号后即可浏览本版块的内容。登录成功会自动返回并重新加载。</string>
     <string name="status_sign_in_secondary">先逛逛别的版块</string>
     <!-- 搜索 needs a session of its own: signed out, `/search` answers with a 302 to Google. -->

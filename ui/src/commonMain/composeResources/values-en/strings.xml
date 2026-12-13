@@ -851,6 +851,8 @@
     <string name="status_security_check_body_external">%1$s has temporarily turned on a browser security check, and the app's in-app browser is not supported either. You can open it in a browser to read, or try again later.</string>
     <string name="status_sign_in_title">Sign in to see this</string>
     <string name="status_sign_in_title_board">「%1$s」needs you signed in</string>
+    <string name="status_post_sign_in_body">This post will reload after you sign in to %1$s.</string>
+    <string name="status_post_unavailable_title">Post not found or access restricted</string>
     <string name="status_sign_in_body">Sign in to your %1$s account to read this board. A successful sign-in comes back here and reloads.</string>
     <string name="status_sign_in_secondary">Look at another board first</string>
     <string name="status_search_sign_in_title">Sign in to search</string>

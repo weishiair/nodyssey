@@ -845,6 +845,8 @@
     <string name="status_security_check_body_external">%1$s 臨時開啟了瀏覽器安全檢查，App 內建網頁也不被支援。可以用瀏覽器開啟閱讀，或稍後再試。</string>
     <string name="status_sign_in_title">需要登入後檢視</string>
     <string name="status_sign_in_title_board">「%1$s」需要登入後檢視</string>
+    <string name="status_post_sign_in_body">登入 %1$s 後會自動重新載入這篇文章。</string>
+    <string name="status_post_unavailable_title">文章不存在或你沒有閱讀權限</string>
     <string name="status_sign_in_body">登入 %1$s 帳號後即可瀏覽本版塊的內容。登入成功會自動返回並重新載入。</string>
     <string name="status_sign_in_secondary">先逛逛別的版塊</string>
     <string name="status_search_sign_in_title">搜尋需要登入</string>
