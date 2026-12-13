@@ -138,6 +138,7 @@ import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.RoleBadgeRow
 import io.github.nodyssey.ui.common.SiteErrorSnackbar
 import io.github.nodyssey.ui.common.SiteErrorState
@@ -502,6 +503,7 @@ fun PostDetailScreen(
 ) {
     val listState = rememberLazyListState()
     val readingControlsHeight = if (state.hasContent && !replyOpen) bottomBarClearance() else 0.dp
+    ReportOverlayBottomClearance(readingControlsHeight)
     val pullToRefreshState = rememberPullToRefreshState()
     var isScrollbarDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

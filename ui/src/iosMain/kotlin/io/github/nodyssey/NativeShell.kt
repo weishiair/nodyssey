@@ -2,6 +2,7 @@ package io.github.nodyssey
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,12 +11,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
@@ -65,6 +66,8 @@ import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.LocalIosPadLandscape
 import io.github.nodyssey.ui.common.LocalIosPadSqueezing
 import io.github.nodyssey.ui.common.LocalOpenNetworkCheck
+import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
+import io.github.nodyssey.ui.common.OverlayBottomClearanceState
 import io.github.nodyssey.ui.common.bottomBarInset
 import io.github.nodyssey.ui.common.clipboardPostToOffer
 import io.github.nodyssey.ui.common.iosPadReadableWidthSpec
@@ -92,6 +95,7 @@ import io.github.nodyssey.ui.settings.UpdateReminderViewModel
 import io.github.nodyssey.ui.settings.rememberAppLinkHandlingEnabled
 import io.github.nodyssey.ui.settings.rememberAppLinkSettingsLauncher
 import io.github.plaza.core.runCatchingExceptCancellation
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.theme.LocalOneHandMode
 import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -574,6 +578,7 @@ private class NativeShell(
                 if (!state.released) {
                     NodysseyChrome(container, settings) {
                         DeviceLocals(fixedBottomBarHeight, windowLandscape, inSplit = state.inSplit) {
+                            val overlayBottomClearance = remember { OverlayBottomClearanceState() }
                             CompositionLocalProvider(
                                 // The page's own store rather than the controller's default one, so that a
                                 // view model lives exactly as long as its entry is on the stack — see
@@ -585,6 +590,8 @@ private class NativeShell(
                                 LocalOpenReportCompare provides { stack.add(ReportCompareKey) },
                                 // Read during TabScaffold layout so narrow-gutter interpolation only runs mid-squeeze.
                                 LocalIosPadSqueezing provides { !state.squeezeWidthPt.isNaN() },
+                                // Bottom floating chrome reported by this page so the clipboard notice clears it.
+                                LocalOverlayBottomClearance provides overlayBottomClearance,
                             ) {
                                 Box(
                                     Modifier
@@ -625,6 +632,7 @@ private class NativeShell(
                                         modifier = Modifier,
                                         active = activePageState === state,
                                         offer = clipboardOffer,
+                                        bottomClearance = overlayBottomClearance,
                                         onHandled = ::handleClipboardOffer,
                                     )
                                     val reminder by updateReminderViewModel.launchReminder.collectAsStateWithLifecycle()
@@ -1725,11 +1733,17 @@ private fun BoxScope.ClipboardPostSnackbarOverlay(
     modifier: Modifier,
     active: Boolean,
     offer: ClipboardPost?,
+    bottomClearance: OverlayBottomClearanceState,
     onHandled: (ClipboardPost, open: Boolean) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardPrompt = stringResource(Res.string.clipboard_post_prompt)
     val clipboardOpen = stringResource(Res.string.clipboard_post_open)
+    val animatedBottomClearance by animateDpAsState(
+        targetValue = bottomClearance.clearance,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "iosClipboardSnackbarBottomClearance",
+    )
     LaunchedEffect(active, offer) {
         if (!active || offer == null) return@LaunchedEffect
         val result =
@@ -1741,11 +1755,12 @@ private fun BoxScope.ClipboardPostSnackbarOverlay(
             )
         onHandled(offer, result == SnackbarResult.ActionPerformed)
     }
-    SnackbarHost(
+    PlazaSnackbarHost(
         hostState = snackbarHostState,
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(bottom = animatedBottomClearance.coerceAtLeast(0.dp))
             .then(modifier),
     )
 }

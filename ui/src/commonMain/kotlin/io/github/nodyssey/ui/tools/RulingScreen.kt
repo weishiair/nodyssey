@@ -47,9 +47,11 @@ import io.github.nodyssey.data.RulingAction
 import io.github.nodyssey.data.RulingKind
 import io.github.nodyssey.data.RulingRecord
 import io.github.nodyssey.data.RulingTarget
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.JumpDestination
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.resources.Res
@@ -238,6 +240,7 @@ fun RulingScreen(
     // the bar blinks through every batch as "last item visible" flips back and forth.
     val atListTop = !listState.canScrollBackward
     val toolbarExpanded = toolbarPinned || atListTop || state.error != null || showPageSheet
+    ReportOverlayBottomClearance(if (state.records.isNotEmpty() && state.totalPages > 1) FabOverlayBottomClearance else 0.dp)
 
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),

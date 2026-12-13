@@ -109,6 +109,7 @@ import io.github.nodyssey.ui.common.CollapsedRailAction
 import io.github.nodyssey.ui.common.CollapsedRailActionButton
 import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.EmptyFeedState
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.FeedSortOrder
 import io.github.nodyssey.ui.common.JumpDestination
 import io.github.nodyssey.ui.common.LocalDisplayDensity
@@ -123,6 +124,7 @@ import io.github.nodyssey.ui.common.PageJumpSheet
 import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SelectableMenuItem
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.SortMenuItem
@@ -735,8 +737,11 @@ fun PostListScreen(
     // Track the retracting/reappearing floating navigation bar with the same spatial spec so
     // scroll-collapsing the controls never drops them ahead of the bar itself.
     val keepBottomBarVisible = LocalKeepBottomBarVisibleOnScroll.current
+    val targetBottomBarClearance =
+        if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp
+    ReportOverlayBottomClearance(targetBottomBarClearance + FabOverlayBottomClearance)
     val animatedBottomBarClearance = animateDpAsState(
-        targetValue = if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp,
+        targetValue = targetBottomBarClearance,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "feedFloatingBarClearance",
     )

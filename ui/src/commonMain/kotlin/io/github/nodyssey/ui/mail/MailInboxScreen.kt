@@ -71,7 +71,9 @@ import io.github.nodyssey.data.mail.MailAuthMode
 import io.github.nodyssey.data.mail.MailError
 import io.github.nodyssey.data.mail.MailMessage
 import io.github.nodyssey.data.session.SessionRepository
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.PlazaSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_close
@@ -364,6 +366,7 @@ fun MailInboxScreen(
         null
     }
 
+    ReportOverlayBottomClearance(if (canCompose || showLockedCompose) FabOverlayBottomClearance else 0.dp)
     Scaffold(
         modifier = modifier.then(if (oneHanded) Modifier.nestedScroll(appBarState.nestedScrollConnection) else Modifier),
         containerColor = LocalPlazaLayers.current.page,
