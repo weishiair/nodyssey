@@ -55,7 +55,9 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.StardustEntry
 import io.github.nodyssey.data.StardustType
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.NoLedgerEntriesState
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.SpendConfirmDialog
 import io.github.nodyssey.ui.common.SpendDetail
@@ -234,6 +236,7 @@ fun StardustScreen(
     // card share a column that does not scroll, and under an open title the status card's 登录 / 重试
     // starts below the fold.
     val appBarState = rememberOneHandAppBarState(initiallyExpanded = false)
+    ReportOverlayBottomClearance(if (state.uid != null) FabOverlayBottomClearance else 0.dp)
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {

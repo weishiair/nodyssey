@@ -85,6 +85,8 @@ import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
 import io.github.nodyssey.ui.common.LocalOpenNetworkCheck
+import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
+import io.github.nodyssey.ui.common.OverlayBottomClearanceState
 import io.github.nodyssey.ui.common.ThreadSharedTransition
 import io.github.nodyssey.ui.common.appName
 import io.github.nodyssey.ui.common.bottomBarClearance
@@ -705,6 +707,7 @@ fun MainNavigation(
                     clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
                 ),
         )
+        val overlayBottomClearance = remember { OverlayBottomClearanceState() }
         Box(Modifier.fillMaxSize()) {
             SinglePaneHingeAvoidance(
                 excludedBounds = if (isListDetailExpanded) emptyList() else paneDirective.excludedBounds,
@@ -754,6 +757,8 @@ fun MainNavigation(
                         LocalOpenReportCompare provides { openReportCompare() },
                         // 表情管理, 添加表情 and 图床 from an editor's emoji panel, onto whichever tab the editor is in.
                         LocalStickerNavigation provides stickerNavigation,
+                        // Bottom floating chrome reported by visible screens so shell notices clear it.
+                        LocalOverlayBottomClearance provides overlayBottomClearance,
                     ) {
                         val navigateBack: () -> Unit = {
                             if (backStack.size > 1) {
@@ -787,8 +792,9 @@ fun MainNavigation(
                 }
             }
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides navBackdrop) {
+                val navigationBottomClearance = if (useFloatingBottomBar && showNavigationSuite) bottomBarClearance else 0.dp
                 val clipboardSnackbarBottomClearance by animateDpAsState(
-                    targetValue = if (useFloatingBottomBar && showNavigationSuite) bottomBarClearance else 0.dp,
+                    targetValue = maxOf(navigationBottomClearance, overlayBottomClearance.clearance),
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                     label = "clipboardSnackbarBottomClearance",
                 )
