@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -27,15 +28,13 @@ internal fun PaddingValues.bottomWithFloatingBar(): Dp =
  * scroll behind the bar and still lets the last row scroll clear of it.
  */
 @Composable
-internal fun PaddingValues.withoutBottom(): PaddingValues {
-    val layoutDirection = LocalLayoutDirection.current
-    return PaddingValues(
-        start = calculateStartPadding(layoutDirection),
-        top = calculateTopPadding(),
-        end = calculateEndPadding(layoutDirection),
-        bottom = 0.dp,
-    )
-}
+internal fun PaddingValues.withoutBottom(): PaddingValues =
+    remember(this) {
+        // Let Modifier.padding read the collapsing header's inset during measure, not composition.
+        object : PaddingValues by this@withoutBottom {
+            override fun calculateBottomPadding(): Dp = 0.dp
+        }
+    }
 
 /** Let content scroll behind a glass header without dropping horizontal safe-area insets. */
 @Composable

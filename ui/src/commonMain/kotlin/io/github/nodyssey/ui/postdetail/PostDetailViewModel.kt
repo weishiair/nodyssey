@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.report.QualityReportParser
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.NoReadingPositions
 import io.github.nodyssey.data.PostRepository
@@ -27,6 +28,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -210,6 +212,7 @@ class PostDetailViewModel(
                         it.copy(
                             title = preview?.title.orEmpty(),
                             body = null,
+                            reports = emptyMap(),
                             comments = emptyList(),
                             commentPages = emptyList(),
                             firstLoadedPage = 1,
@@ -350,7 +353,8 @@ class PostDetailViewModel(
         visibleAuthorUids = uids
         if (!accountSettingsReady.isCompleted || !sourceState.value.showAuthorAccountInfo) return
         val repo = profiles ?: return
-        val visible = uids.intersect(uiState.value.comments.mapNotNull { it.authorUid }.toSet()).filter { it > 0 }.toSet()
+        val authors = uiState.value.readingIndex?.authorUids.orEmpty()
+        val visible = uids.filterTo(mutableSetOf()) { it > 0 && it in authors }
         (replyAuthorJobs.keys - visible).forEach { uid -> replyAuthorJobs.remove(uid)?.cancel() }
         updateState { it.copy(loadingAuthorUids = it.loadingAuthorUids.intersect(visible)) }
         visible.forEach { uid ->
@@ -387,14 +391,14 @@ class PostDetailViewModel(
     /** The reader needs this even when history, collections or an external link supplied no preview. */
     fun loadReplyCount() {
         val state = sourceState.value
-        if (!state.hasContent || state.readerLastFloor() != null || replyCountJob?.isActive == true) return
+        if (!state.hasContent || state.knowsLastFloor || replyCountJob?.isActive == true) return
         val pages = state.totalPages
         replyCountJob = viewModelScope.launch {
             val count = runCatchingExceptCancellation {
                 withContext(dispatchers.default) { repository.threadReplyCount(postId) }
             }.getOrNull() ?: return@launch
             updateState { current ->
-                if (current.hasContent && current.totalPages == pages && current.readerLastFloor() == null) {
+                if (current.hasContent && current.totalPages == pages && !current.knowsLastFloor) {
                     current.copy(replyCount = count, lastFloor = count)
                 } else {
                     current
@@ -1144,6 +1148,9 @@ data class PostDetailUiState(
     val authorScanError: SiteError? = null,
     /** Original site pages survive the filtered view's own pagination, for editing. */
     val commentSourcePages: List<Int> = emptyList(),
+    /** Produced with the sorted projection, not on flag changes or during composition. */
+    internal val readingIndex: ReadingIndex? = null,
+    internal val reports: Map<RichNode.CodeBlock, List<QualityReportParser.Part>> = emptyMap(),
 ) {
     /**
      * Whether there is a thread on screen to read and act on.
@@ -1158,17 +1165,17 @@ data class PostDetailUiState(
 
 data class ReplyAuthorInfo(val level: Int?, val joinedDays: Int?)
 
+private val PostDetailUiState.knowsLastFloor: Boolean
+    get() = lastFloor != null || (!onlyAuthor && (replyCount != null || (!hasNextPage && lastLoadedPage >= totalPages)))
+
 /** The counter must never turn original floor 121 into filtered reply 3, or invent missing totals. */
-internal fun PostDetailUiState.readerLastFloor(loaded: Int = lastLoadedFloor()): Int? {
-    val known = lastFloor ?: replyCount.takeUnless { onlyAuthor }
-    return when {
-        known != null -> maxOf(known, loaded)
-        !onlyAuthor && !hasNextPage && lastLoadedPage >= totalPages -> loaded
-        else -> null
-    }
+internal fun PostDetailUiState.readerLastFloor(loaded: Int = readingIndex?.loadedFloor ?: lastLoadedFloor()): Int? {
+    if (!knowsLastFloor) return null
+    val known = lastFloor ?: replyCount.takeUnless { onlyAuthor } ?: 0
+    return maxOf(known, loaded)
 }
 
-internal fun PostDetailUiState.lastLoadedFloor(): Int =
+private fun PostDetailUiState.lastLoadedFloor(): Int =
     comments.indices.maxOfOrNull { index ->
         if (isCrossPageHotCopy(index)) return@maxOfOrNull 0
         NodeSeekSite.parseFloorNumber(comments[index].floor) ?: 0
@@ -1196,6 +1203,22 @@ internal fun PostDetailUiState.commentKey(index: Int): Any {
     val comment = comments[index]
     val key = comment.commentId ?: comment.floor?.let { "floor:$it" } ?: "unlabelled:$index"
     return if (isCrossPageHotCopy(index)) "hot:$key" else key
+}
+
+/** Index the displayed order, not the order in the Room relation. */
+class ReadingIndex internal constructor(state: PostDetailUiState) {
+    internal val floors = state.comments.map { NodeSeekSite.parseFloorNumber(it.floor) }
+    internal val floorPositions = buildMap<Int, Int> {
+        for (index in floors.indices) {
+            val number = floors[index] ?: continue
+            if (!state.isCrossPageHotCopy(index)) getOrPut(number) { index }
+        }
+    }
+    internal val loadedFloor = floorPositions.keys.maxOrNull() ?: 0
+    internal val images = state.imageUrls()
+    internal val keys = state.comments.indices.map(state::commentKey)
+    internal val positions = keys.indices.associateBy(keys::get)
+    internal val authorUids = state.comments.mapNotNullTo(mutableSetOf()) { it.authorUid }
 }
 
 /**
@@ -1253,7 +1276,8 @@ internal class ReadingViewCache {
         val key = ReadingViewInputs(source)
         val cached = view
         if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
-        return source.readingView().also {
+        val ordered = source.readingView()
+        return ordered.copy(readingIndex = ReadingIndex(ordered)).also {
             inputs = key
             view = it
         }
@@ -1271,7 +1295,8 @@ private data class ReadingViewInputs(
     val replyCount: Int?,
     val lastFloor: Int?,
     val onlyAuthor: Boolean,
-    val authorUid: Long?,
+    val body: PostContent?,
+    val showBlockedContent: Boolean,
 ) {
     constructor(state: PostDetailUiState) : this(
         comments = state.comments,
@@ -1284,7 +1309,8 @@ private data class ReadingViewInputs(
         replyCount = state.replyCount,
         lastFloor = state.lastFloor,
         onlyAuthor = state.onlyAuthor,
-        authorUid = state.body?.authorUid,
+        body = state.body,
+        showBlockedContent = state.showBlockedContent,
     )
 }
 
@@ -1299,6 +1325,7 @@ private fun PostDetailUiState.withReadingFieldsOf(view: PostDetailUiState): Post
         hasNextPage = view.hasNextPage,
         replyCount = view.replyCount,
         lastFloor = view.lastFloor,
+        readingIndex = view.readingIndex,
     )
 
 enum class TrackMessage { TRACKED, FULL }
@@ -1311,6 +1338,40 @@ enum class TrackMessage { TRACKED, FULL }
 private class PreparedThread(val thread: ThreadSnapshot, state: PostDetailUiState) {
     val replyUids = thread.comments.mapNotNullTo(mutableSetOf()) { it.authorUid }
     val lastFloor = thread.takeUnless { it.hasNextPage }?.let { lastFloorNumber(it.comments) }
+
+    // The code block includes the ANSI spans: an edit that only changes verdict colours counts.
+    // Carry forward matches on append and drop blocks no longer in this snapshot.
+    private val reports = buildMap<RichNode.CodeBlock, List<QualityReportParser.Part>> {
+        fun visit(nodes: List<RichNode>) {
+            for (node in nodes) {
+                when (node) {
+                    is RichNode.CodeBlock -> getOrPut(node) {
+                        state.reports[node] ?: QualityReportParser.parseAll(node.code, node.spans)
+                    }
+
+                    is RichNode.Quote -> visit(node.children)
+
+                    is RichNode.ListBlock -> node.items.forEach(::visit)
+
+                    is RichNode.Tabs -> node.tabs.forEach { visit(it.children) }
+
+                    is RichNode.Fold -> visit(node.children)
+
+                    is RichNode.Paragraph, is RichNode.Heading, is RichNode.BlockImage, is RichNode.EmbeddedMedia,
+                    is RichNode.VotePlaceholder, is RichNode.StardustReceive, is RichNode.Table, RichNode.Divider,
+                    -> Unit
+                }
+            }
+        }
+
+        fun visitFloor(floor: PostContent) {
+            visit(floor.nodes)
+            visit(floor.signatureNodes)
+        }
+        thread.body?.let(::visitFloor)
+        thread.comments.forEach(::visitFloor)
+    }
+
     val readingViews = ReadingViewCache()
     val loadedFloor: Int
 
@@ -1324,6 +1385,7 @@ private class PreparedThread(val thread: ThreadSnapshot, state: PostDetailUiStat
         state.copy(
             title = thread.title,
             body = thread.body,
+            reports = reports,
             comments = thread.comments,
             replyAuthors = state.replyAuthors.filterKeys { it in replyUids },
             commentPages = thread.commentPages,

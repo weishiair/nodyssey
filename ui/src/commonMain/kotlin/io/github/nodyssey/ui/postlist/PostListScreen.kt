@@ -132,7 +132,6 @@ import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.arm
 import io.github.nodyssey.ui.common.boardFamilyColors
 import io.github.nodyssey.ui.common.boardFamilyOf
-import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
 import io.github.nodyssey.ui.common.hangFirstLineStart
@@ -736,13 +735,14 @@ fun PostListScreen(
     // Track the retracting/reappearing floating navigation bar with the same spatial spec so
     // scroll-collapsing the controls never drops them ahead of the bar itself.
     val keepBottomBarVisible = LocalKeepBottomBarVisibleOnScroll.current
-    val animatedBottomBarClearance by animateDpAsState(
+    val animatedBottomBarClearance = animateDpAsState(
         targetValue = if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "feedFloatingBarClearance",
     )
     // Expressive spatial springs overshoot past 0.dp on retraction; clamp before passing to padding.
-    val safeBottomBarClearance = animatedBottomBarClearance.coerceAtLeast(0.dp)
+    // Read only at measure time, through [bottomPadding]: the spring moves on every frame the bar does.
+    val bottomBarClearance = { animatedBottomBarClearance.value.coerceAtLeast(0.dp) }
 
     // The top bar reads state published after each composition instead of capturing it. On iOS (Compose
     // 1.13.0-alpha01) an invalidation raised mid-recomposition — a changed slot lambda, or a state written
@@ -759,7 +759,7 @@ fun PostListScreen(
                     snackbarHostState,
                     // Scaffold already lifts this above its FAB. With a page rail, that FAB lives in
                     // the content instead, so only this path needs the floating navigation clearance.
-                    modifier = Modifier.padding(bottom = if (showPageBar) safeBottomBarClearance else 0.dp),
+                    modifier = Modifier.bottomPadding { if (showPageBar) bottomBarClearance() else 0.dp },
                 )
             }
         },
@@ -809,7 +809,7 @@ fun PostListScreen(
                     // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
                     // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
                     Column(
-                        modifier = Modifier.padding(bottom = safeBottomBarClearance),
+                        modifier = Modifier.bottomPadding(bottomBarClearance),
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
@@ -848,8 +848,9 @@ fun PostListScreen(
     ) { padding, wide ->
         // The list runs on under the bottom bar and takes the bar's height as content padding — see
         // [withoutBottom].
-        val bottomInset = padding.bottomWithFloatingBar()
-        val activeBarInset = padding.calculateBottomPadding() + safeBottomBarClearance
+        // Scaffold publishes all edges together, even when only the collapsing header changes.
+        val safeBottomInset by remember(padding) { derivedStateOf { padding.calculateBottomPadding() } }
+        val bottomInset = safeBottomInset + floatingBottomBarHeight
         Box(
             Modifier
                 .padding(padding.withoutBottom())
@@ -911,7 +912,7 @@ fun PostListScreen(
                         preferHorizontal = wide || LocalIosPad.current,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(bottom = activeBarInset),
+                            .bottomPadding { safeBottomInset + bottomBarClearance() },
                     )
                 }
             }
@@ -2368,3 +2369,11 @@ private fun PostListScreenCompactPreview() {
 private fun PostListSkeletonPreview() {
     PlazaTheme { FeedSkeleton() }
 }
+
+/** Let Modifier.padding read the spring during measurement instead of recomposing the feed every frame. */
+private fun Modifier.bottomPadding(bottom: () -> Dp): Modifier =
+    padding(
+        object : PaddingValues by PaddingValues.Zero {
+            override fun calculateBottomPadding(): Dp = bottom()
+        },
+    )

@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 import coil3.Image as CoilImage
 
+internal expect val platformDefersBlockImages: Boolean
+
 @Composable
 expect fun AnimatedAsyncImage(
     model: Any?,

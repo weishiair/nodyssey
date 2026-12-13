@@ -20,13 +20,11 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.richtext.RichLinkText
@@ -42,8 +40,8 @@ import io.github.plaza.designsys.theme.TABULAR_FIGURES
  * had already drifted apart on column width, header container colour and whether a cell may wrap.
  * Both surfaces render the same kind of thing: benchmark output, wider than the screen, read by
  * comparing one row against another. Content that reads cell by cell — prose columns, cells holding
- * images — belongs in [WrapTable] instead; [specTableFits] is how a caller with mixed content
- * decides, and a post body's tables go through exactly that check.
+ * images — belongs in [WrapTable] instead. [SpecTableLayout] makes the same decision as
+ * [specTableFits] and reuses the measured dimensions to lay out a post body's table.
  *
  * The first column is pinned and the rest scroll under it. That is what makes a wide table readable
  * on a phone — scroll to the far column and you can still see which row you are on.
@@ -73,59 +71,48 @@ fun SpecTable(
     containerColor: Color = LocalPlazaLayers.current.inset,
 ) {
     if (rows.isEmpty()) return
-    val cells = rememberScrollState()
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val labelStyle = MaterialTheme.typography.bodySmall
-    val headerStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-    val cellStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR_FIGURES)
+    SpecTableLayout(columns, rows, modifier, labelMinWidth, containerColor, onOverflow = null)
+}
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(containerColor),
-    ) {
+/** A report always uses the single-line layout; posts can switch to a wrapping grid on overflow. */
+@Composable
+internal fun SpecTableLayout(
+    columns: List<AnnotatedString>,
+    rows: List<SpecRow>,
+    modifier: Modifier = Modifier,
+    labelMinWidth: Dp = MIN_COLUMN_WIDTH,
+    containerColor: Color = LocalPlazaLayers.current.inset,
+    onOverflow: (@Composable () -> Unit)?,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val available = maxWidth
-        val widths =
-            remember(columns, rows, labelMinWidth, available, density, labelStyle, headerStyle, cellStyle) {
-                columnWidths(
-                    columns = columns,
-                    rows = rows,
-                    labelMinWidth = labelMinWidth,
-                    available = available,
-                    density = density,
-                    measurer = measurer,
-                    labelStyle = labelStyle,
-                    headerStyle = headerStyle,
-                    cellStyle = cellStyle,
-                )
-            }
-        val heights =
-            remember(columns, rows, density, labelStyle, headerStyle, cellStyle) {
-                rowHeights(
-                    columns = columns,
-                    rows = rows,
-                    density = density,
-                    measurer = measurer,
-                    labelStyle = labelStyle,
-                    headerStyle = headerStyle,
-                    cellStyle = cellStyle,
-                )
-            }
-        Row {
+        val measured = rememberSpecTableMetrics(columns, rows, if (onOverflow == null) Dp.Infinity else available)
+        if (measured == null) {
+            onOverflow?.invoke()
+            return@BoxWithConstraints
+        }
+        val widths = remember(measured, labelMinWidth, available) {
+            measured.widths.fit(labelMinWidth, available)
+        }
+        val cells = rememberScrollState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .background(containerColor),
+        ) {
             Column {
-                SpecHeaderCell(text = AnnotatedString(""), width = widths.label, height = heights.header)
+                SpecHeaderCell(text = AnnotatedString(""), width = widths.label, height = measured.header)
                 rows.forEachIndexed { rowIndex, row ->
                     RichLinkText(
                         text = row.label,
-                        style = labelStyle,
+                        style = measured.labelStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .width(widths.label)
-                            .onBaseline(heights.rows[rowIndex])
+                            .onBaseline(measured.rows[rowIndex])
                             .padding(horizontal = Spacing.sm),
                     )
                 }
@@ -133,30 +120,29 @@ fun SpecTable(
             Column(modifier = Modifier.horizontalScroll(cells)) {
                 Row {
                     columns.forEachIndexed { index, column ->
-                        SpecHeaderCell(text = column, width = widths.cells[index], height = heights.header)
+                        SpecHeaderCell(text = column, width = widths.cells[index], height = measured.header)
                     }
                 }
                 rows.forEachIndexed { rowIndex, row ->
                     Row {
                         // Padded to the header's length: a row that is short is short at a known column,
                         // and a blank there is the finding.
-                        List(columns.size) { row.cells.getOrElse(it) { AnnotatedString("") } }
-                            .forEachIndexed { index, cell ->
-                                RichLinkText(
-                                    text = cell,
-                                    style = cellStyle,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    // Only a capped cell has anything to cut, and clipping it mid-glyph
-                                    // reads as a rendering fault rather than as "there is more here".
-                                    // The ellipsis is the only thing that says which.
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .width(widths.cells[index])
-                                        .onBaseline(heights.rows[rowIndex])
-                                        .padding(horizontal = Spacing.sm),
-                                )
-                            }
+                        columns.indices.forEach { index ->
+                            RichLinkText(
+                                text = row.cells.getOrElse(index) { AnnotatedString("") },
+                                style = measured.cellStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                // Only a capped cell has anything to cut, and clipping it mid-glyph
+                                // reads as a rendering fault rather than as "there is more here".
+                                // The ellipsis is the only thing that says which.
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .width(widths.cells[index])
+                                    .onBaseline(measured.rows[rowIndex])
+                                    .padding(horizontal = Spacing.sm),
+                            )
+                        }
                     }
                 }
             }
@@ -205,31 +191,7 @@ fun specTableFits(
     available: Dp,
 ): Boolean {
     if (rows.isEmpty()) return true
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val labelStyle = MaterialTheme.typography.bodySmall
-    val headerStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-    val cellStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR_FIGURES)
-    return remember(columns, rows, available, density, labelStyle, headerStyle, cellStyle) {
-        fun intrinsic(
-            text: AnnotatedString,
-            style: TextStyle,
-        ): Dp = with(density) {
-            measurer.measure(text = text, style = style, softWrap = false, maxLines = 1).size.width.toDp()
-        }
-
-        val padding = Spacing.sm * 2
-        val label = rows.maxOf { intrinsic(it.label, labelStyle) } + padding
-        if (label > available * MAX_LABEL_FRACTION) return@remember false
-        columns.indices.all { index ->
-            val widest =
-                rows.fold(intrinsic(columns[index], headerStyle)) { acc, row ->
-                    val cell = row.cells.getOrNull(index) ?: return@fold acc
-                    maxOf(acc, intrinsic(cell, cellStyle))
-                }
-            widest + padding <= available * MAX_CELL_FRACTION
-        }
-    }
+    return rememberSpecTableMetrics(columns, rows, available) != null
 }
 
 private class ColumnWidths(
@@ -248,40 +210,12 @@ private class ColumnWidths(
  * one off screen to defend, and the spare room does the most good in exactly the column that was
  * cut short.
  */
-private fun columnWidths(
-    columns: List<AnnotatedString>,
-    rows: List<SpecRow>,
+private fun ColumnWidths.fit(
     labelMinWidth: Dp,
     available: Dp,
-    density: Density,
-    measurer: TextMeasurer,
-    labelStyle: TextStyle,
-    headerStyle: TextStyle,
-    cellStyle: TextStyle,
 ): ColumnWidths {
-    fun intrinsic(
-        text: AnnotatedString,
-        style: TextStyle,
-    ): Dp = with(density) {
-        measurer.measure(text = text, style = style, softWrap = false, maxLines = 1).size.width.toDp()
-    }
-
-    val padding = Spacing.sm * 2
-    val label =
-        (rows.maxOf { intrinsic(it.label, labelStyle) } + padding)
-            .coerceAtLeast(labelMinWidth)
-            .coerceAtMost(available * MAX_LABEL_FRACTION)
-    val cells =
-        List(columns.size) { index ->
-            val widest =
-                rows.fold(intrinsic(columns[index], headerStyle)) { acc, row ->
-                    val cell = row.cells.getOrNull(index) ?: return@fold acc
-                    maxOf(acc, intrinsic(cell, cellStyle))
-                }
-            (widest + padding)
-                .coerceAtLeast(MIN_COLUMN_WIDTH)
-                .coerceAtMost(available * MAX_CELL_FRACTION)
-        }
+    val label = label.coerceAtLeast(labelMinWidth).coerceAtMost(available * MAX_LABEL_FRACTION)
+    val cells = cells.map { it.coerceAtLeast(MIN_COLUMN_WIDTH).coerceAtMost(available * MAX_CELL_FRACTION) }
     val sum = cells.fold(0.dp, Dp::plus)
     val slack = available - label - sum
     if (slack <= 0.dp || sum <= 0.dp) return ColumnWidths(label, cells)
@@ -294,7 +228,10 @@ private class RowMetrics(
     val height: Dp,
 )
 
-private class RowHeights(
+private class SpecTableMetrics(
+    val widths: ColumnWidths,
+    val labelStyle: TextStyle,
+    val cellStyle: TextStyle,
     val header: RowMetrics,
     val rows: List<RowMetrics>,
 )
@@ -311,34 +248,54 @@ private class RowHeights(
  * sits its first baseline on the row's lowest one, and the row is as tall as the deepest
  * descent below it — what a browser's `vertical-align: baseline` does for a table row.
  */
-private fun rowHeights(
+@Composable
+private fun rememberSpecTableMetrics(
     columns: List<AnnotatedString>,
     rows: List<SpecRow>,
-    density: Density,
-    measurer: TextMeasurer,
-    labelStyle: TextStyle,
-    headerStyle: TextStyle,
-    cellStyle: TextStyle,
-): RowHeights {
-    fun metrics(
-        texts: List<Pair<AnnotatedString, TextStyle>>,
-        padding: Dp,
-    ): RowMetrics = with(density) {
-        val layouts =
-            texts.map { (text, style) ->
-                measurer.measure(text = text, style = style, softWrap = false, maxLines = 1)
-            }
-        val ascent = layouts.maxOf { it.firstBaseline }
-        val descent = layouts.maxOf { it.size.height - it.firstBaseline }
-        RowMetrics(baseline = padding + ascent.toDp(), height = padding * 2 + (ascent + descent).toDp())
-    }
+    available: Dp,
+): SpecTableMetrics? {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.bodySmall
+    val headerStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+    val cellStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR_FIGURES)
+    return remember(columns, rows, available, measurer, density, labelStyle, headerStyle, cellStyle) {
+        val padding = Spacing.sm * 2
+        var labelWidth = 0.dp
+        val widths = MutableList(columns.size) { 0.dp }
 
-    val header = metrics((listOf(AnnotatedString("")) + columns).map { it to headerStyle }, HEADER_PADDING)
-    val body =
-        rows.map { row ->
-            metrics(listOf(row.label to labelStyle) + row.cells.map { it to cellStyle }, ROW_PADDING)
+        // Keep dimensions only. A single over-wide cell can hand the table to WrapTable immediately.
+        fun metrics(
+            label: AnnotatedString,
+            cells: List<AnnotatedString>,
+            header: Boolean,
+        ): RowMetrics? = with(density) {
+            val first = measurer.measure(label, if (header) headerStyle else labelStyle, softWrap = false, maxLines = 1)
+            if (!header) {
+                labelWidth = maxOf(labelWidth, first.size.width.toDp() + padding)
+                if (labelWidth > available * MAX_LABEL_FRACTION) return@with null
+            }
+            var ascent = first.firstBaseline
+            var descent = first.size.height - first.firstBaseline
+            val style = if (header) headerStyle else cellStyle
+            cells.forEachIndexed { index, cell ->
+                val layout = measurer.measure(cell, style, softWrap = false, maxLines = 1)
+                if (index < widths.size) {
+                    val width = layout.size.width.toDp() + padding
+                    if (width > available * MAX_CELL_FRACTION) return@with null
+                    widths[index] = maxOf(widths[index], width)
+                }
+                ascent = maxOf(ascent, layout.firstBaseline)
+                descent = maxOf(descent, layout.size.height - layout.firstBaseline)
+            }
+            val vertical = if (header) HEADER_PADDING else ROW_PADDING
+            RowMetrics(baseline = vertical + ascent.toDp(), height = vertical * 2 + (ascent + descent).toDp())
         }
-    return RowHeights(header, body)
+
+        val header = metrics(AnnotatedString(""), columns, header = true) ?: return@remember null
+        val body = rows.map { metrics(it.label, it.cells, header = false) ?: return@remember null }
+        SpecTableMetrics(ColumnWidths(labelWidth, widths), labelStyle, cellStyle, header, body)
+    }
 }
 
 /** Sizes a cell to its row and places its text so the first baseline lands on the row's. */

@@ -26,6 +26,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.RichNode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -220,6 +221,9 @@ class PostDetailViewModelTest {
 
         assertEquals(listOf(1), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply), vm.uiState.value.comments)
+        val firstIndex = requireNotNull(vm.uiState.value.readingIndex)
+        assertNull(firstIndex.floorPositions[12])
+        assertEquals(3, firstIndex.loadedFloor)
         val firstRead = requireNotNull(database.readMarkDao().find(42))
         assertEquals(3, firstRead.lastSeenCommentCount)
         assertNull(firstRead.commentCount)
@@ -230,6 +234,8 @@ class PostDetailViewModelTest {
         val state = vm.uiState.value
         assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        val originalPosition = requireNotNull(state.readingIndex).floorPositions.getValue(12)
+        assertEquals(laterReply, state.comments[originalPosition])
         val lastRead = requireNotNull(database.readMarkDao().find(42))
         assertEquals(12, lastRead.lastSeenCommentCount)
         assertEquals(12, lastRead.commentCount)
@@ -1112,14 +1118,20 @@ class PostDetailViewModelTest {
     @Test
     fun `removing session data clears a still alive detail entry`() =
         runTest(dispatcher) {
+            val source = javaClass.classLoader!!.getResourceAsStream("fixtures/reports/ip-quality.txt")!!.bufferedReader().use { it.readText() }
+            val block = RichNode.CodeBlock(source, "ansi")
+            val body = FakePostRemoteDataSource.content("report").copy(nodes = listOf(RichNode.Fold("IP", listOf(block))))
+            remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, body) }
             repository.refreshThread(postId = 42, page = 1)
             val vm = viewModel()
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.body)
+            assertEquals("86.53.*.*", vm.uiState.value.reports.getValue(block).single().report.target)
 
             repository.clearSessionData()
             advanceUntilIdle()
 
+            assertTrue(vm.uiState.value.reports.isEmpty())
             assertNull(vm.uiState.value.body)
             assertTrue(vm.uiState.value.comments.isEmpty())
             assertEquals(1, vm.uiState.value.lastLoadedPage)

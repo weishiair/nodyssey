@@ -91,6 +91,7 @@ internal fun ThreadReadingControls(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
     bottomInset: Dp = 0.dp,
+    isScrolling: () -> Boolean = { false },
 ) {
     val inset = bottomBarInset(bottomInset)
     if (nativeControls || LocalPlazaLayers.current.frostedGlass) {
@@ -99,10 +100,10 @@ internal fun ThreadReadingControls(
         FloatingBottomBarVisibility(visibleState = visibility, modifier = modifier) {
             // Include the safe area in the sliding content so the row starts below the screen,
             // not partly visible in the home-indicator area before its entrance.
-            ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, Modifier.padding(bottom = inset))
+            ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, isScrolling, Modifier.padding(bottom = inset))
         }
     } else if (visible) {
-        ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, modifier.padding(bottom = inset))
+        ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, isScrolling, modifier.padding(bottom = inset))
     }
 }
 
@@ -112,6 +113,7 @@ private fun ThreadReadingControlsRow(
     lastFloor: Int?,
     onJump: () -> Unit,
     onReply: () -> Unit,
+    isScrolling: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val layers = LocalPlazaLayers.current
@@ -149,6 +151,7 @@ private fun ThreadReadingControlsRow(
                                         shape = FloatingCapsuleShape,
                                         elevated = true,
                                         backdrop = backdrop,
+                                        isScrolling = isScrolling,
                                         style = GlassSurfaceStyle.Navigation,
                                     )
                             } else {
@@ -197,6 +200,7 @@ private fun ThreadReadingControlsRow(
                                     shape = fabShape,
                                     elevated = true,
                                     backdrop = backdrop,
+                                    isScrolling = isScrolling,
                                     hueTint = scheme.primary,
                                     surfaceTint = lerp(
                                         scheme.primaryContainer,
