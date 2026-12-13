@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
@@ -395,7 +396,9 @@ fun rememberLiquidGlassBackdrop(
  * active); a no-op otherwise.
  */
 fun Modifier.liquidGlassBackdropSource(backdrop: LayerBackdrop?): Modifier =
-    if (backdrop != null) this.layerBackdrop(backdrop) else this
+    // Backdrop 2.0.1 draws its children both to the screen and to the capture. Reuse the same
+    // display list for both draws, especially when the pager sits inside the navigation capture.
+    if (backdrop != null) layerBackdrop(backdrop).graphicsLayer() else this
 
 /**
  * Full-width frosted matte header backdrop for top app bars (covering the status bar and toolbar
@@ -465,6 +468,7 @@ fun Modifier.glassFloatingTopBarScrim(
     backdrop: Backdrop?,
     baseColor: Color,
     scrimAlpha: Float,
+    isScrolling: () -> Boolean = { false },
 ): Modifier {
     if (!layers.backdropGlass) return this
     val edgeTint = if (darkTheme) lerp(baseColor, Color.Black, 0.20f) else lerp(baseColor, Color.White, 0.35f)
@@ -488,8 +492,10 @@ fun Modifier.glassFloatingTopBarScrim(
             backdrop = backdrop,
             shape = { RectangleShape },
             effects = {
-                vibrancy()
-                blur((12.dp * clamped).coerceAtLeast(1.dp).toPx())
+                val scrolling = isScrolling()
+                if (!scrolling) vibrancy()
+                val radius = if (scrolling) 6.dp else 12.dp
+                blur((radius * clamped).coerceAtLeast(1.dp).toPx())
             },
             highlight = null,
             shadow = null,
@@ -590,6 +596,7 @@ fun Modifier.glassChromeSurface(
     surfaceTint: Color = Color.Unspecified,
     hueTint: Color = Color.Unspecified,
     style: GlassSurfaceStyle = GlassSurfaceStyle.Control,
+    isScrolling: () -> Boolean = { false },
 ): Modifier {
     if (!layers.backdropGlass) {
         return this
@@ -625,6 +632,12 @@ fun Modifier.glassChromeSurface(
             backdrop = backdrop,
             shape = { shape },
             effects = {
+                // Backdrop observes reads here, so a fling can drop the extra shader passes
+                // without recomposing the controls or changing their shape and hit targets.
+                if (isScrolling()) {
+                    blur(4.dp.toPx())
+                    return@drawBackdrop
+                }
                 vibrancy()
                 blur(
                     when (style) {

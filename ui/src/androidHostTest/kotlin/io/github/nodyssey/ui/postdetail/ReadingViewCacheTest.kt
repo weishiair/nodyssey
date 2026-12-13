@@ -1,6 +1,7 @@
 package io.github.nodyssey.ui.postdetail
 
 import io.github.nodyssey.data.FakePostRemoteDataSource
+import io.github.plaza.core.richtext.RichNode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -47,6 +48,36 @@ class ReadingViewCacheTest {
                     hasNextPage = false,
                 ),
             )
-        for (state in updates) assertEquals(state.readingView(), cache.viewOf(state))
+        for (state in updates) {
+            val expected = state.readingView()
+            val actual = cache.viewOf(state)
+            assertEquals(expected, actual.copy(readingIndex = null))
+            assertEquals(expected.readerLastFloor(), actual.readerLastFloor())
+        }
+    }
+
+    @Test
+    fun `viewer and scrollbar follow featured replies, blocked content and the author filter`() {
+        val cache = ReadingViewCache()
+        val source = thread.copy(
+            comments = thread.comments.map { comment ->
+                comment.copy(
+                    isBlocked = comment.commentId == 2L,
+                    nodes = listOf(RichNode.BlockImage("${comment.commentId}.png", null)),
+                )
+            },
+        )
+        val appending = cache.viewOf(source.copy(isAppending = true))
+        val index = requireNotNull(appending.readingIndex)
+        assertEquals(listOf("3.png", "1.png", "4.png"), index.images)
+        assertEquals(listOf("body", "comments-header", 3L, 1L, 2L, 4L, "appending"), appending.readingItemKeys(index))
+        assertEquals(setOf(8L), appending.visibleReplyAuthorUids(setOf(3L, 2L)))
+
+        val revealed = cache.viewOf(source.copy(showBlockedContent = true))
+        assertEquals(listOf("3.png", "1.png", "2.png", "4.png"), revealed.readingIndex?.images)
+        val filtered = cache.viewOf(source.copy(onlyAuthor = true))
+        val filteredIndex = requireNotNull(filtered.readingIndex)
+        assertEquals(listOf("4.png"), filteredIndex.images)
+        assertEquals(listOf("body", "comments-header", 2L, 4L, "thread-end"), filtered.readingItemKeys(filteredIndex))
     }
 }

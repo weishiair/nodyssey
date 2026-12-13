@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.richtext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,13 +76,15 @@ fun PostRichContent(
     )
 }
 
+/** Prepared with the thread snapshot so landing on a report never changes the floor's height. */
+internal val LocalPreparedReports = compositionLocalOf<Map<RichNode.CodeBlock, List<QualityReportParser.Part>>> { emptyMap() }
+
 /**
  * Draws a benchmark report as a report and everything else as code.
  *
  * The test is whether [QualityReportParser] can make sense of the text, not what language the site
  * tagged it with: `language-ansi` is also how an unrelated coloured terminal paste arrives, and that
- * is not a report. Parsing is cheap next to the layout it feeds and is remembered on the node, so a
- * scroll past a thread of them does not repeat it.
+ * is not a report. Outside a thread (e.g. an editor preview), remember the parse on the node.
  *
  * It is still parsed under 原文 ([ReportFormat.SOURCE]): the parse is what says this block is a
  * report at all rather than an ordinary code block, and its title is what the inline block is
@@ -89,7 +92,7 @@ fun PostRichContent(
  */
 @Composable
 private fun CodeOrReport(node: RichNode.CodeBlock) {
-    val parts = remember(node) { QualityReportParser.parseAll(node.code, node.spans) }
+    val parts = LocalPreparedReports.current[node] ?: remember(node) { QualityReportParser.parseAll(node.code, node.spans) }
     if (parts.isEmpty()) {
         CodeBlockView(node)
         return
