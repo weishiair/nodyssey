@@ -88,13 +88,19 @@ internal class ThreadSnapshotDecoder(
     }
 }
 
+// Older builds cached framed 404s as fresh threads. A later page may have replies but no body.
+private const val READABLE_THREAD = """
+    SELECT * FROM post_details WHERE postId = :postId
+    AND (body IS NOT NULL OR EXISTS (SELECT 1 FROM post_comments WHERE postId = :postId))
+"""
+
 @Dao
 interface PostDetailDao {
     @Transaction
-    @Query("SELECT * FROM post_details WHERE postId = :postId")
+    @Query(READABLE_THREAD)
     fun observeThread(postId: Long): Flow<CachedThread?>
 
-    @Query("SELECT * FROM post_details WHERE postId = :postId")
+    @Query(READABLE_THREAD)
     suspend fun findDetail(postId: Long): PostDetailEntity?
 
     /**

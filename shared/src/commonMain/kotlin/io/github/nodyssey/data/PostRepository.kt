@@ -9,6 +9,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.data.composer.PostPermission
 import io.github.nodyssey.data.local.CacheSessionEntity
 import io.github.nodyssey.data.local.CommentEntity
 import io.github.nodyssey.data.local.FeedPostRow
@@ -606,6 +607,13 @@ class OfflineFirstPostRepository(
         val fetched =
             runCatchingExceptCancellation { remote.loadDetail(postId, page) to clock.nowMillis() }
                 .recoverCatching { thrown ->
+                    // NodeSeek can hide a level-gated thread behind a bare 404 for guests.
+                    if (thrown is SiteException && thrown.error == SiteError.Http(404) &&
+                        database.cacheSessionDao().find()?.authenticated == false &&
+                        database.feedDao().findPost(postId)?.lockLevel?.let(::PostPermission)?.requiredLevel != null
+                    ) {
+                        throw SiteException(SiteError.LoginRequired, cause = thrown)
+                    }
                     val stored = storedPageFor(postId, page, thrown) ?: throw thrown
                     stored.detail to stored.downloadedAtMillis
                 }.getOrThrow()
