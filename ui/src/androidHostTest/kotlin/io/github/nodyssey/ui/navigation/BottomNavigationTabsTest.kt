@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -79,7 +80,7 @@ class BottomNavigationTabsTest {
     }
 
     @Test
-    fun `liquid glass capture layer scopes accent color through LocalLiquidGlassTabAccentColor`() {
+    fun `only a moving glass lens mounts the accent capture row`() {
         val observedAccents = mutableSetOf<Color>()
         val expectedAccent = Color.White
 
@@ -95,17 +96,24 @@ class BottomNavigationTabsTest {
                         containerColor = Color.Black.copy(alpha = 0.6f),
                         accentColor = expectedAccent,
                         darkTheme = true,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).testTag("bottom-tabs"),
                     ) {
-                        observedAccents.add(LocalLiquidGlassTabAccentColor.current)
+                        val accent = LocalLiquidGlassTabAccentColor.current
+                        DisposableEffect(accent) {
+                            observedAccents.add(accent)
+                            onDispose { observedAccents.remove(accent) }
+                        }
                     }
                 }
             }
         }
 
-        compose.runOnIdle {
-            assertEquals(setOf(Color.Unspecified, expectedAccent), observedAccents)
-        }
+        val tabs = compose.onNodeWithTag("bottom-tabs")
+        compose.runOnIdle { assertEquals(setOf(Color.Unspecified), observedAccents) }
+        tabs.performTouchInput { down(center) }
+        compose.runOnIdle { assertEquals(setOf(Color.Unspecified, expectedAccent), observedAccents) }
+        tabs.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(setOf(Color.Unspecified), observedAccents) }
     }
 
     @Test
