@@ -4,5 +4,5 @@
   translations carry no `app_name`, so this one copy wins in every language.
 -->
 <resources>
-    <string name="app_name" translatable="false">Nodyssey Dev</string>
+    <string name="app_name" translatable="false">Nodyssey Air Dev</string>
 </resources>

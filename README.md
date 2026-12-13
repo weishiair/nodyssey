@@ -1,6 +1,6 @@
 <div align="center">
 
-# Nodyssey
+# Nodyssey Air
 
 **一个为 NodeSeek 而生的开源客户端**
 
@@ -15,7 +15,7 @@
 
 </div>
 
-> 本项目是 [Nodyssey](https://github.com/5151561/nodyssey) 的非官方分支，与 NodeSeek 官方无关。保留原项目署名，并遵循 GPL-3.0 许可证。
+> 本项目（**Nodyssey Air**）是基于 [Nodyssey](https://github.com/5151561/nodyssey) 的非官方直连衍生分支，与官方原版 Nodyssey 及 NodeSeek 站方均无隶属关系。保留原项目署名，并遵循 GPL-3.0 许可证。
 
 ## 界面预览
 
@@ -27,7 +27,7 @@
 
 ## 免代理直连，少一点折腾
 
-Nodyssey 内置加密 DNS（DoH）和 ECH 支持：DoH 通过加密连接解析域名，ECH 在服务端及客户端条件满足时保护 TLS 握手中的域名信息。配合内置的 **Weishiair DoH（ECH）**，可以在部分网络中尝试不使用代理访问 NodeSeek。
+Nodyssey Air 内置加密 DNS（DoH）和 ECH 支持：DoH 通过加密连接解析域名，ECH 在服务端及客户端条件满足时保护 TLS 握手中的域名信息。配合内置的 **Weishiair DoH（ECH）**，可以在部分网络中尝试不使用代理访问 NodeSeek。
 
 **开始使用：**
 
