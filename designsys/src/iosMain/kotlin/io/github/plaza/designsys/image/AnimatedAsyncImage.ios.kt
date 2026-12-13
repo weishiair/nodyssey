@@ -31,6 +31,8 @@ import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import kotlin.time.TimeSource
 
+internal actual val platformDefersBlockImages = false
+
 private object AnimationClock {
     val epoch = TimeSource.Monotonic.markNow()
     val active = MutableStateFlow(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)

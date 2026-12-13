@@ -8,6 +8,8 @@ import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 
+internal actual val platformDefersBlockImages = true
+
 @Composable
 actual fun AnimatedAsyncImage(
     model: Any?,

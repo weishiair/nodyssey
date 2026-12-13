@@ -1,11 +1,21 @@
 package io.github.plaza.designsys.richtext
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -18,6 +28,7 @@ import coil3.test.FakeImageLoaderEngine
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +65,48 @@ class BlockImageRevisitTest {
 
     /** Held open from the second request on, so the revisit is asserted while it is still loading. */
     private val neverArrives = CompletableDeferred<Unit>()
+
+    @Test
+    fun `a long post requests a distant image only on its first visit`() {
+        var requests = 0
+        val engine =
+            FakeImageLoaderEngine
+                .Builder()
+                .intercept({ it == url }) { chain ->
+                    requests++
+                    SuccessResult(
+                        image = ColorImage(width = 800, height = 600),
+                        request = chain.request,
+                        dataSource = DataSource.MEMORY,
+                    )
+                }.build()
+        composeRule.setContent {
+            setSingletonImageLoaderFactory { context ->
+                ImageLoader.Builder(context).components { add(engine) }.build()
+            }
+            PlazaTheme {
+                CompositionLocalProvider(LocalDeferBlockImages provides true) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Start")
+                        Spacer(Modifier.height(1600.dp))
+                        RichContent(
+                            nodes = listOf(RichNode.BlockImage(url = url, alt = "Report")),
+                            onLinkClick = {},
+                            onImageClick = {},
+                        )
+                        Text("End")
+                    }
+                }
+            }
+        }
+
+        composeRule.runOnIdle { assertEquals(0, requests) }
+        composeRule.onNodeWithText("End").performScrollTo()
+        composeRule.runOnIdle { assertEquals(1, requests) }
+        composeRule.onNodeWithText("Start").performScrollTo()
+        composeRule.onNodeWithText("End").performScrollTo()
+        composeRule.runOnIdle { assertEquals(1, requests) }
+    }
 
     @Test
     fun `an image that has been seen once holds its own height while it reloads`() {
