@@ -57,6 +57,8 @@ import io.github.nodyssey.ui.resources.status_no_results_body
 import io.github.nodyssey.ui.resources.status_no_results_title
 import io.github.nodyssey.ui.resources.status_not_wired_body
 import io.github.nodyssey.ui.resources.status_not_wired_title
+import io.github.nodyssey.ui.resources.status_post_sign_in_body
+import io.github.nodyssey.ui.resources.status_post_unavailable_title
 import io.github.nodyssey.ui.resources.status_private_post_body
 import io.github.nodyssey.ui.resources.status_private_post_title
 import io.github.nodyssey.ui.resources.status_query_too_short_body
@@ -193,6 +195,7 @@ fun SiteErrorState(
     val extra = LocalPlazaExtraColors.current
     val retry = StatusAction(stringResource(Res.string.action_retry), Icons.Default.Refresh, onRetry)
     val uriHandler = LocalUriHandler.current
+    val isPost = readablePageUrl?.let(NodeSeekSite::parseInternalRoute) is NodeSeekSite.InternalRoute.Post
 
     when (error) {
         is SiteError.Cloudflare ->
@@ -222,7 +225,7 @@ fun SiteErrorState(
                 } else {
                     stringResource(Res.string.status_sign_in_title_board, boardTitle)
                 },
-                description = stringResource(Res.string.status_sign_in_body, siteName),
+                description = stringResource(if (isPost) Res.string.status_post_sign_in_body else Res.string.status_sign_in_body, siteName),
                 primaryAction = StatusAction(stringResource(Res.string.action_sign_in), onSignIn ?: onOpenBrowser),
                 secondaryAction =
                 onBrowseElsewhere?.let {
@@ -354,7 +357,10 @@ fun SiteErrorState(
                 shape = StatusShapes.NetworkError,
                 containerColor = extra.warningContainer,
                 iconColor = extra.onWarningContainer,
-                title = stringResource(Res.string.status_http_title, error.statusCode),
+                title = when {
+                    isPost && error.statusCode == 404 -> stringResource(Res.string.status_post_unavailable_title)
+                    else -> stringResource(Res.string.status_http_title, error.statusCode)
+                },
                 description = stringResource(Res.string.status_generic_body),
                 primaryAction = retry,
                 secondaryAction =

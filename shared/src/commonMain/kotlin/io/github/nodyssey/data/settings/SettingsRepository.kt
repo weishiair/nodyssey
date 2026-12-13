@@ -111,7 +111,7 @@ class SettingsRepository(
                 bottomBarPosition = preferences[KEY_BOTTOM_BAR_POSITION]
                     ?.let { runCatching { BottomBarPosition.valueOf(it) }.getOrNull() }
                     ?: BottomBarPosition.MEDIUM,
-                sharedElementTransition = preferences[KEY_SHARED_ELEMENT_TRANSITION] ?: false,
+                sharedElementTransition = preferences[KEY_SHARED_ELEMENT_TRANSITION] ?: true,
                 predictiveBack = preferences[KEY_PREDICTIVE_BACK] ?: true,
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
@@ -1015,7 +1015,7 @@ data class UserSettings(
     val frostedGlass: Boolean = true,
     val bottomBarStyle: BottomBarStyle = BottomBarStyle.FLOATING,
     val bottomBarPosition: BottomBarPosition = BottomBarPosition.MEDIUM,
-    val sharedElementTransition: Boolean = false,
+    val sharedElementTransition: Boolean = true,
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,

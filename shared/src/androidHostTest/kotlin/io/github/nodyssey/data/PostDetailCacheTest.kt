@@ -1,11 +1,19 @@
 package io.github.nodyssey.data
 
+import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.html.Fixtures
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.RichContentJson
 import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.model.TitleKeywordKind
+import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.net.RecordingTransport
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.net.SiteHtmlClient
+import io.github.plaza.core.net.httpResponse
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import kotlinx.coroutines.flow.first
@@ -20,6 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlin.test.assertFailsWith
 
 /** How a thread accumulates across comment pages, and what a re-fetch is allowed to overwrite. */
 @RunWith(RobolectricTestRunner::class)
@@ -38,6 +47,42 @@ class PostDetailCacheTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `a framed 404 offers sign in only for a guest on a known level gated thread`() = runTest {
+        val url = NodeSeekSite.BASE_URL + NodeSeekSite.postPath(42)
+        val dispatchers = AppDispatchers()
+        suspend fun failure(fixture: String = "post-not-found.html", status: Int = 404): SiteError {
+            val transport = RecordingTransport(httpResponse(Fixtures.load(fixture), status, url))
+            val client = SiteHtmlClient(transport, dispatchers, NodeSeekSite.CONFIG)
+            val posts = OfflineFirstPostRepository(database, NetworkPostDataSource(client, dispatchers), clock)
+            return assertFailsWith<SiteException> { posts.refreshThread(42, 1) }.error
+        }
+
+        repository.reconcileSession(isSignedIn = false, fingerprint = 0)
+        assertEquals(SiteError.Http(404), failure())
+        val locked = FakePostRemoteDataSource.summary(null, 1).copy(postId = 42, isLocked = true, lockLevel = 1)
+        database.feedDao().upsertPosts(listOf(locked.toEntity(clock.nowMillis())))
+        assertEquals(SiteError.LoginRequired, failure())
+        assertEquals(SiteError.PrivatePost, failure("post-private.html"))
+        assertNull(repository.thread(42).first())
+
+        repository.reconcileSession(isSignedIn = true, fingerprint = 123)
+        repository.refreshThread(42, 1)
+        val cached = requireNotNull(repository.thread(42).first())
+        assertEquals(SiteError.LevelRequired(5), failure("post-level-required.html"))
+        assertEquals(SiteError.Http(404), failure())
+        assertEquals(SiteError.Unparsable, failure(status = 200))
+        assertEquals(cached, repository.thread(42).first())
+    }
+
+    @Test
+    fun `a cached empty response from an older build cannot skip a fresh request`() = runTest {
+        database.postDetailDao().saveThreadPage(42, "", null, 1, 1, emptyList(), clock.nowMillis(), true)
+        assertNull(repository.thread(42).first())
+        assertFalse(repository.isThreadFresh(42))
+        assertNull(repository.cachedPages(42))
     }
 
     @Test

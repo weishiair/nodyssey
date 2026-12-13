@@ -1,5 +1,6 @@
 package io.github.nodyssey.data.dns
 
+import io.github.nodyssey.core.net.awaitRecords
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.runCatchingExceptCancellation
@@ -26,12 +27,12 @@ class OkHttpDnsResolutionTester(
     override suspend fun resolve(): Result<DnsResolution> = withContext(dispatchers.io) {
         runCatchingExceptCancellation {
             val started = clock.nowMillis()
-            val addresses = dns().lookup(host)
+            val addresses = dns().newCall(Dns.Request(host)).awaitRecords().filterIsInstance<Dns.Record.IpAddress>()
             DnsResolution(
                 host = host,
                 // `hostAddress` is the numeric form; the `InetAddress` itself prints as `host/address`,
                 // which is the hostname asked about and the answer glued together.
-                addresses = addresses.mapNotNull { it.hostAddress },
+                addresses = addresses.mapNotNull { it.address.hostAddress },
                 elapsedMillis = clock.nowMillis() - started,
             )
         }

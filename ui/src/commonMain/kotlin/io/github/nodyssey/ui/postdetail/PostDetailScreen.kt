@@ -138,6 +138,7 @@ import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.RoleBadgeRow
 import io.github.nodyssey.ui.common.SiteErrorSnackbar
 import io.github.nodyssey.ui.common.SiteErrorState
@@ -502,6 +503,7 @@ fun PostDetailScreen(
 ) {
     val listState = rememberLazyListState()
     val readingControlsHeight = if (state.hasContent && !replyOpen) bottomBarClearance() else 0.dp
+    ReportOverlayBottomClearance(readingControlsHeight)
     val pullToRefreshState = rememberPullToRefreshState()
     var isScrollbarDragging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -757,7 +759,6 @@ fun PostDetailScreen(
     val readingLayoutReady by remember(listState, readingItemKeys) {
         derivedStateOf { listState.layoutInfo.matchesReadingItems(readingItemKeys) }
     }
-    val isScrolling = { listState.isScrollInProgress }
     // Read floor changes in the controls' own composition scope, independently of the thread list.
     val readingOverlays: @Composable BoxScope.(Dp, Dp) -> Unit = { topInset, bottomInset ->
         val displayedFloor =
@@ -779,7 +780,6 @@ fun PostDetailScreen(
         }
 
         ThreadReadingControls(
-            isScrolling = isScrolling,
             currentFloor = displayedFloor,
             lastFloor = lastFloor,
             onJump = { showPageSheet = true },
@@ -838,7 +838,6 @@ fun PostDetailScreen(
                         onCollect = { if (state.isSignedIn) onCollect() else onSignIn() },
                         pageColor = pageColor,
                         contentUnderBar = listState.canScrollBackward,
-                        isScrolling = isScrolling,
                     )
                 }
             },
@@ -1292,7 +1291,6 @@ private fun ReplySurface(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailTopBar(
-    isScrolling: () -> Boolean,
     title: String,
     showTitle: Boolean,
     /** Jumps to the opening post, for the reads that start on a page without one. Null when there is nothing to jump to. */
@@ -1378,7 +1376,6 @@ private fun DetailTopBar(
                         layers = layers,
                         darkTheme = darkTheme,
                         backdrop = backdrop,
-                        isScrolling = isScrolling,
                         baseColor = pageColor,
                         scrimAlpha = topScrimAlpha,
                     ),
@@ -1422,7 +1419,6 @@ private fun DetailTopBar(
                                             shape = CircleShape,
                                             elevated = true,
                                             backdrop = backdrop,
-                                            isScrolling = isScrolling,
                                         )
                                 } else {
                                     Modifier
@@ -1455,7 +1451,6 @@ private fun DetailTopBar(
                                         shape = FloatingCapsuleShape,
                                         elevated = true,
                                         backdrop = backdrop,
-                                        isScrolling = isScrolling,
                                     ),
                                 )
                             }

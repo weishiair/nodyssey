@@ -279,6 +279,7 @@ class IosAppContainer(
 
     private val encryptedTransport by lazy {
         AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
             fallback = NSUrlSessionTransport { forumSession.current },
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
@@ -616,6 +617,7 @@ class IosAppContainer(
             }
             val cookies = SessionCookies(NodeSeekSite.CONFIG, AppleCookieStore(storage))
             val encrypted = AppleEchTransport(
+                routeNetwork = IosImageNetworkMonitor::routeNetwork,
                 fallback = NSUrlSessionTransport { isolated.current }, config = { dohPolicy.currentConfig() },
                 usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
                 userAgent = userAgent.value, acceptLanguage = acceptLanguage, referer = "${NodeSeekSite.BASE_URL}/",
@@ -695,6 +697,7 @@ class IosAppContainer(
             }
         }
         val encryptedNoRedirect = AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
             fallback = noRedirectFallback,
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },

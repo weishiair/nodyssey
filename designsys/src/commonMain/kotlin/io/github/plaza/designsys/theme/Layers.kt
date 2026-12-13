@@ -468,7 +468,6 @@ fun Modifier.glassFloatingTopBarScrim(
     backdrop: Backdrop?,
     baseColor: Color,
     scrimAlpha: Float,
-    isScrolling: () -> Boolean = { false },
 ): Modifier {
     if (!layers.backdropGlass) return this
     val edgeTint = if (darkTheme) lerp(baseColor, Color.Black, 0.20f) else lerp(baseColor, Color.White, 0.35f)
@@ -492,10 +491,8 @@ fun Modifier.glassFloatingTopBarScrim(
             backdrop = backdrop,
             shape = { RectangleShape },
             effects = {
-                val scrolling = isScrolling()
-                if (!scrolling) vibrancy()
-                val radius = if (scrolling) 6.dp else 12.dp
-                blur((radius * clamped).coerceAtLeast(1.dp).toPx())
+                vibrancy()
+                blur((12.dp * clamped).coerceAtLeast(1.dp).toPx())
             },
             highlight = null,
             shadow = null,
@@ -596,7 +593,6 @@ fun Modifier.glassChromeSurface(
     surfaceTint: Color = Color.Unspecified,
     hueTint: Color = Color.Unspecified,
     style: GlassSurfaceStyle = GlassSurfaceStyle.Control,
-    isScrolling: () -> Boolean = { false },
 ): Modifier {
     if (!layers.backdropGlass) {
         return this
@@ -632,12 +628,6 @@ fun Modifier.glassChromeSurface(
             backdrop = backdrop,
             shape = { shape },
             effects = {
-                // Backdrop observes reads here, so a fling can drop the extra shader passes
-                // without recomposing the controls or changing their shape and hit targets.
-                if (isScrolling()) {
-                    blur(4.dp.toPx())
-                    return@drawBackdrop
-                }
                 vibrancy()
                 blur(
                     when (style) {

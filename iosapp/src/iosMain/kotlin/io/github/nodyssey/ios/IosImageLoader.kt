@@ -50,7 +50,7 @@ internal fun nodysseyImageLoader(
         .interceptorCoroutineContext(dispatchers.io)
         .components {
             add(StoredImageInterceptor(offlineFiles::pathOf))
-            add(ImageNetworkPolicyInterceptor(imagesOnWifiOnly, IosImageNetworkMonitor()::hasUnmeteredNetwork))
+            add(ImageNetworkPolicyInterceptor(imagesOnWifiOnly, IosImageNetworkMonitor::hasUnmeteredNetwork))
             add(IosFluentStickerFetcher(scope, fetch))
             add(
                 NetworkFetcher.Factory(
