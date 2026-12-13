@@ -2,9 +2,14 @@
 
 package io.github.nodyssey.ios
 
+import io.github.nodyssey.data.diagnostics.NetworkTransport
+import io.github.plaza.core.net.AppleRouteNetwork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import platform.Network.nw_interface_type_cellular
+import platform.Network.nw_interface_type_wifi
+import platform.Network.nw_interface_type_wired
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_is_expensive
 import platform.Network.nw_path_monitor_create
@@ -12,25 +17,39 @@ import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
 import platform.Network.nw_path_status_satisfied
+import platform.Network.nw_path_uses_interface_type
 import platform.darwin.dispatch_queue_create
 
-/** One process-lifetime monitor for Coil, matching Android's available, unmetered network policy. */
-internal class IosImageNetworkMonitor {
+/** Share the process-lifetime path monitor between Coil's metering policy and ECH routing. */
+internal object IosImageNetworkMonitor {
+    private val directory = requireNotNull(cachesDirectory().path)
+    private val network = MutableStateFlow<AppleRouteNetwork?>(null)
     private val unmetered = MutableStateFlow<Boolean?>(null)
     private val monitor = nw_path_monitor_create()
 
     init {
         val monitor = monitor
         if (monitor == null) {
+            network.value = AppleRouteNetwork(NetworkTransport.OTHER.name, 0, directory)
             unmetered.value = false
         } else {
             nw_path_monitor_set_update_handler(monitor) { path ->
-                unmetered.value = path != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_expensive(path)
+                val transport = when {
+                    path == null || nw_path_get_status(path) != nw_path_status_satisfied -> NetworkTransport.NONE
+                    nw_path_uses_interface_type(path, nw_interface_type_wifi) -> NetworkTransport.WIFI
+                    nw_path_uses_interface_type(path, nw_interface_type_cellular) -> NetworkTransport.CELLULAR
+                    nw_path_uses_interface_type(path, nw_interface_type_wired) -> NetworkTransport.ETHERNET
+                    else -> NetworkTransport.OTHER
+                }
+                network.value = AppleRouteNetwork(transport.name, (network.value?.generation ?: -1L) + 1, directory)
+                unmetered.value = path != null && transport != NetworkTransport.NONE && !nw_path_is_expensive(path)
             }
             nw_path_monitor_set_queue(monitor, dispatch_queue_create("io.github.nodyssey.images.network", null))
             nw_path_monitor_start(monitor)
         }
     }
+
+    suspend fun routeNetwork(): AppleRouteNetwork = network.filterNotNull().first()
 
     suspend fun hasUnmeteredNetwork(): Boolean = unmetered.filterNotNull().first()
 }

@@ -109,6 +109,8 @@ import io.github.nodyssey.ui.resources.doh_rank_first
 import io.github.nodyssey.ui.resources.doh_save
 import io.github.nodyssey.ui.resources.doh_server_add_title
 import io.github.nodyssey.ui.resources.doh_servers_title_ordered
+import io.github.nodyssey.ui.resources.doh_smart_route_hint
+import io.github.nodyssey.ui.resources.doh_smart_route_title
 import io.github.nodyssey.ui.resources.doh_test
 import io.github.nodyssey.ui.resources.doh_test_failure
 import io.github.nodyssey.ui.resources.doh_test_result
@@ -168,6 +170,7 @@ fun DohSettingsRoute(
         onMoveServer = viewModel::moveServer,
         onOpenServer = viewModel::openServer,
         onAddServer = viewModel::addServer,
+        onSmartRouteChange = viewModel::setSmartRoute,
         onIncludeIPv6Change = viewModel::setIncludeIPv6,
         onFallbackChange = viewModel::setFallbackToSystem,
         onSave = viewModel::save,
@@ -222,6 +225,7 @@ fun DohSettingsScreen(
     modifier: Modifier = Modifier,
     onWebRecoveryChange: (Boolean) -> Unit = {},
     onWebCompatChange: (Boolean) -> Unit = {},
+    onSmartRouteChange: (Boolean) -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
     val ordered = state.capabilities.triesServersInOrder
@@ -315,18 +319,28 @@ fun DohSettingsScreen(
                     )
                 }
 
-                // Both rows are about what the *resolver* can be asked, and on a platform where the
-                // system owns the resolver there is nobody to ask — so the row is absent rather than
-                // disabled. See [io.github.nodyssey.data.dns.DohCapabilities].
+                val canChooseRoute = state.toConfig().smartRouteEligible
                 val canChooseRecordTypes = state.capabilities.canChooseRecordTypes
                 val canFallBack = state.capabilities.canFallBackToSystem
-                if (canChooseRecordTypes || canFallBack) {
+                if (canChooseRoute || canChooseRecordTypes || canFallBack) {
                     SettingsGroup {
+                        if (canChooseRoute) {
+                            GroupedRow(
+                                title = stringResource(Res.string.doh_smart_route_title),
+                                subtitle = stringResource(Res.string.doh_smart_route_hint),
+                                first = true,
+                                last = !canChooseRecordTypes && !canFallBack,
+                                enabled = active,
+                                checked = state.smartRoute,
+                                onCheckedChange = onSmartRouteChange,
+                                trailing = { GroupedListItemSwitch(checked = state.smartRoute, enabled = active) },
+                            )
+                        }
                         if (canChooseRecordTypes) {
                             GroupedRow(
                                 title = stringResource(Res.string.doh_ipv6_title),
                                 subtitle = stringResource(Res.string.doh_ipv6_hint),
-                                first = true,
+                                first = !canChooseRoute,
                                 last = !canFallBack,
                                 enabled = active,
                                 checked = state.includeIPv6,
@@ -338,7 +352,7 @@ fun DohSettingsScreen(
                             GroupedRow(
                                 title = stringResource(Res.string.doh_fallback_title),
                                 subtitle = stringResource(Res.string.doh_fallback_hint),
-                                first = !canChooseRecordTypes,
+                                first = !canChooseRoute && !canChooseRecordTypes,
                                 last = true,
                                 enabled = active,
                                 checked = state.fallbackToSystem,

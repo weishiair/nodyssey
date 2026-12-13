@@ -27,9 +27,12 @@ internal class AndroidProxyMonitor(
     scope: CoroutineScope,
     url: String,
     private val platform: ProxySelector? = ProxySelector.getDefault(),
+    private val onNetworkChanged: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
+    val networkHandle: Long? get() = connectivity?.activeNetwork?.networkHandle
+    private var lastNetwork = networkHandle
     private val target = URI(url)
     private val detected = MutableStateFlow(detect())
     val active = detected.asStateFlow()
@@ -64,7 +67,14 @@ internal class AndroidProxyMonitor(
             } finally {
                 connectivity?.unregisterNetworkCallback(callback)
             }
-        }.conflate().onEach { refresh() }.launchIn(scope)
+        }.conflate().onEach {
+            val current = networkHandle
+            if (current != lastNetwork) {
+                lastNetwork = current
+                onNetworkChanged()
+            }
+            refresh()
+        }.launchIn(scope)
     }
 
     /** DNS also samples live state so a lookup cannot overtake a queued network notification. */
