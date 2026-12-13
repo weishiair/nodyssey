@@ -74,7 +74,7 @@ class DohConfigTest {
     }
 
     @Test
-    fun `smart routing never overrides a disabled resolver, another endpoint, bootstrap or multi-selection`() {
+    fun `smart routing skips disabled or manually configured resolvers`() {
         val west = custom("custom-1", DohProvider.WEISHIAIR.url)
         val other = custom("custom-2", "https://resolver.weishiair.de/dns-query/other")
         listOf(
