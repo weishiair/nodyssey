@@ -494,6 +494,8 @@
     <string name="doh_bootstrap_label">引導 IP（選填）</string>
     <string name="doh_bootstrap_placeholder">多個用逗號隔開；留空就用系統 DNS 解析上面這個網域</string>
     <string name="doh_bootstrap_invalid">這裡只能填 IP，多個用逗號隔開</string>
+    <string name="doh_smart_route_title">本機優選路線</string>
+    <string name="doh_smart_route_hint">僅用於 NodeSeek。從日本和美西節點取得候選位址，在本機選出並記住較快的路線。</string>
     <string name="doh_ipv6_title">同時查 IPv6 位址</string>
     <string name="doh_ipv6_hint">關掉只查 A 紀錄；網路沒有 IPv6 時能少發一次查詢</string>
     <string name="doh_fallback_title">解析失敗時回退系統 DNS</string>

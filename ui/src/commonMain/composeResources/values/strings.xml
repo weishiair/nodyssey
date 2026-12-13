@@ -617,6 +617,8 @@
     <string name="doh_bootstrap_label">引导 IP（可选）</string>
     <string name="doh_bootstrap_placeholder">多个用逗号隔开；留空就用系统 DNS 解析上面这个域名</string>
     <string name="doh_bootstrap_invalid">这里只能填 IP，多个用逗号隔开</string>
+    <string name="doh_smart_route_title">本地优选线路</string>
+    <string name="doh_smart_route_hint">仅用于 NodeSeek。从日本和美西节点获取候选地址，在本机选出并记住较快的线路。</string>
     <string name="doh_ipv6_title">同时查 IPv6 地址</string>
     <string name="doh_ipv6_hint">关掉只查 A 记录；网络没有 IPv6 时能少发一次查询</string>
     <string name="doh_fallback_title">解析失败时回退系统 DNS</string>

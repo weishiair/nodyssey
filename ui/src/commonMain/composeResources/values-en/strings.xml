@@ -500,6 +500,8 @@
     <string name="doh_bootstrap_label">Bootstrap IPs (optional)</string>
     <string name="doh_bootstrap_placeholder">Comma-separated; blank means the system DNS resolves the hostname above</string>
     <string name="doh_bootstrap_invalid">IP addresses only here, comma-separated</string>
+    <string name="doh_smart_route_title">Choose a route on this device</string>
+    <string name="doh_smart_route_hint">For NodeSeek only. This device compares addresses from the Japan and US West resolvers and remembers the faster route.</string>
     <string name="doh_ipv6_title">Ask for IPv6 addresses too</string>
     <string name="doh_ipv6_hint">Off asks for A records only, which saves a query on a network without IPv6</string>
     <string name="doh_fallback_title">Fall back to the system DNS on failure</string>
