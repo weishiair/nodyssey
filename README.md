@@ -19,15 +19,23 @@
 
 ## 界面预览
 
+### Android
+
 | 首页列表 · 纯白玻璃 | 帖子详情 · 浅色 | 首页列表 · 中性深色 | 帖子详情 · 深色玻璃 |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/readme/feed-light.png" alt="纯白液态玻璃首页列表" width="210" /> | <img src="docs/screenshots/readme/thread-light.png" alt="浅色帖子详情与连续阅读" width="210" /> | <img src="docs/screenshots/readme/feed-dark.png" alt="中性深色液态玻璃首页列表" width="210" /> | <img src="docs/screenshots/readme/thread-dark.png" alt="深色帖子详情与悬浮控件" width="210" /> |
+| <img src="docs/screenshots/readme/feed-light.png" alt="Android 纯白液态玻璃首页列表" width="210" /> | <img src="docs/screenshots/readme/thread-light.png" alt="Android 浅色帖子详情与连续阅读" width="210" /> | <img src="docs/screenshots/readme/feed-dark.png" alt="Android 中性深色液态玻璃首页列表" width="210" /> | <img src="docs/screenshots/readme/thread-dark.png" alt="Android 深色帖子详情与悬浮控件" width="210" /> |
 
 | 服务器探针 | NodeSeek 邮箱 | 个人主页与入口 | 主题与配色预设 |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/readme/probe-light.png" alt="服务器探针总览与节点状态" width="210" /> | <img src="docs/screenshots/readme/mail-light.png" alt="NodeSeek 邮箱收件箱与验证码复制" width="210" /> | <img src="docs/screenshots/readme/profile-light.png" alt="个人主页与多账号、社区工具入口" width="210" /> | <img src="docs/screenshots/readme/theme-dark.png" alt="深色模式与多套配色预设" width="210" /> |
+| <img src="docs/screenshots/readme/probe-light.png" alt="Android 服务器探针总览与节点状态" width="210" /> | <img src="docs/screenshots/readme/mail-light.png" alt="Android NodeSeek 邮箱收件箱与验证码复制" width="210" /> | <img src="docs/screenshots/readme/profile-light.png" alt="Android 个人主页与多账号、社区工具入口" width="210" /> | <img src="docs/screenshots/readme/theme-dark.png" alt="Android 深色模式与多套配色预设" width="210" /> |
 
-<sub>以上为 Android Compose 界面渲染图，使用示例帖子、节点和账号数据，并非实机或 iOS 截图；实际界面可能因设备、主题设置与系统版本而有所不同。</sub>
+### iOS
+
+| 首页列表 · 原生液态玻璃 | 帖子详情 · 深色玻璃 | 服务器探针 · 浅色 | 原生 UIKit 设置 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/readme/ios/feed-light.png" alt="iOS 首页列表与系统原生液态玻璃底栏" width="210" /> | <img src="docs/screenshots/readme/ios/thread-dark.png" alt="iOS 深色帖子详情与原生液态玻璃控件" width="210" /> | <img src="docs/screenshots/readme/ios/probe-light.png" alt="iOS 服务器探针总览与节点状态" width="210" /> | <img src="docs/screenshots/readme/ios/settings-light.png" alt="iOS 原生 UIKit 分组设置页与 SF Symbols" width="210" /> |
+
+<sub>以上界面预览均使用示例帖子、节点与账号数据渲染（Android 来自 Compose 渲染测试，iOS 来自 iPhone 模拟器原生渲染）；实际界面可能因设备、主题设置与系统版本而有所不同。更多双端浅/深色预览见 [项目介绍页](https://weishiair.github.io/nodyssey/)。</sub>
 
 ## 免代理直连与网络诊断
 

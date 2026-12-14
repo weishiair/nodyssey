@@ -119,7 +119,7 @@
     --nd-shadow: 0 10px 30px -6px rgba(0,0,0,.58);
   }
 
-  /* ===== language / theme swaps ===== */
+  /* ===== language / theme / platform swaps ===== */
   [data-lang="en"] { display: none; }
   html.nde [data-lang="zh"] { display: none; }
   html.nde [data-lang="en"] { display: revert; }
@@ -128,6 +128,24 @@
   html.ndk [data-shot="light"] { display: none; }
   html.ndk [data-shot="dark"] { display: revert; }
   html.ndk img[data-shot="dark"] { display: block; }
+  .nd-plat-group {
+    display: inline-flex; align-items: center; padding: 3px; border-radius: 999px;
+    background: var(--md-sys-color-surface-container-high);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    gap: 2px;
+  }
+  .nd-plat-btn {
+    border: none; background: transparent; color: var(--md-sys-color-on-surface-variant);
+    height: 36px; padding: 0 14px; border-radius: 999px;
+    font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    transition: background .2s, color .2s, scale .2s var(--spf);
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    -webkit-user-select: none; user-select: none;
+  }
+  .nd-plat-btn[aria-pressed="true"] {
+    background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);
+  }
+  .nd-plat-btn:active { scale: .94; }
 
   .nd a { color: var(--md-sys-color-primary); text-decoration: none; }
   .nd a:hover { color: var(--md-sys-color-on-primary-container); }
@@ -214,14 +232,20 @@
 </head>
 <body>
 <script>
-  // 尽早套用主题 / 语言，避免首屏闪烁
+  // 尽早套用主题 / 语言 / 平台，避免首屏闪烁
   try {
     var r = document.documentElement;
     var t = localStorage.getItem('nodyssey-site-theme');
     var l = localStorage.getItem('nodyssey-site-lang');
+    var p = localStorage.getItem('nodyssey-site-platform');
+    if (!p) {
+      var ua = navigator.userAgent || '';
+      p = /iPhone|iPad|iPod|Macintosh/i.test(ua) && !/Android/i.test(ua) ? 'ios' : 'android';
+    }
     var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
     r.classList.toggle('ndk', dark);
     r.classList.toggle('nde', l === 'en');
+    r.classList.toggle('nd-ios', p === 'ios');
   } catch (e) {}
 </script>
 
@@ -239,6 +263,10 @@
         <a class="nd-nav" href="#release" style="padding:10px 14px;border-radius:999px;font-size:15px;font-weight:500;color:var(--md-sys-color-on-surface-variant)"><span data-lang="zh">更新</span><span data-lang="en">Releases</span></a>
       </nav>
       <span style="flex:1"></span>
+      <div class="nd-plat-group nd-hide-sm" role="group" aria-label="Platform preview">
+        <button class="nd-plat-btn" data-set-platform="android" onclick="setPlatform('android')" aria-pressed="true">Android</button>
+        <button class="nd-plat-btn" data-set-platform="ios" onclick="setPlatform('ios')" aria-pressed="false">iOS</button>
+      </div>
       <button class="nd-outline-btn" onclick="toggleLang()" aria-label="Language" style="display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--md-sys-color-outline);background:transparent;color:var(--md-sys-color-on-surface);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .2s,scale .2s var(--spf)">
         <span class="material-symbols-outlined" style="font-size:20px">translate</span>
         <span data-lang="zh">EN</span><span data-lang="en">中文</span>
@@ -287,16 +315,16 @@
       <div class="nd-hero-art" style="position:relative;height:620px">
         <div style="position:absolute;top:30px;left:6%;width:88%;height:88%;background:var(--md-sys-color-primary-container);clip-path:var(--m3e-shape-cookie-12);opacity:.7"></div>
         <div class="nd-phone nd-hero-p1" style="--d:0s;position:absolute;top:96px;left:2%;width:190px;padding:7px;border-radius:30px;background:var(--md-sys-color-surface-container-highest);box-shadow:var(--nd-shadow);transform:rotate(-7deg)">
-          <img data-shot="light" src="screenshots/probe-light.png" alt="服务器探针" style="width:100%;border-radius:24px">
-          <img data-shot="dark" src="screenshots/probe-dark.png" alt="服务器探针" style="width:100%;border-radius:24px">
+          <img data-shot="light" data-screen="probe" src="screenshots/probe-light.png" alt="服务器探针" style="width:100%;border-radius:24px">
+          <img data-shot="dark" data-screen="probe" src="screenshots/probe-dark.png" alt="服务器探针" style="width:100%;border-radius:24px">
         </div>
         <div class="nd-phone nd-hero-p2" style="--d:1.4s;position:absolute;top:24px;left:30%;width:250px;padding:8px;border-radius:38px;background:var(--md-sys-color-surface-container-highest);box-shadow:var(--nd-shadow);transform:rotate(3deg);z-index:2">
-          <img data-shot="light" src="screenshots/post-list-light.png" alt="首页帖子流" style="width:100%;border-radius:31px">
-          <img data-shot="dark" src="screenshots/post-list-dark.png" alt="首页帖子流" style="width:100%;border-radius:31px">
+          <img data-shot="light" data-screen="post-list" src="screenshots/post-list-light.png" alt="首页帖子流" style="width:100%;border-radius:31px">
+          <img data-shot="dark" data-screen="post-list" src="screenshots/post-list-dark.png" alt="首页帖子流" style="width:100%;border-radius:31px">
         </div>
         <div class="nd-phone nd-hero-p3" style="--d:2.8s;position:absolute;bottom:-6px;right:-2%;width:170px;padding:7px;border-radius:28px;background:var(--md-sys-color-surface-container-highest);box-shadow:var(--nd-shadow);transform:rotate(8deg)">
-          <img data-shot="light" src="screenshots/mail-light.png" alt="NodeSeek 邮箱" style="width:100%;border-radius:22px">
-          <img data-shot="dark" src="screenshots/mail-dark.png" alt="NodeSeek 邮箱" style="width:100%;border-radius:22px">
+          <img data-shot="light" data-screen="mail" src="screenshots/mail-light.png" alt="NodeSeek 邮箱" style="width:100%;border-radius:22px">
+          <img data-shot="dark" data-screen="mail" src="screenshots/mail-dark.png" alt="NodeSeek 邮箱" style="width:100%;border-radius:22px">
         </div>
       </div>
     </div>
@@ -323,8 +351,8 @@
           </p>
         </div>
         <div class="nd-phone nd-hide-sm" style="--d:0s;flex:0 0 150px;margin-bottom:-88px;padding:6px;border-radius:26px;background:var(--md-sys-color-surface-container-highest);box-shadow:var(--nd-shadow)">
-          <img data-shot="light" src="screenshots/post-detail-light.png" alt="帖子详情" style="width:100%;border-radius:21px">
-          <img data-shot="dark" src="screenshots/post-detail-dark.png" alt="帖子详情" style="width:100%;border-radius:21px">
+          <img data-shot="light" data-screen="post-detail" src="screenshots/post-detail-light.png" alt="帖子详情" style="width:100%;border-radius:21px">
+          <img data-shot="dark" data-screen="post-detail" src="screenshots/post-detail-dark.png" alt="帖子详情" style="width:100%;border-radius:21px">
         </div>
       </article>
 
@@ -419,14 +447,20 @@
   </section>
 
   <section id="gallery" style="margin-top:80px;padding:56px 0 40px;background:var(--md-sys-color-surface-container-low);border-top:1px solid var(--md-sys-color-outline-variant);border-bottom:1px solid var(--md-sys-color-outline-variant)">
-    <div style="max-width:1200px;margin:0 auto;padding:0 24px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:8px">
-      <h2 class="nd-rise" style="margin:0;font-size:clamp(32px,4.4vw,48px);line-height:1.08;letter-spacing:-.025em;font-weight:700">
-        <span data-lang="zh">界面一览</span><span data-lang="en">Every screen</span>
-      </h2>
-      <p style="margin:0;font-size:14px;color:var(--md-sys-color-on-surface-variant)">
-        <span data-lang="zh">点按可暂停滚动 · 右上角切换深浅模式预览</span>
-        <span data-lang="en">Tap to pause · toggle theme above to preview dark mode</span>
-      </p>
+    <div style="max-width:1200px;margin:0 auto;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:16px 24px;flex-wrap:wrap;margin-bottom:8px">
+      <div>
+        <h2 class="nd-rise" style="margin:0;font-size:clamp(32px,4.4vw,48px);line-height:1.08;letter-spacing:-.025em;font-weight:700">
+          <span data-lang="zh">界面一览</span><span data-lang="en">Every screen</span>
+        </h2>
+        <p style="margin:8px 0 0;font-size:14px;color:var(--md-sys-color-on-surface-variant)">
+          <span data-lang="zh">点按暂停滚动 · 支持切换 Android / iOS 与深浅模式预览</span>
+          <span data-lang="en">Tap to pause · switch Android / iOS and light / dark previews</span>
+        </p>
+      </div>
+      <div class="nd-plat-group" role="group" aria-label="Gallery platform preview">
+        <button class="nd-plat-btn" data-set-platform="android" onclick="setPlatform('android')" aria-pressed="true">Android</button>
+        <button class="nd-plat-btn" data-set-platform="ios" onclick="setPlatform('ios')" aria-pressed="false">iOS</button>
+      </div>
     </div>
     <div class="nd-marquee" style="overflow:hidden;padding:52px 0;margin:0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)">
       <div class="nd-track" style="display:flex;gap:28px;width:max-content;padding:0 14px">
@@ -794,7 +828,7 @@
 </div>
 
 <script>
-  // ===== 主题 / 语言切换 =====
+  // ===== 主题 / 语言 / 平台切换 =====
   function toggleTheme() {
     var on = document.documentElement.classList.toggle('ndk');
     try { localStorage.setItem('nodyssey-site-theme', on ? 'dark' : 'light'); } catch (e) {}
@@ -803,6 +837,29 @@
     var on = document.documentElement.classList.toggle('nde');
     try { localStorage.setItem('nodyssey-site-lang', on ? 'en' : 'zh'); } catch (e) {}
   }
+  function applyPlatform(platform) {
+    var isIos = platform === 'ios';
+    document.documentElement.classList.toggle('nd-ios', isIos);
+    document.querySelectorAll('[data-set-platform]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-set-platform') === (isIos ? 'ios' : 'android') ? 'true' : 'false');
+    });
+    document.querySelectorAll('img[data-shot]').forEach(function (img) {
+      var shot = img.getAttribute('data-shot');
+      var screen = img.getAttribute('data-screen');
+      if (!screen) {
+        var m = (img.getAttribute('src') || '').match(/screenshots\/(?:ios\/)?([a-z-]+)-(?:light|dark)\.png$/);
+        if (m) { screen = m[1]; img.setAttribute('data-screen', screen); }
+      }
+      if (screen && shot) {
+        img.src = (isIos ? 'screenshots/ios/' : 'screenshots/') + screen + '-' + shot + '.png';
+      }
+    });
+  }
+  function setPlatform(platform) {
+    try { localStorage.setItem('nodyssey-site-platform', platform); } catch (e) {}
+    applyPlatform(platform);
+  }
+  applyPlatform(document.documentElement.classList.contains('nd-ios') ? 'ios' : 'android');
 
   // iOS Safari 只有在存在 touch 监听时才会对点按触发 :active，补一个空监听让按钮/卡片的按下形变生效
   document.addEventListener('touchstart', function () {}, { passive: true });
