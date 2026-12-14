@@ -44,7 +44,7 @@ import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.backdropGlass
-import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
@@ -83,7 +83,7 @@ internal fun ThemePreviewCard(modifier: Modifier = Modifier) {
             modifier = Modifier.cardShadow(shape, layers.shadows).fillMaxWidth(),
             color = layers.card,
             shape = shape,
-            border = layers.cardBorderStroke,
+            border = layers.cardOutlineStroke,
         ) {
             Column {
                 Column(

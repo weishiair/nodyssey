@@ -57,6 +57,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
+import io.github.plaza.designsys.theme.SurfaceHairlineWidth
 import io.github.plaza.designsys.theme.cardShadow
 
 /**
@@ -378,26 +379,34 @@ private fun Modifier.groupSlice(
                     ) { this@drawWithContent.drawContent() }
                 }.cardShadow(SliceShadowShape(first, last), enabled = true)
         }
+    val outlineModifier =
+        when {
+            layers.cardBorder != null -> Modifier.groupOutline(layers.cardBorder, first, last, strokeWidth = 1.dp)
+            layers.surfaceHairline != null -> Modifier.groupOutline(layers.surfaceHairline, first, last, strokeWidth = SurfaceHairlineWidth)
+            else -> Modifier
+        }
     return shadowed
         .clip(shape)
         .background(layers.card)
-        .then(layers.cardBorder?.let { Modifier.groupOutline(it, first, last) } ?: Modifier)
+        .then(outlineModifier)
         .then(divider)
 }
 
 /**
- * 墨水屏's outline for one slice: the card's sides, plus its top or bottom only where this slice is
- * the group's end. The seam edges are drawn past the slice and clipped away, so the sides run
- * unbroken from row to row and no seam gets a rule of its own on top of the hairline.
+ * Outline for one slice (1dp in 墨水屏, 0.5dp hairline in 纯白主题): the card's sides, plus its top
+ * or bottom only where this slice is the group's end. The seam edges are drawn past the slice and
+ * clipped away, so the sides run unbroken from row to row and no seam gets a rule of its own on top
+ * of the hairline.
  */
 private fun Modifier.groupOutline(
     color: Color,
     first: Boolean,
     last: Boolean,
+    strokeWidth: Dp,
 ): Modifier =
     drawWithContent {
         drawContent()
-        val stroke = 1.dp.toPx()
+        val stroke = strokeWidth.toPx()
         val top = if (first) stroke / 2 else -stroke
         val bottom = if (last) size.height - stroke / 2 else size.height + stroke
         val outline = groupShape(first, last).createOutline(Size(size.width - stroke, bottom - top), layoutDirection, this)

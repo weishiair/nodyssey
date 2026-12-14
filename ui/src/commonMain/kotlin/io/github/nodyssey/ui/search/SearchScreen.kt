@@ -164,8 +164,8 @@ import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
-import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.cardOutline
+import io.github.plaza.designsys.theme.controlShadow
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -494,8 +494,8 @@ private fun SearchInputRow(
             Modifier
                 .weight(1f)
                 .height(SearchFieldHeight)
-                .cardShadow(SearchFieldShape, layers.shadows)
-                .cardBorder(layers, SearchFieldShape)
+                .controlShadow(SearchFieldShape, layers.shadows)
+                .cardOutline(layers, SearchFieldShape)
                 .focusRequester(focusRequester)
                 .semantics { contentDescription = searchLabel },
             textStyle = searchFieldTextStyle(),
