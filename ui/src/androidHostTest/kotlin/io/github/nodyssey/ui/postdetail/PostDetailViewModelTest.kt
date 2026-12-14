@@ -17,6 +17,7 @@ import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.PostReactions
@@ -26,6 +27,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -2047,6 +2049,151 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
         assertFalse(vm.uiState.value.replyActionsSpread)
         assertEquals(listOf(7L, 5L), calls)
+    }
+
+    @Test
+    fun `peeking an unloaded quoted floor leaves the Room window intact and parks a return anchor on jump`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼原文").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor122 = FakePostRemoteDataSource.content("跨页回复").copy(
+            commentId = 122,
+            floor = "#122",
+            authorName = "homelab_er",
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"),
+                        InlineNode.Text(" 收到"),
+                    ),
+                ),
+            ),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 15).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor122),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 13, dispatchers = dispatchers)
+        advanceUntilIdle()
+        assertEquals(13..13, repository.cachedPages(42))
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 13, originFloor = "#122")
+        advanceUntilIdle()
+
+        val peek = requireNotNull(vm.uiState.value.quotePeek)
+        assertFalse(peek.isLoading)
+        assertNull(peek.error)
+        assertEquals(floor1, peek.content)
+        // Out-of-band peek must not disturb the reader's Room window on page 13.
+        assertEquals(13..13, repository.cachedPages(42))
+        assertEquals(13, vm.uiState.value.firstLoadedPage)
+        assertEquals(listOf(122), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+
+        vm.jumpFromQuotePeek()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.quotePeek)
+        assertEquals(ReturnOrigin(13, "#122"), vm.uiState.value.returnOrigin)
+        assertEquals(1, vm.uiState.value.firstLoadedPage)
+        assertEquals("#1", vm.uiState.value.pendingScroll?.floor)
+
+        vm.returnToOrigin()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.returnOrigin)
+        assertEquals(13, vm.uiState.value.firstLoadedPage)
+        assertEquals("#122", vm.uiState.value.pendingScroll?.floor)
+    }
+
+    @Test
+    fun `grouped nested replies map folded floors onto their root slot and unfold when toggled off`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("主回复").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor2 = FakePostRemoteDataSource.content("子回复").copy(
+            commentId = 2,
+            floor = "#2",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 同意")))),
+        )
+        val floor3 = FakePostRemoteDataSource.content("独立楼").copy(commentId = 3, floor = "#3", authorName = "momo")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(comments = listOf(floor1, floor2, floor3))
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        val grouped = requireNotNull(vm.uiState.value.readingIndex)
+        assertEquals(listOf(0, 2), grouped.visibleIndices)
+        assertEquals(0, grouped.floorPositions[1])
+        assertEquals(0, grouped.floorPositions[2])
+        assertEquals(1, grouped.floorPositions[3])
+        assertEquals(3, grouped.loadedFloor)
+
+        vm.toggleNestedReplies()
+        advanceUntilIdle()
+
+        assertEquals(NestedReplyMode.OFF, vm.uiState.value.nestedReplyMode)
+        val flat = requireNotNull(vm.uiState.value.readingIndex)
+        assertEquals(listOf(0, 1, 2), flat.visibleIndices)
+        assertEquals(1, flat.floorPositions[2])
+
+        vm.toggleNestedReplies()
+        advanceUntilIdle()
+        assertEquals(NestedReplyMode.GROUPED, vm.uiState.value.nestedReplyMode)
+        assertEquals(listOf(0, 2), requireNotNull(vm.uiState.value.readingIndex).visibleIndices)
+    }
+
+    @Test
+    fun `conversation scan extends remaining pages so cross-page replies join the open sheet`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor12 = FakePostRemoteDataSource.content("跨页二楼").copy(
+            commentId = 12,
+            floor = "#12",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 补全")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1).orEmpty().isEmpty())
+
+        vm.scanConversationPages()
+        advanceUntilIdle()
+
+        val children = vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1).orEmpty()
+        assertEquals(listOf(12), children.map { it.floorNumber })
+        assertTrue(children.single().isCrossPage)
+        assertFalse(requireNotNull(vm.uiState.value.conversationSheet).isScanningAllPages)
+    }
+
+    @Test
+    fun `clearing cached thread on logout discards peeked floors, quote peek, sheet and return anchor`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor12 = FakePostRemoteDataSource.content("二页").copy(commentId = 12, floor = "#12", authorName = "homelab_er")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 2, originFloor = "#12")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.quotePeek)
+
+        repository.clearSessionData()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.quotePeek)
+        assertNull(vm.uiState.value.conversationSheet)
+        assertNull(vm.uiState.value.returnOrigin)
+        assertTrue(vm.uiState.value.peekedFloors.isEmpty())
     }
 
     private fun givenReplyAuthors() {

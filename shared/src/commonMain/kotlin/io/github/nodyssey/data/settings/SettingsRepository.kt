@@ -116,6 +116,9 @@ class SettingsRepository(
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
                     ?: PostReplyStyle.CARDS,
+                nestedReplyMode = preferences[KEY_NESTED_REPLY_MODE]
+                    ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
+                    ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
@@ -468,6 +471,9 @@ class SettingsRepository(
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
 
+    /** 楼中楼显示模式; see [UserSettings.nestedReplyMode]. */
+    suspend fun setNestedReplyMode(mode: NestedReplyMode) = edit { it[KEY_NESTED_REPLY_MODE] = mode.name }
+
     /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
     suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
 
@@ -782,6 +788,7 @@ class SettingsRepository(
         private val KEY_SHARED_ELEMENT_TRANSITION = booleanPreferencesKey("shared_element_transition")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
+        private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
@@ -1020,6 +1027,10 @@ data class UserSettings(
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
     /**
+     * How replies referencing another floor are grouped in the thread view — see [NestedReplyMode].
+     */
+    val nestedReplyMode: NestedReplyMode = NestedReplyMode.GROUPED,
+    /**
      * 回复操作栏两端铺开 — whether reply floor actions place reactions at the leading edge and
      * reply/more at the trailing edge instead of right-aligning every action like the opening post.
      *
@@ -1247,6 +1258,16 @@ enum class ScrollDamping { STANDARD, MODERATE, STRONG }
  * avatar beside the whole reply. [CARDS] stays the default.
  */
 enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
+
+/**
+ * How replies quoting an earlier floor are organised in the thread view.
+ *
+ * Stored by name on disk, so constants may be added but never renamed. [GROUPED] embeds replies
+ * under their root floor and hides the duplicate top-level rows in the loaded window; [INLINE]
+ * embeds the same preview pod while keeping every floor in its original linear position; [OFF]
+ * restores the site's flat numbered floor stream.
+ */
+enum class NestedReplyMode { OFF, GROUPED, INLINE }
 
 /**
  * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]

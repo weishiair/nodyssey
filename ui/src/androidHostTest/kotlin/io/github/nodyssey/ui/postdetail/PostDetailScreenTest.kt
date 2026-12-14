@@ -90,6 +90,12 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         onLoadMore: () -> Unit = {},
         onLoadPrevious: () -> Unit = {},
         onJumpToFloor: (String) -> Unit = {},
+        onToggleNestedReplies: (() -> Unit)? = null,
+        onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
+        onJumpFromQuotePeek: () -> Unit = {},
+        onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
+        onScanConversationPages: () -> Unit = {},
+        onReturnToOrigin: () -> Unit = {},
         onReadingPositionChange: (Int, String?) -> Unit = { _, _ -> },
         onVisibleAuthorsChange: (Set<Long>) -> Unit = {},
         frostedGlass: Boolean = this.frostedGlass,
@@ -107,6 +113,12 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                     onLoadPage = onLoadPage,
                     onLoadPrevious = onLoadPrevious,
                     onJumpToFloor = onJumpToFloor,
+                    onToggleNestedReplies = onToggleNestedReplies,
+                    onPeekQuote = onPeekQuote,
+                    onJumpFromQuotePeek = onJumpFromQuotePeek,
+                    onOpenConversation = onOpenConversation,
+                    onScanConversationPages = onScanConversationPages,
+                    onReturnToOrigin = onReturnToOrigin,
                     onReadingPositionChange = onReadingPositionChange,
                     onVisibleAuthorsChange = onVisibleAuthorsChange,
                     onSignIn = onSignIn,
@@ -957,6 +969,123 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         val blocked = after.copy(comments = after.comments.map { it.copy(isBlocked = true) })
         assertEquals(emptySet<Long>(), blocked.visibleReplyAuthorUids(setOf(visibleKey)))
         assertEquals(setOf(122L), blocked.copy(showBlockedContent = true).visibleReplyAuthorUids(setOf(visibleKey)))
+    }
+
+    @Test
+    fun `tapping a quote ref opens quote peek when wired and jumping exposes the return pill`() {
+        var peeked: Triple<InlineNode.QuoteRef, Int, String?>? = null
+        var jumped = false
+        var returned = false
+        val floor1 = content("机械硬盘尽量买不同批次", author = "轻舟", floor = "#1")
+        val ref = InlineNode.QuoteRef("轻舟", "#1", "/post-1-1#1")
+        val floor122 = content("已按建议调整", author = "homelab_er", floor = "#122").copy(
+            nodes = listOf(RichNode.Quote(listOf(RichNode.Paragraph(listOf(ref, InlineNode.Text("原话")))))),
+        )
+        val state = jumpedState(floors = listOf(122), page = 13).copy(
+            comments = listOf(floor122),
+            commentPages = listOf(13),
+            quotePeek = QuotePeekState(
+                ref = ref,
+                floorNumber = 1,
+                targetPage = 1,
+                content = floor1,
+                originPage = 13,
+                originFloor = "#122",
+            ),
+            returnOrigin = ReturnOrigin(13, "#122"),
+        )
+        setScreen(
+            state = state,
+            onPeekQuote = { target, page, floor -> peeked = Triple(target, page, floor) },
+            onJumpFromQuotePeek = { jumped = true },
+            onReturnToOrigin = { returned = true },
+        )
+
+        composeRule.onNodeWithText("轻舟 · 1楼").performClick()
+        assertEquals(Triple(ref, 13, "#122"), peeked)
+
+        composeRule.onNodeWithText("跳转至 1楼").assertIsDisplayed().performClick()
+        org.junit.Assert.assertTrue(jumped)
+
+        composeRule.onNodeWithText("返回 122楼").assertIsDisplayed().performClick()
+        org.junit.Assert.assertTrue(returned)
+    }
+
+    @Test
+    fun `nested preview pod collapses duplicate child cards and opens the conversation sheet`() {
+        var opened: Pair<Int, Int?>? = null
+        var scanned = false
+        val floor1 = content("一楼主回复", author = "轻舟", floor = "#1")
+        val floor2 = content("二楼赞同", author = "homelab_er", floor = "#2").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" 二楼赞同"),
+                    ),
+                ),
+            ),
+        )
+        val floor3 = content("三楼跟进", author = "过路人", floor = "#3").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("homelab_er", "#2", "/post-1-1#2"),
+                        InlineNode.Text(" 三楼跟进"),
+                    ),
+                ),
+            ),
+        )
+        val floor4 = content("四楼追问", author = "momo", floor = "#4").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("过路人", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 四楼追问"),
+                    ),
+                ),
+            ),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                title = "nested thread",
+                body = content("opening"),
+                comments = listOf(floor1, floor2, floor3, floor4),
+                commentPages = listOf(1, 1, 1, 1),
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 3,
+                hasNextPage = true,
+                conversationSheet = ConversationSheetState(rootFloor = 1),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onOpenConversation = { root, highlight -> opened = root to highlight },
+                    onScanConversationPages = { scanned = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1楼的对话").assertIsDisplayed()
+        composeRule.onNodeWithText("扫描全帖").assertIsDisplayed().performClick()
+        org.junit.Assert.assertTrue(scanned)
+
+        // With the sheet closed, the pod expands all 3 children and routes to root #1.
+        composeRule.runOnIdle { state = state.copy(conversationSheet = null) }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.onNodeWithText("查看全部 3 条对话").assertIsDisplayed().performClick()
+        assertEquals(1 to null, opened)
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */

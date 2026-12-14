@@ -126,6 +126,7 @@ import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.composer.PostEditTarget
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
@@ -202,6 +203,8 @@ import io.github.nodyssey.ui.resources.post_floor_actions
 import io.github.nodyssey.ui.resources.post_floor_number
 import io.github.nodyssey.ui.resources.post_link_copied
 import io.github.nodyssey.ui.resources.post_loading_earlier
+import io.github.nodyssey.ui.resources.post_nested_replies_toggle
+import io.github.nodyssey.ui.resources.post_nested_view_conversation
 import io.github.nodyssey.ui.resources.post_new_replies_divider
 import io.github.nodyssey.ui.resources.post_only_author
 import io.github.nodyssey.ui.resources.post_open_original
@@ -354,6 +357,16 @@ fun PostDetailRoute(
         onLoadMore = viewModel::loadNextPage,
         onLoadPrevious = viewModel::loadPreviousPage,
         onToggleOnlyAuthor = viewModel::toggleOnlyAuthor,
+        onToggleNestedReplies = viewModel::toggleNestedReplies,
+        onPeekQuote = viewModel::peekQuoteRef,
+        onRetryQuotePeek = viewModel::retryQuotePeek,
+        onDismissQuotePeek = viewModel::dismissQuotePeek,
+        onJumpFromQuotePeek = viewModel::jumpFromQuotePeek,
+        onOpenConversation = viewModel::openConversation,
+        onCloseConversation = viewModel::closeConversation,
+        onScanConversationPages = viewModel::scanConversationPages,
+        onJumpFromConversation = viewModel::jumpFromConversation,
+        onReturnToOrigin = viewModel::returnToOrigin,
         onRefreshTail = viewModel::refreshTail,
         onLoadPage = viewModel::loadPage,
         onJumpToFloor = viewModel::jumpToFloor,
@@ -441,6 +454,18 @@ fun PostDetailScreen(
     onToggleOnlyAuthor: () -> Unit = {},
     /** Scrolls to a floor, fetching its page first when that floor is not loaded. */
     onJumpToFloor: (String) -> Unit = {},
+    /** Toggles the client-side two-level nested reply view for this thread. Null hides the toggle. */
+    onToggleNestedReplies: (() -> Unit)? = null,
+    /** Opens the in-place quote preview card; null falls back directly to [onJumpToFloor]. */
+    onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
+    onRetryQuotePeek: () -> Unit = {},
+    onDismissQuotePeek: () -> Unit = {},
+    onJumpFromQuotePeek: () -> Unit = {},
+    onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
+    onCloseConversation: () -> Unit = {},
+    onScanConversationPages: () -> Unit = {},
+    onJumpFromConversation: (String, Int, String?) -> Unit = { floor, _, _ -> onJumpToFloor(floor) },
+    onReturnToOrigin: () -> Unit = {},
     onScrollHandled: () -> Unit = {},
     /** Reports where the reader is, so a later visit can offer to come back to it. */
     onReadingPositionChange: (Int, String?) -> Unit = { _, _ -> },
@@ -544,6 +569,9 @@ fun PostDetailScreen(
         state.firstLoadedPage,
         state.body,
         state.showBlockedContent,
+        state.nestedReplyMode,
+        state.onlyAuthor,
+        state.peekedFloors,
     ) { ReadingIndex(state) }
     val latestIndex by rememberUpdatedState(readingIndex)
     val latestState by rememberUpdatedState(state)
@@ -562,10 +590,12 @@ fun PostDetailScreen(
     val visiblePage by remember(listState) {
         derivedStateOf {
             val current = latestState
-            val index = listState.firstVisibleItemIndex - current.headerItemCount
+            val slot = listState.firstVisibleItemIndex - current.headerItemCount
+            val commentIndex = latestIndex.visibleIndices.getOrNull(slot)
             when {
-                index < 0 -> current.firstLoadedPage
-                else -> current.commentPages.getOrNull(index) ?: current.commentPages.lastOrNull() ?: current.firstLoadedPage
+                slot < 0 -> current.firstLoadedPage
+                commentIndex != null -> current.commentPages.getOrNull(commentIndex) ?: current.firstLoadedPage
+                else -> current.commentPages.lastOrNull() ?: current.firstLoadedPage
             }
         }
     }
@@ -575,7 +605,8 @@ fun PostDetailScreen(
             val page = visiblePage
             // Opening at the top and immediately leaving must not overwrite a previous position.
             if (!current.hasContent || (page == 1 && !listState.canScrollBackward)) return@snapshotFlow null
-            val floor = current.comments.getOrNull(listState.firstVisibleItemIndex - current.headerItemCount)?.floor
+            val slot = listState.firstVisibleItemIndex - current.headerItemCount
+            val floor = latestIndex.visibleIndices.getOrNull(slot)?.let { current.comments.getOrNull(it)?.floor }
             page to floor
         }.collect { position ->
             if (position != null) latestOnReadingPositionChange(position.first, position.second)
@@ -615,7 +646,7 @@ fun PostDetailScreen(
         // Anchor the first visible reply with requestScrollToItem for that case only.
         if (listState.firstVisibleItemIndex < state.headerItemCount) {
             listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index in state.headerItemCount until state.headerItemCount + state.comments.size }
+                .firstOrNull { it.index in state.headerItemCount until state.headerItemCount + readingIndex.visibleIndices.size }
                 ?.let { item -> prependAnchor = PrependAnchor(state.firstLoadedPage, item.key, item.offset) }
         }
         onLoadPrevious()
@@ -656,7 +687,7 @@ fun PostDetailScreen(
     fun goToLatest() {
         val last = state.totalPages.coerceAtLeast(1)
         if (last in state.firstLoadedPage..state.lastLoadedPage) {
-            scope.launch { listState.animateScrollToItem(state.lastItemIndex) }
+            scope.launch { listState.animateScrollToItem(state.lastItemIndex(readingIndex)) }
         } else {
             pendingBottom = true
             onLoadPage(last)
@@ -665,7 +696,7 @@ fun PostDetailScreen(
     LaunchedEffect(pendingBottom, state.lastLoadedPage, state.comments.size) {
         if (!pendingBottom) return@LaunchedEffect
         if (state.lastLoadedPage < state.totalPages || state.comments.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem(state.lastItemIndex)
+        listState.scrollToItem(state.lastItemIndex(readingIndex))
         pendingBottom = false
     }
 
@@ -702,8 +733,8 @@ fun PostDetailScreen(
         // A floor can be missing from the page it was computed for — it was deleted, or the thread
         // was renumbered under it — and landing on the right page beats not moving at all.
         val index = floor?.let { state.indexAtOrAfterFloor(it, target.page, readingIndex) }
-            ?: state.firstIndexOfPage(target.page)
-            ?: (state.headerItemCount + state.comments.size - 1).coerceAtLeast(0)
+            ?: state.firstIndexOfPage(target.page, readingIndex)
+            ?: (state.headerItemCount + readingIndex.visibleIndices.size - 1).coerceAtLeast(0)
         listState.scrollToItem(index)
         highlightedFloor = floor?.let(::FloorHighlight)
         onScrollHandled()
@@ -739,7 +770,7 @@ fun PostDetailScreen(
         derivedStateOf {
             val index = listState.layoutInfo.readingCommentIndex(
                 state.headerItemCount,
-                state.comments.size,
+                readingIndex.visibleIndices.size,
                 atEnd = listState.canScrollBackward && !listState.canScrollForward,
             )
             index?.let { readingIndex.floors.getOrNull(it) }
@@ -779,6 +810,33 @@ fun PostDetailScreen(
             )
         }
 
+        val peek = state.quotePeek
+        if (peek != null && !replyOpen) {
+            val livePeekContent =
+                if (peek.floorNumber == 0) {
+                    state.body
+                } else {
+                    readingIndex.nestedGraph.floorContentByNumber[peek.floorNumber]?.content
+                }
+            val convoRoot = readingIndex.nestedGraph.rootOf(peek.floorNumber)
+            val convoCount = readingIndex.nestedGraph.conversationChildren(convoRoot).size
+            QuotePeekOverlay(
+                peek = peek,
+                liveContent = livePeekContent,
+                conversationCount = convoCount,
+                showBlockedContent = state.showBlockedContent,
+                onDismiss = onDismissQuotePeek,
+                onRetry = onRetryQuotePeek,
+                onOpenConversation = { floor -> onOpenConversation(floor, null) },
+                onJump = onJumpFromQuotePeek,
+                modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .readableWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = bottomInset + readingControlsHeight + 8.dp),
+            )
+        }
+
         ThreadReadingControls(
             currentFloor = displayedFloor,
             lastFloor = lastFloor,
@@ -786,6 +844,8 @@ fun PostDetailScreen(
             onReply = { onReply(null) },
             visible = state.hasContent && !replyOpen,
             bottomInset = bottomInset,
+            returnOrigin = state.returnOrigin,
+            onReturnToOrigin = onReturnToOrigin,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -800,6 +860,14 @@ fun PostDetailScreen(
             }
         } else {
             onJumpToFloor(floor)
+        }
+    }
+
+    fun handleQuoteRefClick(ref: InlineNode.QuoteRef, originFloor: String?) {
+        if (onPeekQuote != null) {
+            onPeekQuote(ref, visiblePage, originFloor)
+        } else {
+            jumpToFloor(ref.floor)
         }
     }
 
@@ -970,11 +1038,13 @@ fun PostDetailScreen(
                                         onOpenOriginalPost = openOriginalPost,
                                         onLoadPrevious = ::loadPrevious,
                                         onToggleOnlyAuthor = onToggleOnlyAuthor,
+                                        onToggleNestedReplies = onToggleNestedReplies,
                                         onRetryAuthor = onRetry,
                                         highlightedFloor = highlightedFloor?.number,
                                         onOpenBrowser = onLinkClick,
                                         onImageClick = onImageClick,
-                                        onJumpToFloor = ::jumpToFloor,
+                                        onQuoteRefClick = ::handleQuoteRefClick,
+                                        onOpenConversation = onOpenConversation,
                                         onReact = reactTo,
                                         onOpenFloorActions = { floorActions = it },
                                         onReplyToFloor = onReply,
@@ -1128,6 +1198,79 @@ fun PostDetailScreen(
         val message = state.trackMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(if (message == TrackMessage.TRACKED) trackTracked else trackFull)
         onTrackMessageShown()
+    }
+
+    state.conversationSheet?.let { sheet ->
+        val rootEntry = readingIndex.nestedGraph.floorContentByNumber[sheet.rootFloor]
+        val rootContent = rootEntry?.content
+        val rootSourcePage = rootEntry?.page ?: NodeSeekSite.pageOfFloor(sheet.rootFloor)
+        val children = readingIndex.nestedGraph.conversationChildren(sheet.rootFloor)
+        val loadedPageCount = (state.lastLoadedPage - state.firstLoadedPage + 1).coerceAtLeast(1)
+        ConversationThreadSheet(
+            sheet = sheet,
+            rootContent = rootContent,
+            rootSourcePage = rootSourcePage,
+            children = children,
+            loadedPageCount = loadedPageCount,
+            totalPages = state.totalPages,
+            showBlockedContent = state.showBlockedContent,
+            pendingReactionFor = state::pendingReactionFor,
+            onDismiss = onCloseConversation,
+            onRetryRoot = { onOpenConversation(sheet.rootFloor, sheet.highlightFloor) },
+            onScanAllPages = onScanConversationPages,
+            onOpenBrowser = onLinkClick,
+            onImageClick = onImageClick,
+            onQuoteRefClick = { ref ->
+                onCloseConversation()
+                handleQuoteRefClick(ref, "#${sheet.rootFloor}")
+            },
+            onJumpToFloor = { targetFloor ->
+                onJumpFromConversation(targetFloor, visiblePage, "#$currentFloor")
+            },
+            onAuthorClick = { uid ->
+                onCloseConversation()
+                onAuthorClick(uid)
+            },
+            onReact = reactTo,
+            onReplyToFloor = { target ->
+                onCloseConversation()
+                onReply(target.toFloorReference())
+            },
+            onEditFloor = { target, page ->
+                onCloseConversation()
+                val id = target.commentId ?: return@ConversationThreadSheet
+                if (state.isSignedIn) {
+                    onEdit(PostEditTarget(state.postId, id, page, isOpeningPost = false))
+                } else {
+                    onSignIn()
+                }
+            },
+            onOpenFloorActions = { target, page ->
+                val edit = target.commentId
+                    ?.takeIf { target.isMine }
+                    ?.let { id ->
+                        {
+                            onCloseConversation()
+                            if (state.isSignedIn) {
+                                onEdit(PostEditTarget(state.postId, id, page, isOpeningPost = false))
+                            } else {
+                                onSignIn()
+                            }
+                        }
+                    }
+                val reply = {
+                    onCloseConversation()
+                    onReply(target.toFloorReference())
+                }.takeIf { edit == null }
+                val quote = {
+                    onCloseConversation()
+                    target.toFloorReference()?.let(onQuote) ?: Unit
+                }
+                floorActions = FloorActions(target, reply, quote, edit)
+            },
+            voteContent = voteContent,
+            stardustContent = stardustContent,
+        )
     }
 
     if (showPageSheet) {
@@ -1581,11 +1724,13 @@ private fun ThreadList(
     onOpenOriginalPost: (() -> Unit)?,
     onLoadPrevious: () -> Unit,
     onToggleOnlyAuthor: () -> Unit,
+    onToggleNestedReplies: (() -> Unit)?,
     onRetryAuthor: () -> Unit,
     highlightedFloor: Int?,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef, String?) -> Unit,
+    onOpenConversation: (Int, Int?) -> Unit,
     onReact: (PostContent, ReactionAction) -> Unit,
     /** Opens a floor's 1c panel — the marks and actions its own row has no room for. */
     onOpenFloorActions: (FloorActions) -> Unit,
@@ -1676,7 +1821,7 @@ private fun ThreadList(
                     showBlockedContent = state.showBlockedContent,
                     onOpenBrowser = onOpenBrowser,
                     onImageClick = onImageClick,
-                    onJumpToFloor = onJumpToFloor,
+                    onQuoteRefClick = { ref -> onQuoteRefClick(ref, body?.floor ?: "#0") },
                     pendingReaction = body?.let { state.pendingReactionFor(it) },
                     onReact = { action -> body?.let { onReact(it, action) } },
                     onAuthorClick = onAuthorClick,
@@ -1707,7 +1852,7 @@ private fun ThreadList(
                     showBlockedContent = state.showBlockedContent,
                     onOpenBrowser = onOpenBrowser,
                     onImageClick = onImageClick,
-                    onJumpToFloor = onJumpToFloor,
+                    onQuoteRefClick = { ref -> onQuoteRefClick(ref, body?.floor ?: "#0") },
                     pendingReaction = body?.let { state.pendingReactionFor(it) },
                     onReact = { action -> body?.let { onReact(it, action) } },
                     onAuthorClick = onAuthorClick,
@@ -1736,6 +1881,7 @@ private fun ThreadList(
                     state = state,
                     onLoadPrevious = onLoadPrevious,
                     onToggleOnlyAuthor = onToggleOnlyAuthor,
+                    onToggleNestedReplies = onToggleNestedReplies,
                     onRetryAuthor = onRetryAuthor,
                     original = original,
                 )
@@ -1745,14 +1891,19 @@ private fun ThreadList(
             item(key = "comments-skeleton", contentType = "comments-skeleton") { CommentSkeletons() }
         }
 
+        val visibleIndices = readingIndex.visibleIndices
         itemsIndexed(
-            items = state.comments,
-            key = { index, _ -> readingIndex.keys[index] },
+            items = visibleIndices,
+            key = { slot, _ -> readingIndex.keys[slot] },
             // A type of its own, apart from the opening post above: the list averages how long an
             // item takes per type to decide whether a prefetch fits the frame, and a long first
             // floor counted as a reply would make every reply look too slow to prefetch.
-            contentType = { _, comment -> if (comment.isBlocked && !state.showBlockedContent) "blocked" else "comment" },
-        ) { index, comment ->
+            contentType = { _, index ->
+                val comment = state.comments[index]
+                if (comment.isBlocked && !state.showBlockedContent) "blocked" else "comment"
+            },
+        ) { slot, index ->
+            val comment = state.comments[index]
             // The site page this floor came from, which is the only page whose `__config__` carries
             // its Markdown. Read from the index rather than derived from the floor number: the list
             // is one scroll over several pages, and the two disagree as soon as a floor above has
@@ -1774,10 +1925,27 @@ private fun ThreadList(
             // 回复 gives way to 编辑 on this account's own floor, which is what the site does.
             val onReply = { onReplyToFloor(comment.toFloorReference()) }.takeIf { onEdit == null }
             val onQuote = { comment.toFloorReference()?.let(onQuoteFloor) ?: Unit }
+            val floorNumber = NodeSeekSite.parseFloorNumber(comment.floor)
+            val isHotCopy = state.isCrossPageHotCopy(index)
+            val nestedChildren =
+                if (floorNumber != null && !isHotCopy) {
+                    readingIndex.nestedGraph.inlinePodChildren(floorNumber)
+                } else {
+                    emptyList()
+                }
+            val inlineParentFloor = readingIndex.nestedGraph.inlineParentBadgeFloor(index)
+            val conversationRoot = floorNumber?.takeUnless { isHotCopy }?.let(readingIndex.nestedGraph::rootOf)
+            val onViewConversation =
+                conversationRoot
+                    ?.takeIf { root ->
+                        readingIndex.nestedGraph.conversationChildren(root).isNotEmpty() || inlineParentFloor != null
+                    }
+                    ?.let { root -> { onOpenConversation(root, floorNumber.takeIf { it != root }) } }
             // Inside this floor's own item rather than an item of its own, so every index helper
             // below that mirrors the list's order stays one comment, one row.
-            if (state.startsNewReplies(index)) NewRepliesDivider()
+            if (state.startsNewReplies(slot, readingIndex)) NewRepliesDivider()
             val highlighted = highlightedFloor != null && state.matchesFloor(index, highlightedFloor)
+            val rowQuoteClick: (InlineNode.QuoteRef) -> Unit = { ref -> onQuoteRefClick(ref, comment.floor) }
             if (original) {
                 BlockAware(content = comment, revealed = state.showBlockedContent, original = true) {
                     OriginalCommentRow(
@@ -1786,17 +1954,22 @@ private fun ThreadList(
                         showAuthorAccountInfo = state.showAuthorAccountInfo,
                         onOpenBrowser = onOpenBrowser,
                         onImageClick = onImageClick,
-                        onJumpToFloor = onJumpToFloor,
+                        onQuoteRefClick = rowQuoteClick,
                         pendingReaction = state.pendingReactionFor(comment),
                         onReact = { action -> onReact(comment, action) },
                         onReply = onReply,
                         onEdit = onEdit,
-                        onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit)) },
+                        onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit, onViewConversation = onViewConversation)) },
                         onAuthorClick = onAuthorClick,
                         voteContent = voteContent,
                         stardustContent = stardustContent,
                         highlighted = highlighted,
                         spreadActions = state.replyActionsSpread,
+                        nestedChildren = nestedChildren,
+                        inlineParentFloor = inlineParentFloor,
+                        showBlockedContent = state.showBlockedContent,
+                        highlightedFloor = highlightedFloor,
+                        onOpenConversation = onOpenConversation,
                     )
                 }
             } else {
@@ -1811,17 +1984,22 @@ private fun ThreadList(
                             showAuthorAccountInfo = state.showAuthorAccountInfo,
                             onOpenBrowser = onOpenBrowser,
                             onImageClick = onImageClick,
-                            onJumpToFloor = onJumpToFloor,
+                            onQuoteRefClick = rowQuoteClick,
                             pendingReaction = state.pendingReactionFor(comment),
                             onReact = { action -> onReact(comment, action) },
                             onReply = onReply,
                             onEdit = onEdit,
-                            showDivider = state.postReplyStyle == PostReplyStyle.FLAT && index < state.comments.lastIndex,
-                            onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit)) },
+                            showDivider = state.postReplyStyle == PostReplyStyle.FLAT && slot < visibleIndices.lastIndex,
+                            onMore = { onOpenFloorActions(FloorActions(comment, onReply, onQuote, onEdit, onViewConversation = onViewConversation)) },
                             onAuthorClick = onAuthorClick,
                             voteContent = voteContent,
                             stardustContent = stardustContent,
                             spreadActions = state.replyActionsSpread,
+                            nestedChildren = nestedChildren,
+                            inlineParentFloor = inlineParentFloor,
+                            showBlockedContent = state.showBlockedContent,
+                            highlightedFloor = highlightedFloor,
+                            onOpenConversation = onOpenConversation,
                         )
                     }
                 }
@@ -2095,7 +2273,7 @@ private fun ThreadOpeningPost(
     showBlockedContent: Boolean,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     pendingReaction: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     onAuthorClick: (Long) -> Unit,
@@ -2220,7 +2398,7 @@ private fun ThreadOpeningPost(
                             nodes = body.nodes,
                             onLinkClick = onOpenBrowser,
                             onImageClick = onImageClick,
-                            onQuoteRefClick = { onJumpToFloor(it.floor) },
+                            onQuoteRefClick = onQuoteRefClick,
                             textStyle = replyBodyStyle(),
                             voteContent = voteContent,
                             stardustContent = stardustContent,
@@ -2233,7 +2411,7 @@ private fun ThreadOpeningPost(
                 bodyStyle = replyBodyStyle(),
                 onOpenBrowser = onOpenBrowser,
                 onImageClick = onImageClick,
-                onJumpToFloor = onJumpToFloor,
+                onQuoteRefClick = onQuoteRefClick,
             )
             OpeningPostActions(
                 reactions = body.reactions,
@@ -2274,7 +2452,7 @@ private fun OriginalOpeningPost(
     showBlockedContent: Boolean,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     pendingReaction: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     onAuthorClick: (Long) -> Unit,
@@ -2380,7 +2558,7 @@ private fun OriginalOpeningPost(
                         nodes = body.nodes,
                         onLinkClick = onOpenBrowser,
                         onImageClick = onImageClick,
-                        onQuoteRefClick = { onJumpToFloor(it.floor) },
+                        onQuoteRefClick = onQuoteRefClick,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         voteContent = voteContent,
                         stardustContent = stardustContent,
@@ -2393,7 +2571,7 @@ private fun OriginalOpeningPost(
             bodyStyle = MaterialTheme.typography.bodyMedium,
             onOpenBrowser = onOpenBrowser,
             onImageClick = onImageClick,
-            onJumpToFloor = onJumpToFloor,
+            onQuoteRefClick = onQuoteRefClick,
         )
         OriginalOpeningActions(
             reactions = body.reactions,
@@ -2461,6 +2639,7 @@ private fun CommentsHeader(
     state: PostDetailUiState,
     onLoadPrevious: () -> Unit,
     onToggleOnlyAuthor: () -> Unit,
+    onToggleNestedReplies: (() -> Unit)?,
     onRetryAuthor: () -> Unit,
     /** 原版 uses the upstream's 评论 · N header and its tighter floor inset. */
     original: Boolean = false,
@@ -2498,15 +2677,40 @@ private fun CommentsHeader(
             },
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (!state.onlyAuthor && onToggleNestedReplies != null) {
+                val nestedEnabled = state.nestedReplyMode != NestedReplyMode.OFF
+                ToggleButton(
+                    checked = nestedEnabled,
+                    onCheckedChange = { onToggleNestedReplies() },
+                    buttonSize = ToggleButtonSize.ExtraSmall,
+                    icon = if (nestedEnabled) {
+                        { PlazaIcon(Icons.Default.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    colors = ToggleButtonDefaults.colors(
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    elevation = null,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) {
+                    Text(stringResource(Res.string.post_nested_replies_toggle), style = MaterialTheme.typography.labelMedium)
+                }
+            }
             ToggleButton(
                 checked = state.onlyAuthor,
                 onCheckedChange = { onToggleOnlyAuthor() },
                 buttonSize = ToggleButtonSize.ExtraSmall,
-                icon = {
-                    if (state.onlyAuthor) PlazaIcon(Icons.Default.Check, contentDescription = null)
+                icon = if (state.onlyAuthor) {
+                    { PlazaIcon(Icons.Default.Check, contentDescription = null) }
+                } else {
+                    null
                 },
                 colors = ToggleButtonDefaults.colors(
                     containerColor = Color.Transparent,
@@ -2581,7 +2785,7 @@ private fun CommentRow(
     showAuthorAccountInfo: Boolean,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     pendingReaction: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     /** Null on this account's own floor, where [onEdit] takes its place. */
@@ -2593,8 +2797,14 @@ private fun CommentRow(
     voteContent: @Composable (Long) -> Unit,
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     spreadActions: Boolean = false,
+    nestedChildren: List<NestedReplyEntry> = emptyList(),
+    inlineParentFloor: Int? = null,
+    showBlockedContent: Boolean = false,
+    highlightedFloor: Int? = null,
+    onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
 ) {
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val floorNumber = NodeSeekSite.parseFloorNumber(comment.floor)
     FloorRow(
         modifier = Modifier.floorLongPressSemantics(onMore),
         bottomPadding = if (compact) Spacing.xs else 0.dp,
@@ -2631,6 +2841,9 @@ private fun CommentRow(
                     if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
                     FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
                     UserNoteTag(comment.authorUid)
+                    inlineParentFloor?.let { parent ->
+                        InlineParentFloorBadge(parent) { onOpenConversation(parent, floorNumber) }
+                    }
                     FloorTimeLine(comment)
                 }
                 FloorLabel(comment)
@@ -2667,6 +2880,9 @@ private fun CommentRow(
                         if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
                         FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
                         UserNoteTag(comment.authorUid)
+                        inlineParentFloor?.let { parent ->
+                            InlineParentFloorBadge(parent) { onOpenConversation(parent, floorNumber) }
+                        }
                     }
                     FloorTimeLine(comment)
                 }
@@ -2679,7 +2895,7 @@ private fun CommentRow(
                     nodes = comment.nodes,
                     onLinkClick = onOpenBrowser,
                     onImageClick = onImageClick,
-                    onQuoteRefClick = { ref -> onJumpToFloor(ref.floor) },
+                    onQuoteRefClick = onQuoteRefClick,
                     textStyle = replyBodyStyle(),
                     voteContent = voteContent,
                     stardustContent = stardustContent,
@@ -2691,7 +2907,7 @@ private fun CommentRow(
             bodyStyle = replyBodyStyle(),
             onOpenBrowser = onOpenBrowser,
             onImageClick = onImageClick,
-            onJumpToFloor = onJumpToFloor,
+            onQuoteRefClick = onQuoteRefClick,
         )
         CommentFoot(
             reactions = comment.reactions,
@@ -2704,6 +2920,16 @@ private fun CommentRow(
             compact = compact,
             modifier = Modifier.floorLongPress(onMore),
         )
+        if (nestedChildren.isNotEmpty() && floorNumber != null) {
+            InlineNestedRepliesPod(
+                rootFloor = floorNumber,
+                children = nestedChildren,
+                showBlockedContent = showBlockedContent,
+                highlightedFloor = highlightedFloor,
+                onOpenConversation = onOpenConversation,
+                modifier = Modifier.padding(bottom = if (compact) Spacing.xs else Spacing.md),
+            )
+        }
     }
 }
 
@@ -2724,7 +2950,7 @@ private fun OriginalCommentRow(
     showAuthorAccountInfo: Boolean,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     pendingReaction: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     /** Null on this account's own floor, where [onEdit] takes its place. */
@@ -2736,11 +2962,17 @@ private fun OriginalCommentRow(
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)?,
     highlighted: Boolean,
     spreadActions: Boolean = false,
+    nestedChildren: List<NestedReplyEntry> = emptyList(),
+    inlineParentFloor: Int? = null,
+    showBlockedContent: Boolean = false,
+    highlightedFloor: Int? = null,
+    onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
 ) {
     val scheme = MaterialTheme.colorScheme
     val darkTheme = LocalPlazaDarkTheme.current
     val einkMode = LocalEinkMode.current
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val floorNumber = NodeSeekSite.parseFloorNumber(comment.floor)
     val motionScheme = MaterialTheme.motionScheme
     val tintAlpha by animateFloatAsState(
         targetValue = if (highlighted && !einkMode) floorHighlightTintFraction(darkTheme) else 0f,
@@ -2804,6 +3036,9 @@ private fun OriginalCommentRow(
                             if (showAuthorAccountInfo) AuthorAccountBadge(authorInfo?.level, authorInfo?.joinedDays)
                             FloorBadges(comment, hasAccountLevel = showAuthorAccountInfo && authorInfo?.level != null)
                             UserNoteTag(comment.authorUid)
+                            inlineParentFloor?.let { parent ->
+                                InlineParentFloorBadge(parent) { onOpenConversation(parent, floorNumber) }
+                            }
                         }
                         FloorLabel(comment)
                     }
@@ -2815,7 +3050,7 @@ private fun OriginalCommentRow(
                             nodes = comment.nodes,
                             onLinkClick = onOpenBrowser,
                             onImageClick = onImageClick,
-                            onQuoteRefClick = { ref -> onJumpToFloor(ref.floor) },
+                            onQuoteRefClick = onQuoteRefClick,
                             textStyle = originalReplyBodyStyle(),
                             voteContent = voteContent,
                             stardustContent = stardustContent,
@@ -2827,7 +3062,7 @@ private fun OriginalCommentRow(
                     bodyStyle = originalReplyBodyStyle(),
                     onOpenBrowser = onOpenBrowser,
                     onImageClick = onImageClick,
-                    onJumpToFloor = onJumpToFloor,
+                    onQuoteRefClick = onQuoteRefClick,
                 )
                 OriginalCommentFoot(
                     reactions = comment.reactions,
@@ -2839,6 +3074,16 @@ private fun OriginalCommentRow(
                     spreadActions = spreadActions,
                     modifier = Modifier.floorLongPress(onMore),
                 )
+                if (nestedChildren.isNotEmpty() && floorNumber != null) {
+                    InlineNestedRepliesPod(
+                        rootFloor = floorNumber,
+                        children = nestedChildren,
+                        showBlockedContent = showBlockedContent,
+                        highlightedFloor = highlightedFloor,
+                        onOpenConversation = onOpenConversation,
+                        modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.sm),
+                    )
+                }
             }
         }
         HorizontalDivider(color = LocalPlazaLayers.current.divider.copy(alpha = 0.5f))
@@ -2952,7 +3197,7 @@ private fun UserSignature(
     bodyStyle: TextStyle,
     onOpenBrowser: (String) -> Unit,
     onImageClick: (String) -> Unit,
-    onJumpToFloor: (String) -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (nodes.isEmpty()) return
@@ -2977,7 +3222,7 @@ private fun UserSignature(
                 nodes = nodes,
                 onLinkClick = onOpenBrowser,
                 onImageClick = onImageClick,
-                onQuoteRefClick = { onJumpToFloor(it.floor) },
+                onQuoteRefClick = onQuoteRefClick,
                 textStyle = bodyStyle.asSignature().copy(color = scheme.onSurfaceVariant),
             )
         }
@@ -3440,6 +3685,7 @@ private class FloorActions(
     val onEdit: (() -> Unit)?,
     /** Only the opening post offers the thread title for copying. */
     val postTitle: String? = null,
+    val onViewConversation: (() -> Unit)? = null,
 )
 
 /**
@@ -3521,6 +3767,9 @@ private fun FloorActionSheet(
                         }
                     actions.onQuote?.let {
                         add(Triple(PlazaIcons.FormatQuote, stringResource(Res.string.post_quote_floor), it))
+                    }
+                    actions.onViewConversation?.let {
+                        add(Triple(PlazaIcons.Forum, stringResource(Res.string.post_nested_view_conversation), it))
                     }
                     actions.postTitle?.takeIf { it.isNotBlank() }?.let { title ->
                         add(
@@ -3709,10 +3958,20 @@ private val ACCOUNT_LEVEL_BADGE = Regex("Lv\\.?\\s*\\d+", RegexOption.IGNORE_CAS
 internal fun PostDetailUiState.visibleReplyAuthorUids(
     keys: Set<Any>,
     index: ReadingIndex = readingIndex ?: ReadingIndex(this),
-): Set<Long> = keys.mapNotNullTo(mutableSetOf()) { key ->
-    val position = index.positions[key] ?: return@mapNotNullTo null
-    val comment = comments[position]
-    comment.authorUid?.takeIf { it > 0 && (!comment.isBlocked || showBlockedContent) }
+): Set<Long> = keys.flatMapTo(mutableSetOf()) { key ->
+    val slot = index.positions[key] ?: return@flatMapTo emptyList()
+    val commentIndex = index.visibleIndices.getOrNull(slot) ?: return@flatMapTo emptyList()
+    val comment = comments[commentIndex]
+    val floorNumber = NodeSeekSite.parseFloorNumber(comment.floor)
+    val nested =
+        if (floorNumber != null && !isCrossPageHotCopy(commentIndex)) {
+            index.nestedGraph.inlinePodChildren(floorNumber).take(2).map(NestedReplyEntry::comment)
+        } else {
+            emptyList()
+        }
+    (listOf(comment) + nested).mapNotNull { item ->
+        item.authorUid?.takeIf { it > 0 && (!item.isBlocked || showBlockedContent) }
+    }
 }
 
 /**
@@ -3910,27 +4169,28 @@ private fun PostDetailUiState.pendingReactionFor(content: PostContent): Reaction
     pendingReaction?.takeIf { it.commentId == content.commentId }?.action
 
 /** The last row of the list — the newest floor when the last page is loaded. */
-private val PostDetailUiState.lastItemIndex: Int
-    get() = (headerItemCount + comments.size - 1).coerceAtLeast(0)
+private fun PostDetailUiState.lastItemIndex(reading: ReadingIndex): Int =
+    (headerItemCount + reading.visibleIndices.size - 1).coerceAtLeast(0)
 
 private val PostDetailUiState.showReadingEnd: Boolean
     get() = comments.isNotEmpty() && !hasNextPage && !isLoading && !isScanningAuthor && authorScanError == null && error == null
 
 /**
- * Whether 以下是新回复 belongs above the comment at [index]: the first loaded floor at or past
+ * Whether 以下是新回复 belongs above the visible row at [slot]: the first loaded floor at or past
  * [PostDetailUiState.firstNewFloor]. "At or past" because the floor it names may have been deleted,
  * and the line still belongs above whatever came after it.
  */
-private fun PostDetailUiState.startsNewReplies(index: Int): Boolean {
+private fun PostDetailUiState.startsNewReplies(slot: Int, reading: ReadingIndex): Boolean {
     val first = firstNewFloor ?: return false
+    val index = reading.visibleIndices[slot]
     if (isFeaturedReply(index)) return false
     val number = NodeSeekSite.parseFloorNumber(comments[index].floor) ?: return false
     if (number < first) return false
-    val previousIndex = (index - 1 downTo 0).firstOrNull { !isFeaturedReply(it) }
-    val previous = previousIndex?.let { NodeSeekSite.parseFloorNumber(comments[it].floor) }
+    val previousSlot = (slot - 1 downTo 0).firstOrNull { !isFeaturedReply(reading.visibleIndices[it]) }
+    val previous = previousSlot?.let { NodeSeekSite.parseFloorNumber(comments[reading.visibleIndices[it]].floor) }
     // The top of a window that starts mid-thread: only where the new floors begin, not wherever a
     // jump happened to land among them.
-    if (previous == null) return previousIndex == null && NodeSeekSite.pageOfFloor(first) == NodeSeekSite.pageOfFloor(number)
+    if (previous == null) return previousSlot == null && NodeSeekSite.pageOfFloor(first) == NodeSeekSite.pageOfFloor(number)
     return previous < first
 }
 
@@ -3978,11 +4238,14 @@ private fun NewRepliesDivider() {
 private fun PostDetailUiState.indexAtOrAfterFloor(number: Int, page: Int, reading: ReadingIndex): Int? {
     val exact = indexOfFloor(number, reading)
     if (exact != null) return exact
-    val next = comments.indices.asSequence()
-        .filter { !isCrossPageHotCopy(it) && (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
-        .mapNotNull { index ->
-            val nextFloor = reading.floors[index]
-            nextFloor?.takeIf { it >= number }?.let { index to it }
+    val next = reading.visibleIndices.indices.asSequence()
+        .filter { slot ->
+            val index = reading.visibleIndices[slot]
+            !isCrossPageHotCopy(index) && (commentPages.getOrNull(index) ?: firstLoadedPage) >= page
+        }
+        .mapNotNull { slot ->
+            val nextFloor = reading.floors[slot]
+            nextFloor?.takeIf { it >= number }?.let { slot to it }
         }
         .minByOrNull { it.second }
     return next?.first?.plus(headerItemCount)
@@ -4002,11 +4265,11 @@ private fun PostDetailUiState.indexOfFloor(number: Int, reading: ReadingIndex): 
  * and the opening post sit above every page, and a reader who asked for page 12 asked for its floors,
  * not for the post they have already read. Page 1 keeps the whole top, which is where it begins.
  */
-private fun PostDetailUiState.firstIndexOfPage(page: Int): Int? {
+private fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex): Int? {
     if (page <= firstLoadedPage) return if (firstLoadedPage > 1) headerItemCount else 0
-    val position = commentPages.indexOfFirst { it >= page }
-    if (position < 0) return null
-    return headerItemCount + position
+    val slot = reading.visibleIndices.indexOfFirst { (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
+    if (slot < 0) return null
+    return headerItemCount + slot
 }
 
 /**

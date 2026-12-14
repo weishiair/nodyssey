@@ -16,10 +16,12 @@ import io.github.nodyssey.data.ReadingPosition
 import io.github.nodyssey.data.ReadingPositionStore
 import io.github.nodyssey.data.TrackedThreadStore
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.model.PostContent
+import io.github.nodyssey.model.PostDetail
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.ThreadSnapshot
 import io.github.nodyssey.ui.postlist.toSiteError
@@ -28,6 +30,7 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.CompletableDeferred
@@ -136,19 +139,28 @@ class PostDetailViewModel(
     private var authorScanJob: Job? = null
     private var authorScanGeneration = 0
     private var unfilteredPosition: ReadingPosition? = null
+    private var preferredActiveNestedMode: NestedReplyMode = NestedReplyMode.GROUPED
+    private var quotePeekJob: Job? = null
+    private var conversationRootJob: Job? = null
+    private var conversationScanJob: Job? = null
+    private var conversationScanGeneration = 0
 
     /** Where the reader is *now*, reported by the screen as it scrolls. See [recordReadingPosition]. */
     private val readingPosition = MutableStateFlow<ReadingPosition?>(null)
 
     init {
         settings
-            .map { it.postReplyStyle to it.replyActionsSpread }
+            .map { Triple(it.postReplyStyle, it.replyActionsSpread, it.nestedReplyMode) }
             .distinctUntilChanged()
-            .onEach { (replyStyle, replyActionsSpread) ->
+            .onEach { (replyStyle, replyActionsSpread, nestedReplyMode) ->
+                if (nestedReplyMode != NestedReplyMode.OFF) {
+                    preferredActiveNestedMode = nestedReplyMode
+                }
                 updateState {
                     it.copy(
                         postReplyStyle = replyStyle,
                         replyActionsSpread = replyActionsSpread,
+                        nestedReplyMode = nestedReplyMode,
                     )
                 }
             }.launchIn(viewModelScope)
@@ -194,6 +206,10 @@ class PostDetailViewModel(
                 if (prepared == null) {
                     authorScanGeneration++
                     authorScanJob?.cancel()
+                    conversationScanGeneration++
+                    conversationScanJob?.cancel()
+                    conversationRootJob?.cancel()
+                    quotePeekJob?.cancel()
                     replyCountJob?.cancel()
                     // Logout deletes the Room row while this Navigation 3 entry can remain alive in a
                     // background tab. Clear the mirrored UI state as well or the composable would keep
@@ -232,6 +248,10 @@ class PostDetailViewModel(
                             authorScanError = null,
                             replyCount = preview?.replyCount,
                             lastFloor = preview?.replyCount,
+                            quotePeek = null,
+                            conversationSheet = null,
+                            returnOrigin = null,
+                            peekedFloors = emptyMap(),
                         )
                     }
                     return@collect
@@ -702,6 +722,316 @@ class PostDetailViewModel(
         }
     }
 
+    /** Toggles nested replies on/off for this reading session using the reader's preferred active mode. */
+    fun toggleNestedReplies() {
+        updateState { state ->
+            val next =
+                if (state.nestedReplyMode == NestedReplyMode.OFF) {
+                    preferredActiveNestedMode
+                } else {
+                    NestedReplyMode.OFF
+                }
+            state.copy(nestedReplyMode = next)
+        }
+    }
+
+    /**
+     * Opens the in-place quote preview card for [ref] without disturbing the active reading window.
+     *
+     * Floors already present in the loaded thread or peek cache display immediately; unloaded pages
+     * are fetched out-of-band via [PostRepository.peekThreadPage].
+     */
+    fun peekQuoteRef(
+        ref: InlineNode.QuoteRef,
+        originPage: Int,
+        originFloor: String?,
+    ) {
+        val number = NodeSeekSite.parseFloorNumber(ref.floor) ?: return
+        val targetPage = if (number == 0) 1 else NodeSeekSite.pageOfFloor(number)
+        quotePeekJob?.cancel()
+
+        val existing = resolveKnownFloor(number)
+        if (existing != null) {
+            updateState {
+                it.copy(
+                    quotePeek =
+                    QuotePeekState(
+                        ref = ref,
+                        floorNumber = number,
+                        targetPage = targetPage,
+                        content = existing,
+                        isLoading = false,
+                        error = null,
+                        originPage = originPage,
+                        originFloor = originFloor,
+                    ),
+                )
+            }
+            return
+        }
+
+        updateState {
+            it.copy(
+                quotePeek =
+                QuotePeekState(
+                    ref = ref,
+                    floorNumber = number,
+                    targetPage = targetPage,
+                    content = null,
+                    isLoading = true,
+                    error = null,
+                    originPage = originPage,
+                    originFloor = originFloor,
+                ),
+            )
+        }
+        quotePeekJob = viewModelScope.launch {
+            runCatchingExceptCancellation {
+                withContext(dispatchers.default) { repository.peekThreadPage(postId, targetPage) }
+            }.onSuccess { detail ->
+                if (detail == null) {
+                    updateState { state ->
+                        val current = state.quotePeek?.takeIf { it.floorNumber == number } ?: return@updateState state
+                        state.copy(quotePeek = current.copy(isLoading = false, error = SiteError.Unknown))
+                    }
+                    return@onSuccess
+                }
+                val merged = mergePeekedPage(sourceState.value.peekedFloors, detail, targetPage)
+                val resolved =
+                    if (number == 0) {
+                        detail.body
+                    } else {
+                        detail.comments.firstOrNull { comment ->
+                            NodeSeekSite.parseFloorNumber(comment.floor) == number && !isPageOneCrossPageHot(comment, targetPage)
+                        } ?: merged[number]?.content
+                    }
+                updateState { state ->
+                    val current = state.quotePeek?.takeIf { it.floorNumber == number }
+                    state.copy(
+                        peekedFloors = merged,
+                        quotePeek = current?.copy(content = resolved, isLoading = false, error = null) ?: state.quotePeek,
+                    )
+                }
+            }.onFailure { throwable ->
+                updateState { state ->
+                    val current = state.quotePeek?.takeIf { it.floorNumber == number } ?: return@updateState state
+                    state.copy(quotePeek = current.copy(isLoading = false, error = throwable.toSiteError()))
+                }
+            }
+        }
+    }
+
+    fun retryQuotePeek() {
+        val peek = sourceState.value.quotePeek ?: return
+        peekQuoteRef(peek.ref, peek.originPage, peek.originFloor)
+    }
+
+    fun dismissQuotePeek() {
+        quotePeekJob?.cancel()
+        updateState { it.copy(quotePeek = null) }
+    }
+
+    /** Jumps to the peeked floor and parks a one-tap return pill back to where the reader tapped. */
+    fun jumpFromQuotePeek() {
+        val peek = sourceState.value.quotePeek ?: return
+        quotePeekJob?.cancel()
+        val origin =
+            ReturnOrigin(peek.originPage, peek.originFloor)
+                .takeUnless { it.floorNumber == peek.floorNumber }
+        updateState { it.copy(quotePeek = null, returnOrigin = origin ?: it.returnOrigin) }
+        jumpToFloor(peek.ref.floor)
+    }
+
+    /** Opens the full conversation sheet anchored on [floorNumber]'s root floor. */
+    fun openConversation(
+        floorNumber: Int,
+        highlightFloor: Int? = null,
+    ) {
+        if (floorNumber <= 0) return
+        val graph = uiState.value.readingIndex?.nestedGraph
+        val rootFloor = graph?.rootOf(floorNumber) ?: floorNumber
+        val effectiveHighlight = highlightFloor ?: floorNumber.takeIf { it != rootFloor }
+        quotePeekJob?.cancel()
+        conversationRootJob?.cancel()
+
+        val rootLoaded = resolveKnownFloor(rootFloor) != null
+        updateState {
+            it.copy(
+                quotePeek = null,
+                conversationSheet =
+                ConversationSheetState(
+                    rootFloor = rootFloor,
+                    highlightFloor = effectiveHighlight,
+                    isLoadingRoot = !rootLoaded,
+                ),
+            )
+        }
+        if (!rootLoaded) {
+            val page = NodeSeekSite.pageOfFloor(rootFloor)
+            conversationRootJob = viewModelScope.launch {
+                runCatchingExceptCancellation {
+                    withContext(dispatchers.default) { repository.peekThreadPage(postId, page) }
+                }.onSuccess { detail ->
+                    if (detail == null) {
+                        updateState { state ->
+                            val sheet = state.conversationSheet?.takeIf { it.rootFloor == rootFloor } ?: return@updateState state
+                            state.copy(conversationSheet = sheet.copy(isLoadingRoot = false, rootError = SiteError.Unknown))
+                        }
+                        return@onSuccess
+                    }
+                    val merged = mergePeekedPage(sourceState.value.peekedFloors, detail, page)
+                    updateState { state ->
+                        val sheet = state.conversationSheet?.takeIf { it.rootFloor == rootFloor }
+                        state.copy(
+                            peekedFloors = merged,
+                            conversationSheet = sheet?.copy(isLoadingRoot = false, rootError = null) ?: state.conversationSheet,
+                        )
+                    }
+                }.onFailure { throwable ->
+                    updateState { state ->
+                        val sheet = state.conversationSheet?.takeIf { it.rootFloor == rootFloor } ?: return@updateState state
+                        state.copy(conversationSheet = sheet.copy(isLoadingRoot = false, rootError = throwable.toSiteError()))
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeConversation() {
+        conversationRootJob?.cancel()
+        conversationScanGeneration++
+        conversationScanJob?.cancel()
+        updateState { it.copy(conversationSheet = null) }
+    }
+
+    /**
+     * Loads any remaining thread pages into Room so cross-page replies referencing this root floor
+     * join the open conversation sheet. Reuses the same contiguous extension pattern as [scanAuthorPages].
+     */
+    fun scanConversationPages() {
+        val sheet = sourceState.value.conversationSheet ?: return
+        if (sheet.isScanningAllPages) return
+        val generation = ++conversationScanGeneration
+        conversationScanJob?.cancel()
+        updateState { state ->
+            state.copy(
+                conversationSheet = state.conversationSheet?.copy(isScanningAllPages = true, scanError = null),
+            )
+        }
+        conversationScanJob = viewModelScope.launch {
+            runCatchingExceptCancellation {
+                val cached = repository.cachedPages(postId) ?: (sourceState.value.firstLoadedPage..sourceState.value.lastLoadedPage)
+                var first = cached.first
+                var last = cached.last
+                var total = sourceState.value.totalPages
+                updateState { state ->
+                    state.copy(
+                        conversationSheet = state.conversationSheet?.copy(
+                            scanChecked = last - first + 1,
+                            scanTotal = total,
+                        ),
+                    )
+                }
+                suspend fun fetch(page: Int) {
+                    total = repository.extendThread(postId, page)
+                    first = minOf(first, page)
+                    last = maxOf(last, page)
+                    updateState { state ->
+                        state.copy(
+                            conversationSheet = state.conversationSheet?.copy(
+                                scanChecked = last - first + 1,
+                                scanTotal = total,
+                            ),
+                        )
+                    }
+                }
+                while (first > 1) fetch(first - 1)
+                while (last < total) fetch(last + 1)
+            }.onFailure { error ->
+                if (generation == conversationScanGeneration) {
+                    updateState { state ->
+                        state.copy(
+                            conversationSheet = state.conversationSheet?.copy(
+                                isScanningAllPages = false,
+                                scanError = error.toSiteError(),
+                            ),
+                        )
+                    }
+                }
+            }
+            if (generation == conversationScanGeneration) {
+                updateState { state ->
+                    state.copy(
+                        conversationSheet = state.conversationSheet?.copy(isScanningAllPages = false),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Closes the conversation drawer, jumps to [floor], and keeps a return pill to the reader's spot. */
+    fun jumpFromConversation(
+        floor: String,
+        originPage: Int,
+        originFloor: String?,
+    ) {
+        val targetNumber = NodeSeekSite.parseFloorNumber(floor)
+        closeConversation()
+        val origin =
+            ReturnOrigin(originPage, originFloor)
+                .takeUnless { targetNumber != null && it.floorNumber == targetNumber }
+        if (origin != null) updateState { it.copy(returnOrigin = origin) }
+        jumpToFloor(floor)
+    }
+
+    /** Returns to the floor the reader jumped away from via Quote Peek or a Conversation Sheet. */
+    fun returnToOrigin() {
+        val origin = sourceState.value.returnOrigin ?: return
+        if (sourceState.value.onlyAuthor) leaveAuthorFilter()
+        updateState { it.copy(returnOrigin = null) }
+        val lastPage = sourceState.value.totalPages.coerceAtLeast(1)
+        if (origin.page > lastPage) {
+            bringIntoView(lastPage, floor = null)
+        } else {
+            bringIntoView(origin.page, origin.floor)
+        }
+    }
+
+    fun dismissReturnOrigin() {
+        updateState { it.copy(returnOrigin = null) }
+    }
+
+    private fun resolveKnownFloor(number: Int): PostContent? {
+        val state = sourceState.value
+        if (number == 0) return state.body
+        for (index in state.comments.indices) {
+            if (state.isCrossPageHotCopy(index)) continue
+            if (NodeSeekSite.parseFloorNumber(state.comments[index].floor) == number) return state.comments[index]
+        }
+        return state.peekedFloors[number]?.content
+    }
+
+    private fun mergePeekedPage(
+        existing: Map<Int, PeekedFloor>,
+        detail: PostDetail,
+        page: Int,
+    ): Map<Int, PeekedFloor> {
+        val updated = LinkedHashMap(existing)
+        detail.comments.forEach { comment ->
+            if (isPageOneCrossPageHot(comment, page)) return@forEach
+            val floor = NodeSeekSite.parseFloorNumber(comment.floor) ?: return@forEach
+            if (floor > 0) updated[floor] = PeekedFloor(comment, page)
+        }
+        while (updated.size > MAX_PEEKED_FLOORS) {
+            updated.remove(updated.keys.first())
+        }
+        return updated
+    }
+
+    private fun isPageOneCrossPageHot(comment: PostContent, page: Int): Boolean =
+        comment.isHot && !comment.isPinned && page == 1 &&
+            (NodeSeekSite.parseFloorNumber(comment.floor) ?: 0) > NodeSeekSite.COMMENTS_PER_PAGE
+
     /**
      * Returns to where this thread was left off, exactly — the floor when one was recorded, the page
      * otherwise. A no-op when nothing was: the control that offers this hides itself in that case.
@@ -1050,6 +1380,7 @@ class PostDetailViewModel(
         private const val POSITION_WRITE_DELAY_MILLIS = 500L
         private const val AUTHOR_RETRY_MILLIS = 60_000L
         private const val MAX_REPLY_AUTHORS = 256
+        private const val MAX_PEEKED_FLOORS = 200
     }
 }
 
@@ -1137,6 +1468,7 @@ data class PostDetailUiState(
     val loadingAuthorUids: Set<Long> = emptySet(),
     val showAuthorAccountInfo: Boolean = true,
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    val nestedReplyMode: NestedReplyMode = NestedReplyMode.GROUPED,
     val replyActionsSpread: Boolean = false,
     val replyCount: Int? = null,
     /** Original thread floor extent, retained when only-author replaces the reply count. */
@@ -1148,6 +1480,14 @@ data class PostDetailUiState(
     val authorScanError: SiteError? = null,
     /** Original site pages survive the filtered view's own pagination, for editing. */
     val commentSourcePages: List<Int> = emptyList(),
+    /** In-place quote preview card currently anchored over the bottom controls. */
+    val quotePeek: QuotePeekState? = null,
+    /** Full conversation drawer currently open on a root floor. */
+    val conversationSheet: ConversationSheetState? = null,
+    /** Where the reader jumped from via Quote Peek or a Conversation Sheet, for one-tap return. */
+    val returnOrigin: ReturnOrigin? = null,
+    /** Out-of-band floors loaded via Quote Peek without mutating the Room reading window. */
+    internal val peekedFloors: Map<Int, PeekedFloor> = emptyMap(),
     /** Produced with the sorted projection, not on flag changes or during composition. */
     internal val readingIndex: ReadingIndex? = null,
     internal val reports: Map<RichNode.CodeBlock, List<QualityReportParser.Part>> = emptyMap(),
@@ -1207,16 +1547,38 @@ internal fun PostDetailUiState.commentKey(index: Int): Any {
 
 /** Index the displayed order, not the order in the Room relation. */
 class ReadingIndex internal constructor(state: PostDetailUiState) {
-    internal val floors = state.comments.map { NodeSeekSite.parseFloorNumber(it.floor) }
-    internal val floorPositions = buildMap<Int, Int> {
-        for (index in floors.indices) {
-            val number = floors[index] ?: continue
-            if (!state.isCrossPageHotCopy(index)) getOrPut(number) { index }
+    internal val nestedGraph: NestedReplyGraph =
+        buildNestedReplyGraph(
+            comments = state.comments,
+            commentSourcePages = state.comments.indices.map(state::sourcePage),
+            isFeatured = state::isFeaturedReply,
+            isCrossPageHotCopy = state::isCrossPageHotCopy,
+            mode = state.nestedReplyMode,
+            onlyAuthor = state.onlyAuthor,
+            peekedFloors = state.peekedFloors,
+        )
+    internal val visibleIndices: List<Int> = nestedGraph.visibleCommentIndices
+    internal val floors: List<Int?> = visibleIndices.map { NodeSeekSite.parseFloorNumber(state.comments[it].floor) }
+    internal val floorPositions: Map<Int, Int> = buildMap {
+        for (slot in visibleIndices.indices) {
+            val index = visibleIndices[slot]
+            val number = floors[slot] ?: continue
+            if (!state.isCrossPageHotCopy(index)) getOrPut(number) { slot }
+        }
+        for (foldedIndex in nestedGraph.foldedCommentIndices) {
+            val foldedFloor = NodeSeekSite.parseFloorNumber(state.comments[foldedIndex].floor) ?: continue
+            val rootFloor = nestedGraph.rootFloorByCommentIndex[foldedIndex] ?: continue
+            val rootSlot = this[rootFloor] ?: continue
+            getOrPut(foldedFloor) { rootSlot }
         }
     }
-    internal val loadedFloor = floorPositions.keys.maxOrNull() ?: 0
+    internal val loadedFloor: Int =
+        state.comments.indices.maxOfOrNull { index ->
+            if (state.isCrossPageHotCopy(index)) return@maxOfOrNull 0
+            NodeSeekSite.parseFloorNumber(state.comments[index].floor) ?: 0
+        } ?: 0
     internal val images = state.imageUrls()
-    internal val keys = state.comments.indices.map(state::commentKey)
+    internal val keys = visibleIndices.map(state::commentKey)
     internal val positions = keys.indices.associateBy(keys::get)
     internal val authorUids = state.comments.mapNotNullTo(mutableSetOf()) { it.authorUid }
 }
@@ -1295,6 +1657,8 @@ private data class ReadingViewInputs(
     val replyCount: Int?,
     val lastFloor: Int?,
     val onlyAuthor: Boolean,
+    val nestedReplyMode: NestedReplyMode,
+    val peekedFloors: Map<Int, PeekedFloor>,
     val body: PostContent?,
     val showBlockedContent: Boolean,
 ) {
@@ -1309,6 +1673,8 @@ private data class ReadingViewInputs(
         replyCount = state.replyCount,
         lastFloor = state.lastFloor,
         onlyAuthor = state.onlyAuthor,
+        nestedReplyMode = state.nestedReplyMode,
+        peekedFloors = state.peekedFloors,
         body = state.body,
         showBlockedContent = state.showBlockedContent,
     )
@@ -1433,3 +1799,35 @@ data class ReactionFailure(
     val error: SiteError,
     val detail: String?,
 )
+
+/** In-place preview of a floor referenced by an inline `@user #N` chip or quote header. */
+data class QuotePeekState(
+    val ref: InlineNode.QuoteRef,
+    val floorNumber: Int,
+    val targetPage: Int,
+    val content: PostContent? = null,
+    val isLoading: Boolean = false,
+    val error: SiteError? = null,
+    val originPage: Int = 1,
+    val originFloor: String? = null,
+)
+
+/** Open state for the full conversation bottom sheet anchored on [rootFloor]. */
+data class ConversationSheetState(
+    val rootFloor: Int,
+    val highlightFloor: Int? = null,
+    val isLoadingRoot: Boolean = false,
+    val rootError: SiteError? = null,
+    val isScanningAllPages: Boolean = false,
+    val scanChecked: Int = 0,
+    val scanTotal: Int = 1,
+    val scanError: SiteError? = null,
+)
+
+/** The reading spot parked when jumping through a quote peek or conversation sheet. */
+data class ReturnOrigin(
+    val page: Int,
+    val floor: String?,
+) {
+    val floorNumber: Int? get() = NodeSeekSite.parseFloorNumber(floor)
+}
