@@ -207,7 +207,7 @@ class SettingsScreenRenderTest {
     @Test
     fun `new version badge`() {
         composeRule.setContent { Screen(darkTheme = false, state = STATE.copy(updateVersionName = "1.2.22")) }
-        composeRule.onNodeWithText("关于 Nodyssey").performScrollTo()
+        composeRule.onNodeWithText("关于 Nodyssey Air").performScrollTo()
 
         composeRule.onRoot().captureRender("settings-update-badge")
     }

@@ -436,7 +436,7 @@
     <string name="settings_clear_cache">Clear the cache</string>
     <string name="settings_clear_cache_size">Images and posts, %1$s</string>
     <string name="settings_about">About</string>
-    <string name="settings_about_app">About Nodyssey</string>
+    <string name="settings_about_app">About Nodyssey Air</string>
     <string name="settings_update_on_launch">Check for updates at launch</string>
     <string name="settings_update_dev_channel">Offer dev builds</string>
     <string name="settings_update_dev_channel_hint">May be unstable</string>
@@ -500,6 +500,8 @@
     <string name="doh_bootstrap_label">Bootstrap IPs (optional)</string>
     <string name="doh_bootstrap_placeholder">Comma-separated; blank means the system DNS resolves the hostname above</string>
     <string name="doh_bootstrap_invalid">IP addresses only here, comma-separated</string>
+    <string name="doh_smart_route_title">Choose a route on this device</string>
+    <string name="doh_smart_route_hint">For NodeSeek only. This device compares addresses from the Japan and US West resolvers and remembers the faster route.</string>
     <string name="doh_ipv6_title">Ask for IPv6 addresses too</string>
     <string name="doh_ipv6_hint">Off asks for A records only, which saves a query on a network without IPv6</string>
     <string name="doh_fallback_title">Fall back to the system DNS on failure</string>
@@ -595,10 +597,10 @@
     <string name="network_check_failed">Failed (%1$s)</string>
     <string name="network_check_hint_title">How to read this report</string>
     <string name="network_check_hint_layers">Large DNS, connect and first-byte numbers next to a fast download mean waiting; all three small with a slow download means the bandwidth is capped. A progress bar crawling along is the latter.</string>
-    <string name="network_check_hint_custom_tab">Links in posts are handed to the app named above, and the traffic counts as that app’s, not Nodyssey’s. When it is not the same app as the default browser, that gap is usually the whole story behind “slow in the app, fast in the browser” — a VPN’s per-app rules go by app.</string>
+    <string name="network_check_hint_custom_tab">Links in posts are handed to the app named above, and the traffic counts as that app’s, not Nodyssey Air’s. When it is not the same app as the default browser, that gap is usually the whole story behind “slow in the app, fast in the browser” — a VPN’s per-app rules go by app.</string>
     <string name="network_check_hint_scope">The forum and the update source are probed separately: one side slow means that route is the problem; both slow means this device’s connection.</string>
 
-    <string name="about_title">About Nodyssey</string>
+    <string name="about_title">About Nodyssey Air</string>
     <string name="about_community_title">About · community</string>
     <string name="about_community_hint">Forum facts, ways to get in touch, sister sites</string>
     <string name="about_version">Version %1$s (%2$d)</string>
@@ -622,7 +624,7 @@
     <string name="about_update_cancel">Cancel</string>
     <string name="about_update_install">Install now</string>
     <string name="about_update_open_release">See it on GitHub ↗</string>
-    <string name="about_update_permission_hint">The system needs you to allow Nodyssey to install apps. Once is enough.</string>
+    <string name="about_update_permission_hint">The system needs you to allow Nodyssey Air to install apps. Once is enough.</string>
     <string name="about_update_permission_action">Turn it on</string>
     <string name="about_install_failed_blocked">The system stopped this install — a store safety check or a device policy, most likely.</string>
     <string name="about_install_failed_conflict">It conflicts with the installed version: a different signature, or an older one. Uninstalling first should get past it.</string>
@@ -638,9 +640,9 @@
     <string name="about_project_home">Project home</string>
     <string name="about_feedback">Report a problem</string>
     <string name="about_feedback_hint">Report a problem in this fork’s GitHub Issues</string>
-    <string name="about_app_telegram_group">Nodyssey Telegram group</string>
-    <string name="about_app_telegram_group_hint">Chat about Nodyssey, report issues and discuss updates</string>
-    <string name="about_upstream">Original project and credits</string>
+    <string name="about_app_telegram_group">Nodyssey Air Telegram group</string>
+    <string name="about_app_telegram_group_hint">Chat about Nodyssey Air, report issues and discuss updates</string>
+    <string name="about_upstream">Original Nodyssey project and credits</string>
     <string name="about_changelog">Changelog</string>
     <string name="about_help">How to use this app</string>
     <string name="about_help_hint">The things that look like bugs, and the ones nobody stumbles onto</string>
@@ -667,7 +669,7 @@
     <string name="about_crash_export">Export the crash log</string>
     <string name="about_crash_export_hint">Last crash: %1$s · v%2$s. The log stays on this device; whether it goes to the developer is your call</string>
     <string name="about_crash_clear">Clear the crash record</string>
-    <string name="about_unofficial_notice">Nodyssey is an unofficial, open-source client for the %1$s forum and has no affiliation with the people who run the site; posts and comments remain the copyright of the forum and their authors.</string>
+    <string name="about_unofficial_notice">Nodyssey Air is an unofficial, open-source client for the %1$s forum and has no affiliation with the people who run the site; posts and comments remain the copyright of the forum and their authors.</string>
 
     <string name="privacy_title">Privacy policy</string>
     <string name="privacy_open_original">Open the original in a browser</string>
@@ -685,7 +687,7 @@
     <string name="changelog_failed_hint">The changelog is read from the project’s published releases; try again in a while.</string>
     <string name="changelog_all_releases">See all releases ↗</string>
 
-    <string name="licenses_summary">Nodyssey is GPL-3.0 open-source software and uses the main open-source components below. Tap an entry for its source and licence.</string>
+    <string name="licenses_summary">Nodyssey Air is GPL-3.0 open-source software and uses the main open-source components below. Tap an entry for its source and licence.</string>
     <string name="licenses_app_section">This app</string>
     <string name="licenses_dependencies_section">Main runtime dependencies</string>
     <string name="licenses_lockfile_note">The complete and exact transitive versions are whatever app/gradle.lockfile in the source repository says.</string>
@@ -849,6 +851,8 @@
     <string name="status_security_check_body_external">%1$s has temporarily turned on a browser security check, and the app's in-app browser is not supported either. You can open it in a browser to read, or try again later.</string>
     <string name="status_sign_in_title">Sign in to see this</string>
     <string name="status_sign_in_title_board">「%1$s」needs you signed in</string>
+    <string name="status_post_sign_in_body">This post will reload after you sign in to %1$s.</string>
+    <string name="status_post_unavailable_title">Post not found or access restricted</string>
     <string name="status_sign_in_body">Sign in to your %1$s account to read this board. A successful sign-in comes back here and reloads.</string>
     <string name="status_sign_in_secondary">Look at another board first</string>
     <string name="status_search_sign_in_title">Sign in to search</string>
@@ -1059,13 +1063,21 @@
     <string name="probe_download">Download speed</string>
     <string name="probe_upload">Upload speed</string>
     <string name="probe_error_address">Enter the HTTPS address of the panel’s home page.</string>
-    <string name="probe_error_access">Access denied. Check that the panel is public.</string>
+    <string name="probe_error_access">Access denied. Check public access settings or sign in again.</string>
+    <string name="probe_error_credentials">Authentication failed. Check your username, password, 2FA code, or API key.</string>
+    <string name="probe_error_two_factor_required">Two-factor authentication is enabled on this account. Enter your 6-digit code.</string>
+    <string name="probe_error_password_login_disabled">Password login is disabled on this site. Use an API key instead.</string>
     <string name="probe_error_challenge">This panel requires a Turnstile challenge and cannot be read directly.</string>
+    <string name="probe_error_turnstile">Complete a Turnstile check to read this panel’s protected data.</string>
+    <string name="probe_verify_turnstile">Verify manually</string>
+    <string name="probe_turnstile_title">Verify this panel</string>
+    <string name="probe_turnstile_verified">Verification complete. Tap “Test and save” if you want to save the panel.</string>
+    <string name="probe_turnstile_load_failed">Couldn’t load the verification widget. Check the address and try again.</string>
     <string name="probe_error_format">Couldn’t read panel data. Check the panel type, address, or version.</string>
     <string name="probe_error_network">Couldn’t reach the panel. Try refreshing later.</string>
     <string name="probe_error_storage">Couldn’t access saved panel data.</string>
     <string name="probe_empty_title">Add a server monitor</string>
-    <string name="probe_empty_description">Supports public Komari, Monitor, and CF-Server-Monitor panels. No credentials needed; everything stays on this device.</string>
+    <string name="probe_empty_description">Supports Komari, Lite, Monitor, and CF-Server-Monitor panels. Everything stays on this device.</string>
     <string name="probe_all_panels">All panels</string>
     <string name="probe_panels_summary">%1$d panels</string>
     <string name="probe_manage_panels">Manage panels</string>
@@ -1101,8 +1113,29 @@
     <string name="probe_kind_label">Panel type</string>
     <string name="probe_cfsm_kind">CF-Server-Monitor</string>
     <string name="probe_kind_komari_hint">Reads public nodes and metrics from a Komari panel without credentials.</string>
+    <string name="probe_kind_lite_hint">Reads nodes, bandwidth, and return routes from Lite. Public panels need no login; private sites or hidden nodes can use password login or an API key.</string>
     <string name="probe_kind_monitor_hint">Reads a public Monitor status page. Fails if public access is turned off.</string>
     <string name="probe_kind_cfsm_hint">Reads a public Cloudflare Worker panel. Private mode or Turnstile blocks access.</string>
+    <string name="probe_auth_label">Access</string>
+    <string name="probe_auth_public">Public</string>
+    <string name="probe_auth_password">Sign in</string>
+    <string name="probe_auth_api_key">API key</string>
+    <string name="probe_auth_username">Username</string>
+    <string name="probe_auth_password_label">Password</string>
+    <string name="probe_auth_two_factor">2FA code (optional)</string>
+    <string name="probe_auth_api_key_label">Site API key</string>
+    <string name="probe_auth_password_hint">Only the login session is kept on this device and refreshed automatically; your password is never saved.</string>
+    <string name="probe_auth_api_key_hint">Works for private sites, hidden nodes, and panels with 2FA, passkeys, or password login disabled.</string>
+    <string name="probe_auth_session_saved">Session saved (kept fresh on refresh)</string>
+    <string name="probe_auth_api_key_saved">API key saved</string>
+    <string name="probe_auth_relogin">Sign in again</string>
+    <string name="probe_auth_replace_key">Replace key</string>
+    <string name="probe_plan_bandwidth">Bandwidth</string>
+    <string name="probe_plan_return_routes">Return routes</string>
+    <string name="probe_suspected_blocked">Suspected blocked</string>
+    <string name="probe_suspected_blocked_high">Suspected blocked · High</string>
+    <string name="probe_detail_suspected_blocked_banner">Mainland reachability looks impaired. This status is suspected, not confirmed.</string>
+    <string name="probe_detail_suspected_blocked_high_banner">High-confidence suspected mainland reachability block. This status is still not confirmed.</string>
     <string name="probe_address_placeholder">https://status.example.com</string>
     <string name="probe_name_placeholder">e.g. Homelab, Asia VPS</string>
     <string name="probe_testing">Testing connection…</string>
@@ -1596,7 +1629,7 @@
     <string name="onboarding_done">Get started</string>
     <string name="onboarding_progress">Screen %1$d of %2$d</string>
 
-    <string name="onboarding_welcome_title">Welcome to Nodyssey</string>
+    <string name="onboarding_welcome_title">Welcome to Nodyssey Air</string>
     <string name="onboarding_welcome_body">An unofficial client for %1$s</string>
 
     <string name="onboarding_one_hand_title">One-handed mode</string>
@@ -1909,6 +1942,8 @@
     <string name="post_loaded_scroll_position">Scroll position in loaded replies</string>
     <string name="post_floor_range">Floor range: 0–%1$d</string>
     <string name="post_reading_end">You have reached the last reply</string>
+    <string name="settings_shared_element">Shared element transitions</string>
+    <string name="settings_shared_element_hint">Animate the title and avatar from the list into the thread</string>
     <string name="settings_predictive_back">Predictive back animation</string>
     <string name="settings_predictive_back_hint">Preview the previous screen while swiping; turn off to navigate only on release</string>
     <string name="settings_search_history_limit">Search history limit</string>
@@ -1918,6 +1953,11 @@
     <string name="settings_display_density_hint">Compact grouped feed and thread reply lists that fit more on screen</string>
     <string name="settings_display_density_standard">Standard</string>
     <string name="settings_display_density_compact">Compact</string>
+    <string name="settings_scroll_damping">Scroll damping</string>
+    <string name="settings_scroll_damping_hint">How far a list glides after you let go; stronger stops sooner</string>
+    <string name="settings_scroll_damping_standard">Standard</string>
+    <string name="settings_scroll_damping_moderate">Moderate</string>
+    <string name="settings_scroll_damping_strong">Strong</string>
     <string name="settings_post_reply_style">Post reply layout</string>
     <string name="settings_post_reply_style_hint">Choose the layout for reading replies</string>
     <string name="settings_post_reply_style_flat">Full width</string>

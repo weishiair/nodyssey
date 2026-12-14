@@ -12,6 +12,8 @@ import io.github.nodyssey.model.PostSource
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.MinIntervalGate
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.SiteHtmlClient
 import kotlinx.coroutines.withContext
 
@@ -99,8 +101,13 @@ class NetworkPostDataSource(
         postId: Long,
         page: Int,
     ): PostDetail {
-        val html = client.getHtml(NodeSeekSite.postPath(postId, page))
-        return withContext(dispatchers.default) { PostDetailParser.parse(html, postId, page) }
+        // A bare 404 can carry the normal forum frame. Unlike search, a thread has no usable
+        // non-success page once the client has handled explicit permission messages.
+        val response = client.getPage(NodeSeekSite.postPath(postId, page))
+        if (response.code !in 200..299) throw SiteException(SiteError.Http(response.code))
+        val detail = withContext(dispatchers.default) { PostDetailParser.parse(response.body, postId, page) }
+        if (detail.body == null && detail.comments.isEmpty()) throw SiteException(SiteError.Unparsable)
+        return detail
     }
 
     override suspend fun loadSource(

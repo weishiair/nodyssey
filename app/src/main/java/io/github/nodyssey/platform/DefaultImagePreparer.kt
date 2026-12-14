@@ -15,7 +15,10 @@ import io.github.nodyssey.data.imagehost.ImageHostError
 import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostUpload
 import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.image.isAnimatedWebp
 import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.source
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
@@ -28,8 +31,7 @@ import kotlin.math.max
  * nodeimage.com re-encodes to it regardless (its own uploader renames every file to `.webp`) — a
  * JPEG would simply be encoded twice for nothing.
  *
- * Animated GIFs are the deliberate exception and pass through untouched — decoding one to a Bitmap
- * would silently upload a still frame, which is worse than uploading a large file.
+ * GIFs and animated WebP pass through untouched: a Bitmap would keep only the first frame.
  */
 class DefaultImagePreparer(
     context: Context,
@@ -48,7 +50,19 @@ class DefaultImagePreparer(
                 return@withContext ImageHostUpload(bytes, displayName.withExtension("gif"), MIME_GIF)
             }
 
-            val bitmap = decodeBounded(uri)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val animatedWebp = runCatching {
+                resolver.openInputStream(uri)?.source()?.buffer()?.use { input ->
+                    if (input.isAnimatedWebp()) {
+                        return@use ImageHostUpload(input.readByteArray(), displayName.withExtension("webp"), MIME_WEBP)
+                    }
+                    BitmapFactory.decodeStream(input.inputStream(), null, bounds)
+                    null
+                }
+            }.getOrNull()
+            if (animatedWebp != null) return@withContext animatedWebp
+
+            val bitmap = decodeBounded(uri, bounds)
                 ?: return@withContext readAll(uri, displayName).let { bytes ->
                     // Undecodable but readable: hand the original over and let the host judge it.
                     ImageHostUpload(bytes, displayName, mimeType.ifBlank { MIME_OCTET })
@@ -73,9 +87,7 @@ class DefaultImagePreparer(
             .getOrNull()
             ?: throw ImageHostException(ImageHostError.Unparsable, detail = displayName)
 
-    private fun decodeBounded(uri: Uri): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    private fun decodeBounded(uri: Uri, bounds: BitmapFactory.Options): Bitmap? = runCatching {
         val longestEdge = max(bounds.outWidth, bounds.outHeight)
         if (longestEdge <= 0) return null
 

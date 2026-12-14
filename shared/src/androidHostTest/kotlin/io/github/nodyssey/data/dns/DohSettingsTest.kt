@@ -76,6 +76,7 @@ class DohSettingsTest {
             ),
             includeIPv6 = false,
             fallbackToSystem = true,
+            smartRoute = false,
         )
 
         settings.save(saved)

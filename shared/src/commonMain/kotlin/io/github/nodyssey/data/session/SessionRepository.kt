@@ -71,6 +71,7 @@ class SessionRepository(
         // on drawing a signed-out app over a signed-in jar. The returned value was stale for the
         // same reason, which is worse: this function is also how the caller *asks*.
         if (snapshot.fingerprint == current.fingerprint &&
+            snapshot.accountFingerprint == current.accountFingerprint &&
             snapshot.isSignedIn == current.isSignedIn &&
             snapshot.hasClearance == current.hasClearance
         ) {
@@ -122,6 +123,7 @@ class SessionRepository(
             isSignedIn = snapshot.isSignedIn,
             hasClearance = snapshot.hasClearance,
             fingerprint = snapshot.fingerprint,
+            accountFingerprint = snapshot.accountFingerprint,
         )
     }
 
@@ -145,4 +147,9 @@ data class SessionState(
      * changes what the site will serve without changing who we are.
      */
     val generation: Int = 0,
+    /**
+     * Opaque identity of the signed-in session cookies alone, excluding Cloudflare clearance and
+     * site preferences. Stable when the same account only renews `cf_clearance`.
+     */
+    val accountFingerprint: Int = fingerprint,
 )

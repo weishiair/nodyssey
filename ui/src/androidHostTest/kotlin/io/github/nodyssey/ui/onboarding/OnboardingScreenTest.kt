@@ -37,7 +37,7 @@ class OnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("欢迎使用 Nodyssey").assertIsDisplayed()
+        composeRule.onNodeWithText("欢迎使用 Nodyssey Air").assertIsDisplayed()
 
         composeRule.onNodeWithText("下一步").performClick()
         composeRule.onNodeWithText("单手模式").assertIsDisplayed()

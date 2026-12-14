@@ -8,10 +8,10 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.size.Size
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,61 +24,20 @@ class ImageNetworkPolicyInterceptorTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun `metered network is blocked while memory and disk caches stay readable`() {
-        val original = imageRequest()
+    fun `disabling wifi-only avoids querying network state`() = runTest {
+        val request = imageRequest()
+        val interceptor = ImageNetworkPolicyInterceptor(flowOf(false)) { error("network state queried") }
 
-        assertTrue(
-            shouldDeferImage(
-                request = original,
-                imagesOnWifiOnly = true,
-                hasUnmeteredNetwork = false,
-            ),
-        )
-
-        val result = original.withoutNetwork()
-
-        assertEquals(CachePolicy.DISABLED, result.networkCachePolicy)
-        assertEquals(CachePolicy.ENABLED, result.memoryCachePolicy)
-        assertEquals(CachePolicy.ENABLED, result.diskCachePolicy)
+        assertSame(request, interceptor.intercept(FakeChain(request)).request)
     }
 
     @Test
-    fun `unmetered network remains available when the preference is enabled`() {
-        assertFalse(
-            shouldDeferImage(
-                request = imageRequest(),
-                imagesOnWifiOnly = true,
-                hasUnmeteredNetwork = true,
-            ),
-        )
-    }
-
-    @Test
-    fun `network remains available when the preference is disabled`() {
-        assertFalse(
-            shouldDeferImage(
-                request = imageRequest(),
-                imagesOnWifiOnly = false,
-                hasUnmeteredNetwork = false,
-            ),
-        )
-    }
-
-    /**
-     * The wifi-only setting stops the app spending data on its own; it is not meant to stop the user.
-     *
-     * Without the opt-out the switch was a wall — a tap on a skipped image was refused just like the
-     * automatic load was, and the only way to see one picture was to turn the preference off.
-     */
-    @Test
-    fun `an image the user asked for by hand is not deferred`() {
-        assertFalse(
-            shouldDeferImage(
-                request = imageRequest(allowMetered = true),
-                imagesOnWifiOnly = true,
-                hasUnmeteredNetwork = false,
-            ),
-        )
+    fun `local files and explicit taps bypass the wifi preference`() = runTest {
+        val interceptor = ImageNetworkPolicyInterceptor(flow { error("preference read") }) { error("network state queried") }
+        val local = imageRequest().newBuilder().data("file:///offline/avatar.png").build()
+        for (request in listOf(local, imageRequest(allowMetered = true))) {
+            assertSame(request, interceptor.intercept(FakeChain(request)).request)
+        }
     }
 
     /**
@@ -99,6 +58,8 @@ class ImageNetworkPolicyInterceptorTest {
         val result = interceptor.intercept(chain)
 
         assertEquals(CachePolicy.DISABLED, chain.proceeded?.networkCachePolicy)
+        assertEquals(CachePolicy.ENABLED, chain.proceeded?.memoryCachePolicy)
+        assertEquals(CachePolicy.ENABLED, chain.proceeded?.diskCachePolicy)
         assertTrue(
             "expected ImagesDeferredException, was ${(result as? ErrorResult)?.throwable}",
             (result as ErrorResult).throwable is ImagesDeferredException,
@@ -117,6 +78,7 @@ class ImageNetworkPolicyInterceptorTest {
 
         val result = interceptor.intercept(chain)
 
+        assertSame(chain.request, result.request)
         assertSame(cause, (result as ErrorResult).throwable)
     }
 

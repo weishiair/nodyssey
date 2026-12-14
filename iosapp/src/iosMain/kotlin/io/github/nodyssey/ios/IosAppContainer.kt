@@ -97,6 +97,7 @@ import io.github.nodyssey.data.offline.OfflineImageSource
 import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OfflineWorkScheduler
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
 import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyClientKind
@@ -278,6 +279,7 @@ class IosAppContainer(
 
     private val encryptedTransport by lazy {
         AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
             fallback = NSUrlSessionTransport { forumSession.current },
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
@@ -368,10 +370,11 @@ class IosAppContainer(
             )
         }
         DefaultProbeRepository(
-            createPreferenceDataStore("server-probes"),
-            NSUrlSessionTransport { session.current },
-            clock,
-            dispatchers,
+            dataStore = createPreferenceDataStore("server-probes"),
+            http = NSUrlSessionTransport { session.current },
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(secretStore("server-probe-credentials"), secretCipher),
         )
     }
 
@@ -614,6 +617,7 @@ class IosAppContainer(
             }
             val cookies = SessionCookies(NodeSeekSite.CONFIG, AppleCookieStore(storage))
             val encrypted = AppleEchTransport(
+                routeNetwork = IosImageNetworkMonitor::routeNetwork,
                 fallback = NSUrlSessionTransport { isolated.current }, config = { dohPolicy.currentConfig() },
                 usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
                 userAgent = userAgent.value, acceptLanguage = acceptLanguage, referer = "${NodeSeekSite.BASE_URL}/",
@@ -693,6 +697,7 @@ class IosAppContainer(
             }
         }
         val encryptedNoRedirect = AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
             fallback = noRedirectFallback,
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },

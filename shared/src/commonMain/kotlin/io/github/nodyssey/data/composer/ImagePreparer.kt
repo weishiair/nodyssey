@@ -13,11 +13,9 @@ interface ImagePreparer {
     suspend fun prepare(source: String, displayName: String): ImageHostUpload
 
     /**
-     * The picked file's own bytes, untouched — 表情's 保留原图. [prepare] re-encodes a still to WebP
-     * (JPEG on iOS) and only spares a GIF, so an animated WebP would go out as its first frame; a
-     * sticker is a few kilobytes and is worth sending as it is. A file that is not one of the
-     * formats a browser draws — HEIC above all — goes through [prepare] after all; see
-     * [originalUpload].
+     * The picked file's own bytes, untouched — 表情's 保留原图. [prepare] re-encodes stills to WebP
+     * (JPEG on iOS), except GIFs, and preserves animated WebP. A file that a browser cannot draw,
+     * such as HEIC, goes through [prepare]; see [originalUpload].
      */
     suspend fun original(source: String, displayName: String): ImageHostUpload
 }

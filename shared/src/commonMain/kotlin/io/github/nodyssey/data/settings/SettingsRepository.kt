@@ -34,9 +34,8 @@ import okio.IOException
 /**
  * The single source of truth for user settings.
  *
- * Everything that reads a setting collects [settings]; nothing keeps its own copy. That rule is the
- * whole point — settings duplicated into a ViewModel field or an `object` cache is how a settings
- * screen and the rest of the app drift apart.
+ * Both [settings] and individual preferences read the same DataStore. Keeping a separate copy in
+ * a ViewModel or an `object` cache lets the settings screen and the rest of the app drift apart.
  *
  * @param devChannelDefault what 接收 dev 版更新 reads as before anyone touches the switch. Wired to
  * "this build is itself a test build" rather than to a constant: a phone running `1.2.9-dev.3` that
@@ -70,9 +69,14 @@ class SettingsRepository(
     /** 表情管理's settings — CDN choice, group order — kept in this same store; see [StickerSettingsStore]. */
     val stickerSettings: StickerSettingsStore = StickerSettingsStore(dataStore)
 
-    val settings: Flow<UserSettings> = dataStore.data
+    private val preferenceData = dataStore.data
         // A corrupt or unreadable store must not take the app down; fall back to defaults.
         .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
+
+    /** Coil checks each request, including cache hits. Avoid decoding themes and search history. */
+    val imagesOnWifiOnly: Flow<Boolean> = preferenceData.map(::readImagesOnWifiOnly)
+
+    val settings: Flow<UserSettings> = preferenceData
         .map { preferences ->
             UserSettings(
                 themeMode = preferences[KEY_THEME_MODE]
@@ -107,6 +111,7 @@ class SettingsRepository(
                 bottomBarPosition = preferences[KEY_BOTTOM_BAR_POSITION]
                     ?.let { runCatching { BottomBarPosition.valueOf(it) }.getOrNull() }
                     ?: BottomBarPosition.MEDIUM,
+                sharedElementTransition = preferences[KEY_SHARED_ELEMENT_TRANSITION] ?: true,
                 predictiveBack = preferences[KEY_PREDICTIVE_BACK] ?: true,
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
@@ -123,13 +128,16 @@ class SettingsRepository(
                 displayDensity = preferences[KEY_DISPLAY_DENSITY]
                     ?.let { runCatching { DisplayDensity.valueOf(it) }.getOrNull() }
                     ?: DisplayDensity.STANDARD,
+                scrollDamping = preferences[KEY_SCROLL_DAMPING]
+                    ?.let { runCatching { ScrollDamping.valueOf(it) }.getOrNull() }
+                    ?: ScrollDamping.MODERATE,
                 stickerUniformSize = preferences[KEY_STICKER_UNIFORM_SIZE] ?: true,
                 stickerSize = (preferences[KEY_STICKER_SIZE] ?: DEFAULT_STICKER_SIZE_SP)
                     .coerceIn(MIN_STICKER_SIZE_SP, MAX_STICKER_SIZE_SP),
                 showSearchAvatar = preferences[KEY_SEARCH_AVATAR] ?: true,
                 searchAvatarSize = (preferences[KEY_SEARCH_AVATAR_DP] ?: DEFAULT_SEARCH_AVATAR_DP)
                     .coerceIn(MIN_SEARCH_AVATAR_DP, MAX_SEARCH_AVATAR_DP),
-                imagesOnWifiOnly = preferences[KEY_IMAGES_WIFI_ONLY] ?: false,
+                imagesOnWifiOnly = readImagesOnWifiOnly(preferences),
                 reportFormat = preferences[KEY_REPORT_FORMAT]
                     ?.let { runCatching { ReportFormat.valueOf(it) }.getOrNull() }
                     ?: ReportFormat.SOURCE,
@@ -315,6 +323,9 @@ class SettingsRepository(
     /** 界面密度; see [UserSettings.displayDensity] for standard vs compact cards and floor spacing. */
     suspend fun setDisplayDensity(density: DisplayDensity) = edit { it[KEY_DISPLAY_DENSITY] = density.name }
 
+    /** 滚动阻尼; see [UserSettings.scrollDamping]. */
+    suspend fun setScrollDamping(damping: ScrollDamping) = edit { it[KEY_SCROLL_DAMPING] = damping.name }
+
     /**
      * 表情统一缩限. On — the default, and what every build before this one did — every inline sticker
      * is drawn in the same [stickerSize] square. Off, each is drawn at its own natural size, the way
@@ -450,6 +461,8 @@ class SettingsRepository(
                 )
         }
     }
+
+    suspend fun setSharedElementTransition(enabled: Boolean) = edit { it[KEY_SHARED_ELEMENT_TRANSITION] = enabled }
 
     suspend fun setPredictiveBack(enabled: Boolean) = edit { it[KEY_PREDICTIVE_BACK] = enabled }
 
@@ -661,11 +674,9 @@ class SettingsRepository(
     override suspend fun setPostponedUpdateVersion(versionName: String) =
         edit { it[KEY_UPDATE_POSTPONED] = versionName }
 
-    /** One snapshot of the store, with the same IOException fallback [settings] has. */
-    private suspend fun preferences(): Preferences =
-        dataStore.data
-            .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
-            .first()
+    private suspend fun preferences(): Preferences = preferenceData.first()
+
+    private fun readImagesOnWifiOnly(preferences: Preferences): Boolean = preferences[KEY_IMAGES_WIFI_ONLY] ?: false
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit(block)
@@ -768,6 +779,7 @@ class SettingsRepository(
         private val KEY_FROSTED_GLASS = booleanPreferencesKey("frosted_glass")
         private val KEY_BOTTOM_BAR_STYLE = stringPreferencesKey("bottom_bar_style")
         private val KEY_BOTTOM_BAR_POSITION = stringPreferencesKey("bottom_bar_position")
+        private val KEY_SHARED_ELEMENT_TRANSITION = booleanPreferencesKey("shared_element_transition")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
@@ -776,6 +788,7 @@ class SettingsRepository(
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
         private val KEY_PAD_LAYOUT_MODE = stringPreferencesKey("pad_layout_mode")
         private val KEY_DISPLAY_DENSITY = stringPreferencesKey("display_density")
+        private val KEY_SCROLL_DAMPING = stringPreferencesKey("scroll_damping")
 
         /** Zero releases the window's refresh-rate preference to the OS. */
         val DISPLAY_REFRESH_RATE_CHOICES = listOf(0, 60, 90, 120, 144, 165)
@@ -1002,6 +1015,7 @@ data class UserSettings(
     val frostedGlass: Boolean = true,
     val bottomBarStyle: BottomBarStyle = BottomBarStyle.FLOATING,
     val bottomBarPosition: BottomBarPosition = BottomBarPosition.MEDIUM,
+    val sharedElementTransition: Boolean = true,
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
@@ -1037,6 +1051,11 @@ data class UserSettings(
      * and trims vertical chrome around thread floors while leaving prose typography untouched.
      */
     val displayDensity: DisplayDensity = DisplayDensity.STANDARD,
+    /**
+     * 滚动阻尼 — how hard a reading list's fling decelerates on Android, where Compose's own glide
+     * misses the damping the ROM gives the system's lists. iOS keeps UIKit's and does not offer it.
+     */
+    val scrollDamping: ScrollDamping = ScrollDamping.MODERATE,
     /**
      * 表情统一缩限. True — the default — draws every inline sticker in the same [stickerSize] square,
      * which at its smallest is the 20sp box that keeps a sticker inside a line of body text. False
@@ -1213,6 +1232,12 @@ enum class PadLayoutMode { SPLIT, SINGLE }
  * threads without altering body text size or line height.
  */
 enum class DisplayDensity { STANDARD, COMPACT }
+
+/**
+ * 滚动阻尼's levels. Stored by name on disk, so a constant may be added but never renamed.
+ * [STANDARD] is Compose's own fling; [MODERATE] is the default.
+ */
+enum class ScrollDamping { STANDARD, MODERATE, STRONG }
 
 /**
  * How a thread's replies are drawn — see `PostDetailScreen`.

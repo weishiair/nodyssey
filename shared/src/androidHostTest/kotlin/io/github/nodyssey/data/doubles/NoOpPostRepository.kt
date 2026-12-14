@@ -49,7 +49,7 @@ internal open class NoOpPostRepository : PostRepository {
 
     override suspend fun refreshThread(postId: Long, page: Int) = Unit
 
-    override suspend fun extendThread(postId: Long, page: Int) = Unit
+    override suspend fun extendThread(postId: Long, page: Int): Int = page
 
     override suspend fun isThreadFresh(postId: Long): Boolean = false
 
@@ -57,7 +57,7 @@ internal open class NoOpPostRepository : PostRepository {
 
     override suspend fun cachedPages(postId: Long): IntRange? = null
 
-    override suspend fun markThreadRead(postId: Long) = Unit
+    override suspend fun markThreadRead(postId: Long, loadedFloor: Int) = Unit
 
     override suspend fun noteOwnReplyPublished(postId: Long) = Unit
 

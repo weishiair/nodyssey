@@ -60,6 +60,7 @@ class MessageRepositoryTest {
             // 系统通知 is pinned above the others even though a newer chat exists.
             assertEquals("系统通知", conversations.first().userName)
             assertTrue(conversations.first().isSystem)
+            assertEquals(7196941L, conversations.first().latestMessageId)
             assertEquals(listOf(5230L, 16874L, 51822L), conversations.map(MessageConversation::uid).sorted())
         }
 

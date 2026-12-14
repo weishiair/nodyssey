@@ -2,6 +2,7 @@ package io.github.nodyssey.core.report
 
 import io.github.nodyssey.core.html.Fixtures
 import io.github.plaza.core.ansi.AnsiDecoder
+import io.github.plaza.core.ansi.AnsiSpan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -310,6 +311,23 @@ class QualityReportParserTest {
             ).section("邮局连通性及黑名单检测")
 
         assertEquals(QualityReport.Tone.Bad, section.field("本地25端口出站").values.single().tone)
+    }
+
+    @Test
+    fun `a bold label ending at the verdict does not supply its colour`() {
+        val text = load("ip-quality.txt")
+        val label = "本地25端口出站："
+        val start = text.indexOf(label)
+        val value = start + label.length
+        val spans = listOf(
+            AnsiSpan(start, value, fg = 1, bold = true),
+            AnsiSpan(value, value + "可用".length, fg = 2, bold = true),
+        )
+        for (runs in listOf(spans, spans.reversed())) {
+            val report = QualityReportParser.parseAll(text, runs).single().report
+            val section = report.section("邮局连通性及黑名单检测")
+            assertEquals(QualityReport.Tone.Good, section.field("本地25端口出站").values.single().tone)
+        }
     }
 
     /** The risk table is eight columns of 是/否 whose whole meaning is which of them came back red. */

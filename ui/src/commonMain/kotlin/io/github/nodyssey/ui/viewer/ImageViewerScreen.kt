@@ -102,6 +102,7 @@ import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.preferDiskCache
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import kotlinx.collections.immutable.persistentListOf
@@ -503,12 +504,15 @@ internal fun ZoomableImage(
     var retryToken by remember { mutableIntStateOf(0) }
     var allowMetered by remember { mutableStateOf(false) }
     val context = LocalPlatformContext.current
-    val request = remember(context, url, allowMetered) {
+    val request = remember(context, url, allowMetered, retryToken) {
         ImageRequest
             .Builder(context)
             .data(url)
             // Keep the overview within Coil's bitmap cap. ZoomImage reads details from the source.
             .size(Size.ORIGINAL)
+            // Keep the post's preview on screen while ZoomImage loads the original from disk.
+            .placeholderMemoryCacheKey(url)
+            .preferDiskCache(retryToken == 0)
             .allowMeteredImage(allowMetered)
             .build()
     }

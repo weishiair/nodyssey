@@ -142,6 +142,20 @@ class ProbePlanAndEngineTest {
         assertEquals(ProbeHeroHealth.EMPTY, empty.health(hasRefreshError = false))
     }
 
+    @Test
+    fun `search matches Lite bandwidth and return route lines`() {
+        val gia = sampleNode("hk", "HK-01").copy(bandwidth = "1 Gbps", returnRouteLines = listOf("CN2 GIA", "CMIN2"))
+        val plain = sampleNode("us", "US-01").copy(bandwidth = "500 Mbps", returnRouteLines = listOf("163"))
+        val panel = ProbePanel("p1", "Lite", "https://lite.example", ProbeKind.LITE, ProbeSnapshot(listOf(gia, plain), 10_000L))
+        val entries = ProbeListEngine.entriesOf(listOf(panel))
+
+        val byRoute = ProbeListEngine.arrange(entries, ProbeListFilter.ALL, ProbeListSort.PROBLEMS_FIRST, "cmin2")
+        assertEquals(listOf("hk"), byRoute.single().entries.map { it.node.id })
+
+        val byBandwidth = ProbeListEngine.arrange(entries, ProbeListFilter.ALL, ProbeListSort.PROBLEMS_FIRST, "500 mbps")
+        assertEquals(listOf("us"), byBandwidth.single().entries.map { it.node.id })
+    }
+
     private fun sampleNode(
         id: String,
         name: String,

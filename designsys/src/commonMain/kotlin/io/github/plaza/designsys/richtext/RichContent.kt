@@ -2,7 +2,6 @@ package io.github.plaza.designsys.richtext
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -60,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -100,6 +100,7 @@ import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SkippedImagePlaceholder
 import io.github.plaza.designsys.component.SpecTable
+import io.github.plaza.designsys.component.SpecTableLayout
 import io.github.plaza.designsys.component.WrapCell
 import io.github.plaza.designsys.component.WrapCellImage
 import io.github.plaza.designsys.component.WrapTable
@@ -107,17 +108,18 @@ import io.github.plaza.designsys.component.asSpecTable
 import io.github.plaza.designsys.component.imageLoadFailureText
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberTerminalText
-import io.github.plaza.designsys.component.specTableFits
 import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
 import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
 import io.github.plaza.designsys.image.naturalSize
+import io.github.plaza.designsys.image.platformDefersBlockImages
 import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
@@ -156,6 +158,20 @@ import coil3.size.Size as CoilSize
  * tap-only.
  */
 val LocalImageLongPress = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** Only scrolling readers opt in: an offscreen share card still needs all its images. */
+val LocalDeferBlockImages = staticCompositionLocalOf { false }
+
+/** Stop observing after the first visible pixel; scrolling back should not restart a request. */
+@Composable
+internal fun Modifier.deferImageUntilVisible(url: String): Modifier? {
+    if (!platformDefersBlockImages || !LocalDeferBlockImages.current) return null
+    var seen by remember(url) { mutableStateOf(false) }
+    if (seen) return null
+    return onVisibilityChanged(minFractionVisible = 0f) { visible ->
+        if (visible) seen = true
+    }
+}
 
 /** Optional typography for secondary rich content; the parsed markup and link actions stay intact. */
 @Immutable
@@ -724,6 +740,11 @@ private fun BlockImage(
     onLinkClick: (String) -> Unit,
 ) {
     var naturalSize by remember(node.url) { mutableStateOf(NaturalImageSizes[node.url]) }
+    val deferred = Modifier.deferImageUntilVisible(node.url)
+    if (deferred != null && naturalSize == null) {
+        Spacer(deferred.fillMaxWidth().height(INLINE_IMAGE_LOADING_HEIGHT))
+        return
+    }
     var allowMetered by remember(node.url) { mutableStateOf(false) }
     var retryToken by remember(node.url) { mutableIntStateOf(0) }
     var phase by remember(node.url, allowMetered, retryToken) {
@@ -769,6 +790,10 @@ private fun BlockImage(
         // the image will take, so nothing below it moves when it arrives; a first-ever load has
         // nothing to go on and falls back to a spinner-sized band.
         val pendingHeight = displayHeight?.coerceAtMost(Sizes.maxInlineImageHeight) ?: INLINE_IMAGE_LOADING_HEIGHT
+        if (deferred != null) {
+            Spacer(deferred.width(displayWidth).height(pendingHeight))
+            return@BoxWithConstraints
+        }
         val density = LocalDensity.current
         val request =
             remember(node.url, allowMetered, retryToken, natural, displayWidth, density) {
@@ -1174,15 +1199,13 @@ private fun DataTable(
             }
         }
     val hasImages = remember(cells) { cells.any { row -> row.any { it.images.isNotEmpty() } } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val available = maxWidth
-        val texts = remember(cells) { cells.map { row -> row.map(WrapCell::text) } }
-        val (columns, rows) = texts.asSpecTable()
-        if (!hasImages && rows.isNotEmpty() && specTableFits(columns, rows, available)) {
-            SpecTable(columns = columns, rows = rows)
-        } else {
-            WrapTable(rows = cells, onImageClick = onImageClick)
-        }
+    if (hasImages || cells.size < 2) {
+        WrapTable(rows = cells, onImageClick = onImageClick)
+        return
+    }
+    val (columns, rows) = remember(cells) { cells.map { row -> row.map(WrapCell::text) }.asSpecTable() }
+    SpecTableLayout(columns = columns, rows = rows) {
+        WrapTable(rows = cells, onImageClick = onImageClick)
     }
 }
 
@@ -1524,7 +1547,7 @@ private fun InlineText(
                             ImageFallback(modifier = modifier, deferred = failed == StickerFailure.Deferred)
                             return@InlineTextContent
                         }
-                        Image(painter = painter, contentDescription = description, modifier = modifier)
+                        FrameAwareImage(painter = painter, contentDescription = description, modifier = modifier)
                     }
                 }
             }

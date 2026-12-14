@@ -8,6 +8,7 @@ import io.github.nodyssey.data.PostPinWriter
 import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.session.SessionState
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.CompletableDeferred
@@ -34,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class PostCommentPinViewModelTest {
     private val dispatcher = StandardTestDispatcher()
+    private val dispatchers = AppDispatchers(default = dispatcher)
     private val remote = FakePostRemoteDataSource()
     private val session = MutableStateFlow(SessionState(isSignedIn = true))
     private lateinit var database: NodeSeekDatabase
@@ -71,7 +73,7 @@ class PostCommentPinViewModelTest {
 
     @Test
     fun `opening and cancelling the confirmation cannot spend chicken legs`() = runTest(dispatcher) {
-        val vm = PostDetailViewModel(42, repository, session)
+        val vm = PostDetailViewModel(42, repository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         vm.requestCommentPin(101)
         assertEquals(CommentPinConfirmation(101, true), vm.uiState.value.pinConfirmation)
@@ -85,7 +87,7 @@ class PostCommentPinViewModelTest {
 
     @Test
     fun `confirmation is consumed once and a later-page pin reloads page one`() = runTest(dispatcher) {
-        val vm = PostDetailViewModel(42, repository, session, initialPage = 3)
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 3, dispatchers = dispatchers)
         advanceUntilIdle()
         gate = CompletableDeferred()
         vm.requestCommentPin(101)
@@ -110,7 +112,7 @@ class PostCommentPinViewModelTest {
 
     @Test
     fun `a refused pin leaves the comment unpinned and shows the site's reason`() = runTest(dispatcher) {
-        val vm = PostDetailViewModel(42, repository, session)
+        val vm = PostDetailViewModel(42, repository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         answer = """{"success":false,"message":"鸡腿不足"}"""
         vm.requestCommentPin(101)
@@ -126,7 +128,7 @@ class PostCommentPinViewModelTest {
 
     @Test
     fun `a failed refresh after acceptance retries the read not the paid write`() = runTest(dispatcher) {
-        val vm = PostDetailViewModel(42, repository, session, initialPage = 3)
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 3, dispatchers = dispatchers)
         advanceUntilIdle()
         remote.detailError = SiteException(SiteError.Network)
         vm.requestCommentPin(101)
@@ -150,7 +152,7 @@ class PostCommentPinViewModelTest {
     @Test
     fun `an existing pin is removed rather than bought again`() = runTest(dispatcher) {
         pinned = true
-        val vm = PostDetailViewModel(42, repository, session)
+        val vm = PostDetailViewModel(42, repository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         answer = """{"success":true,"message":"removed"}"""
         vm.requestCommentPin(101)
@@ -164,7 +166,7 @@ class PostCommentPinViewModelTest {
 
     @Test
     fun `signing out while a confirmation is open withdraws the paid action`() = runTest(dispatcher) {
-        val vm = PostDetailViewModel(42, repository, session)
+        val vm = PostDetailViewModel(42, repository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         vm.requestCommentPin(101)
         session.value = SessionState(isSignedIn = false)

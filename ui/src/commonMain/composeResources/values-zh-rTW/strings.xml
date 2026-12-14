@@ -430,7 +430,7 @@
     <string name="settings_clear_cache">清除快取</string>
     <string name="settings_clear_cache_size">圖片與文章快取 %1$s</string>
     <string name="settings_about">關於</string>
-    <string name="settings_about_app">關於 Nodyssey</string>
+    <string name="settings_about_app">關於 Nodyssey Air</string>
     <string name="settings_update_on_launch">啟動時檢查更新</string>
     <string name="settings_update_dev_channel">接收 dev 版更新</string>
     <string name="settings_update_dev_channel_hint">可能不穩定</string>
@@ -494,6 +494,8 @@
     <string name="doh_bootstrap_label">引導 IP（選填）</string>
     <string name="doh_bootstrap_placeholder">多個用逗號隔開；留空就用系統 DNS 解析上面這個網域</string>
     <string name="doh_bootstrap_invalid">這裡只能填 IP，多個用逗號隔開</string>
+    <string name="doh_smart_route_title">本機優選路線</string>
+    <string name="doh_smart_route_hint">僅用於 NodeSeek。從日本和美西節點取得候選位址，在本機選出並記住較快的路線。</string>
     <string name="doh_ipv6_title">同時查 IPv6 位址</string>
     <string name="doh_ipv6_hint">關掉只查 A 紀錄；網路沒有 IPv6 時能少發一次查詢</string>
     <string name="doh_fallback_title">解析失敗時回退系統 DNS</string>
@@ -589,10 +591,10 @@
     <string name="network_check_failed">失敗（%1$s）</string>
     <string name="network_check_hint_title">這份報告說明什麼</string>
     <string name="network_check_hint_layers">DNS、連線、首位元組三項大而下載快，是在等；三項都小而下載慢，才是頻寬被限。進度條一點點爬屬於後者。</string>
-    <string name="network_check_hint_custom_tab">貼文裡的連結是交給上面那個 App 開啟的，流量算它的，不算 Nodyssey 的。它和預設瀏覽器不是同一個的時候，「App 裡慢、瀏覽器裡快」多半就是這個原因——VPN 的分應用代理是按 App 算的。</string>
+    <string name="network_check_hint_custom_tab">貼文裡的連結是交給上面那個 App 開啟的，流量算它的，不算 Nodyssey Air 的。它和預設瀏覽器不是同一個的時候，「App 裡慢、瀏覽器裡快」多半就是這個原因——VPN 的分應用代理是按 App 算的。</string>
     <string name="network_check_hint_scope">論壇和更新來源分開測：只有一邊慢，是那條線路的問題；兩邊都慢，是這台裝置的連線。</string>
 
-    <string name="about_title">關於 Nodyssey</string>
+    <string name="about_title">關於 Nodyssey Air</string>
     <string name="about_community_title">關於 · 社群</string>
     <string name="about_community_hint">論壇資訊、聯絡方式與友站</string>
     <string name="about_version">版本 %1$s (%2$d)</string>
@@ -616,7 +618,7 @@
     <string name="about_update_cancel">取消</string>
     <string name="about_update_install">立即安裝</string>
     <string name="about_update_open_release">在 GitHub 檢視 ↗</string>
-    <string name="about_update_permission_hint">系統要求你先允許 Nodyssey 安裝應用程式，開一次就行。</string>
+    <string name="about_update_permission_hint">系統要求你先允許 Nodyssey Air 安裝應用程式，開一次就行。</string>
     <string name="about_update_permission_action">去開啟</string>
     <string name="about_install_failed_blocked">系統攔下了這次安裝，可能是應用程式商店的安全檢查或裝置政策。</string>
     <string name="about_install_failed_conflict">和已裝的版本衝突，簽章不同或版本更舊。可先解除安裝再裝。</string>
@@ -633,8 +635,8 @@
     <string name="about_feedback">問題回報</string>
     <string name="about_feedback_hint">在本分支的 GitHub Issues 回報問題</string>
     <string name="about_app_telegram_group">Telegram 交流群組</string>
-    <string name="about_app_telegram_group_hint">交流 Nodyssey、回報問題與討論新版本</string>
-    <string name="about_upstream">原專案與致謝</string>
+    <string name="about_app_telegram_group_hint">交流 Nodyssey Air、回報問題與討論新版本</string>
+    <string name="about_upstream">原專案 Nodyssey 與致謝</string>
     <string name="about_changelog">更新紀錄</string>
     <string name="about_help">使用說明</string>
     <string name="about_help_hint">被當成 bug 的那幾件事，和不容易撞見的用法</string>
@@ -679,7 +681,7 @@
     <string name="changelog_failed_hint">更新紀錄讀自專案發布的版本清單，可稍後重試。</string>
     <string name="changelog_all_releases">檢視全部 Releases ↗</string>
 
-    <string name="licenses_summary">Nodyssey 是 GPL-3.0 開源軟體，並使用下列主要開源元件。點擊項目可檢視對應原始碼與授權資訊。</string>
+    <string name="licenses_summary">Nodyssey Air 是 GPL-3.0 開源軟體，並使用下列主要開源元件。點擊項目可檢視對應原始碼與授權資訊。</string>
     <string name="licenses_app_section">本應用程式</string>
     <string name="licenses_dependencies_section">主要執行階段相依</string>
     <string name="licenses_lockfile_note">完整且精確的傳遞相依版本以原始碼儲存庫中的 app/gradle.lockfile 為準。</string>
@@ -843,6 +845,8 @@
     <string name="status_security_check_body_external">%1$s 臨時開啟了瀏覽器安全檢查，App 內建網頁也不被支援。可以用瀏覽器開啟閱讀，或稍後再試。</string>
     <string name="status_sign_in_title">需要登入後檢視</string>
     <string name="status_sign_in_title_board">「%1$s」需要登入後檢視</string>
+    <string name="status_post_sign_in_body">登入 %1$s 後會自動重新載入這篇文章。</string>
+    <string name="status_post_unavailable_title">文章不存在或你沒有閱讀權限</string>
     <string name="status_sign_in_body">登入 %1$s 帳號後即可瀏覽本版塊的內容。登入成功會自動返回並重新載入。</string>
     <string name="status_sign_in_secondary">先逛逛別的版塊</string>
     <string name="status_search_sign_in_title">搜尋需要登入</string>
@@ -1053,13 +1057,21 @@
     <string name="probe_download">下載速度</string>
     <string name="probe_upload">上傳速度</string>
     <string name="probe_error_address">請輸入 HTTPS 面板的首頁地址。</string>
-    <string name="probe_error_access">面板拒絕存取，請確認已開啟公開存取。</string>
+    <string name="probe_error_access">面板拒絕存取，請檢查公開存取設定或重新驗證。</string>
+    <string name="probe_error_credentials">憑證驗證失敗，請檢查帳號、密碼、兩步驟驗證碼或 API Key。</string>
+    <string name="probe_error_two_factor_required">該帳號已開啟兩步驟驗證，請輸入 6 位動態驗證碼。</string>
+    <string name="probe_error_password_login_disabled">該站點已停用密碼登入，請改用 API Key 驗證。</string>
     <string name="probe_error_challenge">面板開啟了人機驗證（Turnstile），無法直接讀取公開介面。</string>
+    <string name="probe_error_turnstile">此面板需要完成一次 Turnstile 驗證後才能讀取受保護的資料。</string>
+    <string name="probe_verify_turnstile">手動驗證</string>
+    <string name="probe_turnstile_title">驗證此面板</string>
+    <string name="probe_turnstile_verified">驗證已完成；如需儲存，請點「測試並儲存」。</string>
+    <string name="probe_turnstile_load_failed">無法載入驗證元件，請檢查地址後重試。</string>
     <string name="probe_error_format">無法讀取面板資料，請檢查面板類型、地址或版本。</string>
     <string name="probe_error_network">暫時無法連上面板，請稍後重新整理。</string>
     <string name="probe_error_storage">無法讀寫本機面板資料。</string>
     <string name="probe_empty_title">新增伺服器探針</string>
-    <string name="probe_empty_description">支援 Komari、極簡探針與 CF-Server-Monitor 公開面板，無需帳號密碼，資料僅儲存在本機。</string>
+    <string name="probe_empty_description">支援 Komari、Lite、極簡探針與 CF-Server-Monitor 面板，資料僅儲存在本機。</string>
     <string name="probe_all_panels">全部面板</string>
     <string name="probe_panels_summary">%1$d 個面板</string>
     <string name="probe_manage_panels">管理面板</string>
@@ -1095,8 +1107,29 @@
     <string name="probe_kind_label">面板類型</string>
     <string name="probe_cfsm_kind">CF-Server-Monitor</string>
     <string name="probe_kind_komari_hint">讀取 Komari 面板的公開節點與監控資料，無需帳號密碼。</string>
+    <string name="probe_kind_lite_hint">讀取 Lite 面板節點、頻寬與公開回程線路，公開站點免登入，私有站點或隱藏節點可選帳密登入或 API Key。</string>
     <string name="probe_kind_monitor_hint">讀取極簡探針的公開狀態頁，公開存取關閉後無法連線。</string>
     <string name="probe_kind_cfsm_hint">讀取部署在 Cloudflare 上的公開面板，開啟人機驗證或私有模式時無法連線。</string>
+    <string name="probe_auth_label">存取方式</string>
+    <string name="probe_auth_public">公開存取</string>
+    <string name="probe_auth_password">帳密登入</string>
+    <string name="probe_auth_api_key">API Key</string>
+    <string name="probe_auth_username">使用者名稱</string>
+    <string name="probe_auth_password_label">密碼</string>
+    <string name="probe_auth_two_factor">兩步驟驗證碼（選填）</string>
+    <string name="probe_auth_api_key_label">站點 API Key</string>
+    <string name="probe_auth_password_hint">僅在本機儲存登入工作階段並自動續期，不儲存明文密碼。</string>
+    <string name="probe_auth_api_key_hint">適用於私有站點、隱藏節點，或開啟了 2FA、Passkey、停用密碼登入的面板。</string>
+    <string name="probe_auth_session_saved">已儲存登入工作階段（重新整理時自動續期）</string>
+    <string name="probe_auth_api_key_saved">已儲存 API Key</string>
+    <string name="probe_auth_relogin">重新登入</string>
+    <string name="probe_auth_replace_key">更換金鑰</string>
+    <string name="probe_plan_bandwidth">線路頻寬</string>
+    <string name="probe_plan_return_routes">回程線路</string>
+    <string name="probe_suspected_blocked">疑似被封鎖</string>
+    <string name="probe_suspected_blocked_high">疑似被封鎖 · 高置信</string>
+    <string name="probe_detail_suspected_blocked_banner">目前偵測到該節點疑似存在回程阻斷風險，此狀態僅供參考，不代表已確認封鎖。</string>
+    <string name="probe_detail_suspected_blocked_high_banner">目前偵測到該節點高置信度疑似存在回程阻斷風險，此狀態僅供參考，不代表已確認封鎖。</string>
     <string name="probe_address_placeholder">https://status.example.com</string>
     <string name="probe_name_placeholder">例如：香港節點、自架探針</string>
     <string name="probe_testing">正在測試連線…</string>
@@ -1588,7 +1621,7 @@
     <string name="onboarding_done">開始使用</string>
     <string name="onboarding_progress">第 %1$d 屏，共 %2$d 屏</string>
 
-    <string name="onboarding_welcome_title">歡迎使用 Nodyssey</string>
+    <string name="onboarding_welcome_title">歡迎使用 Nodyssey Air</string>
     <string name="onboarding_welcome_body">%1$s 的第三方用戶端</string>
 
     <string name="onboarding_one_hand_title">單手模式</string>
@@ -1901,6 +1934,8 @@
     <string name="post_loaded_scroll_position">已載入回覆的捲動位置</string>
     <string name="post_floor_range">樓層範圍：0–%1$d</string>
     <string name="post_reading_end">已讀到最後一則回覆</string>
+    <string name="settings_shared_element">共用元素轉場</string>
+    <string name="settings_shared_element_hint">開啟貼文時，標題和頭像從列表移到詳情頁</string>
     <string name="settings_predictive_back">預測式返回動畫</string>
     <string name="settings_predictive_back_hint">滑動返回時預覽上一頁；關閉後放手再返回</string>
     <string name="settings_search_history_limit">搜尋歷史保留數量</string>
@@ -1910,6 +1945,11 @@
     <string name="settings_display_density_hint">首頁與貼文回覆收緊為緊湊分組列表，一屏顯示更多內容</string>
     <string name="settings_display_density_standard">標準</string>
     <string name="settings_display_density_compact">緊湊</string>
+    <string name="settings_scroll_damping">捲動阻尼</string>
+    <string name="settings_scroll_damping_hint">放手後列表慣性滑行的遠近，阻尼越強停得越早</string>
+    <string name="settings_scroll_damping_standard">標準</string>
+    <string name="settings_scroll_damping_moderate">適中</string>
+    <string name="settings_scroll_damping_strong">強</string>
     <string name="settings_post_reply_style">貼文回覆樣式</string>
     <string name="settings_post_reply_style_hint">選擇連續閱讀的排版方式</string>
     <string name="settings_post_reply_style_flat">通欄</string>

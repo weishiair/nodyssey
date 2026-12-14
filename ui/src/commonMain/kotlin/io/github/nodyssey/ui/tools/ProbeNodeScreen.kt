@@ -71,6 +71,8 @@ import io.github.nodyssey.ui.resources.probe_connections
 import io.github.nodyssey.ui.resources.probe_cores
 import io.github.nodyssey.ui.resources.probe_detail_offline_banner
 import io.github.nodyssey.ui.resources.probe_detail_stale_banner
+import io.github.nodyssey.ui.resources.probe_detail_suspected_blocked_banner
+import io.github.nodyssey.ui.resources.probe_detail_suspected_blocked_high_banner
 import io.github.nodyssey.ui.resources.probe_detail_unknown_banner
 import io.github.nodyssey.ui.resources.probe_disk
 import io.github.nodyssey.ui.resources.probe_error_storage
@@ -85,11 +87,13 @@ import io.github.nodyssey.ui.resources.probe_memory
 import io.github.nodyssey.ui.resources.probe_net_total
 import io.github.nodyssey.ui.resources.probe_network
 import io.github.nodyssey.ui.resources.probe_node_missing
+import io.github.nodyssey.ui.resources.probe_plan_bandwidth
 import io.github.nodyssey.ui.resources.probe_plan_cpu_model
 import io.github.nodyssey.ui.resources.probe_plan_expiry
 import io.github.nodyssey.ui.resources.probe_plan_os
 import io.github.nodyssey.ui.resources.probe_plan_price
 import io.github.nodyssey.ui.resources.probe_plan_remark
+import io.github.nodyssey.ui.resources.probe_plan_return_routes
 import io.github.nodyssey.ui.resources.probe_plan_section
 import io.github.nodyssey.ui.resources.probe_plan_tags
 import io.github.nodyssey.ui.resources.probe_plan_traffic_exceeded
@@ -104,7 +108,9 @@ import io.github.nodyssey.ui.resources.probe_system_facts
 import io.github.nodyssey.ui.resources.probe_title
 import io.github.nodyssey.ui.resources.probe_updated_at
 import io.github.nodyssey.ui.resources.probe_uptime
+import io.github.nodyssey.ui.resources.probe_verify_turnstile
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.UserAgent
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.BadgeChip
@@ -136,20 +142,24 @@ internal fun ProbeNodeRoute(
     viewModel: ProbeViewModel,
     panelId: String,
     nodeId: String,
+    turnstileUserAgent: UserAgent?,
     onBack: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ProbeForegroundRefresh(viewModel, panelId, nodeId)
 
-    ProbeNodeScreen(
-        state = state,
-        panelId = panelId,
-        nodeId = nodeId,
-        historyRevision = state.historyRevision,
-        onBack = onBack,
-        onRefresh = { viewModel.refreshNow(panelId, nodeId) },
-        onLoadHistory = viewModel::loadHistory,
-    )
+    ProbeTurnstileHost(viewModel, turnstileUserAgent) { openTurnstile ->
+        ProbeNodeScreen(
+            state = state,
+            panelId = panelId,
+            nodeId = nodeId,
+            historyRevision = state.historyRevision,
+            onBack = onBack,
+            onRefresh = { viewModel.refreshNow(panelId, nodeId) },
+            onLoadHistory = viewModel::loadHistory,
+            onOpenTurnstile = openTurnstile,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -163,6 +173,7 @@ internal fun ProbeNodeScreen(
     onRefresh: () -> Unit,
     onLoadHistory: suspend (ProbePanel, ProbeNode, ProbeHistoryKey, Int, Boolean) -> Unit,
     initialChartMetric: ProbeChartMetric = ProbeChartMetric.CPU,
+    onOpenTurnstile: ProbeTurnstileAction? = null,
 ) {
     val panel = state.panels?.firstOrNull { it.id == panelId }
     val node = panel?.snapshot?.nodes?.firstOrNull { it.id == nodeId }
@@ -231,6 +242,7 @@ internal fun ProbeNodeScreen(
                     nodeId = node.id,
                     range = ProbeHistoryRange.ONE_HOUR,
                     kind = ProbeHistoryKind.LATENCY,
+                    authMode = panel.authMode,
                 )
                 val activeLatencyKey = ProbeHistoryKey(
                     address = panel.address,
@@ -238,17 +250,19 @@ internal fun ProbeNodeScreen(
                     nodeId = node.id,
                     range = chartRange,
                     kind = ProbeHistoryKind.LATENCY,
+                    authMode = panel.authMode,
                 )
                 val rawLoadedLatencyHistory = state.history[preloadLatencyKey]?.data?.latency
                     ?: state.history.entries.firstOrNull { (k, v) ->
                         k.address == panel.address &&
                             k.provider == panel.kind &&
                             k.nodeId == node.id &&
+                            k.authMode == panel.authMode &&
                             k.kind == ProbeHistoryKind.LATENCY &&
                             v.data != null
                     }?.value?.data?.latency
                     ?: state.cardLatencyHistory[
-                        ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id),
+                        ProbeCardLatencyKey(panel.id, panel.address, panel.kind, node.id, panel.authMode),
                     ].orEmpty()
                 val loadedLatencyHistory = remember(rawLoadedLatencyHistory, panel.snapshot.latencyTargetNames, node.latencies) {
                     applySnapshotLatencyNames(panel, node, rawLoadedLatencyHistory)
@@ -263,7 +277,7 @@ internal fun ProbeNodeScreen(
                 val latencies = when (panel.kind) {
                     ProbeKind.MONITOR -> state.monitorLatencies
                     ProbeKind.CFSM -> node.latencies.ifEmpty { deriveLatenciesFromHistory(loadedLatencyHistory) }
-                    ProbeKind.KOMARI -> node.latencies
+                    ProbeKind.KOMARI, ProbeKind.LITE -> node.latencies
                 }
                 // Merge current readings and visible history by targetId so detail rows, chart filter chips,
                 // and multi-line legends always share the exact same case-insensitive disambiguation set.
@@ -283,7 +297,7 @@ internal fun ProbeNodeScreen(
                 // CFSM coalesces with its 1H resource `/api/history/all` fetch, and Monitor coalesces with
                 // `refreshMonitorLatencies`, so neither provider issues a duplicate network request.
                 val shouldPreloadLatency = when (panel.kind) {
-                    ProbeKind.KOMARI -> node.latencies.isNotEmpty()
+                    ProbeKind.KOMARI, ProbeKind.LITE -> node.latencies.isNotEmpty()
                     ProbeKind.MONITOR -> true
                     ProbeKind.CFSM -> true
                 }
@@ -298,7 +312,10 @@ internal fun ProbeNodeScreen(
                         if (state.storageError) {
                             ProbeErrorBanner(ProbeError.STORAGE, onRetry = onRefresh)
                         }
-                        ProbeDetailStatusBanner(panel, node, onRefresh)
+                        ProbeDetailStatusBanner(panel, node, onRefresh, onOpenTurnstile)
+                        if (node.suspectedBlocked) {
+                            ProbeSuspectedBlockedBanner(highConfidence = node.suspectedBlockedHighConfidence)
+                        }
                         ProbeDetailHeaderCard(panel, node)
                     }
                 }
@@ -342,6 +359,7 @@ internal fun ProbeNodeScreen(
                                 latencyCompareAll = false
                             },
                             onLoad = onLoadHistory,
+                            onOpenTurnstile = onOpenTurnstile,
                         )
                     }
                 }
@@ -434,10 +452,19 @@ private fun ProbeDetailStatusBanner(
     panel: ProbePanel,
     node: ProbeNode,
     onRetry: () -> Unit,
+    onOpenTurnstile: ProbeTurnstileAction?,
 ) {
     val scheme = MaterialTheme.colorScheme
     val extra = LocalPlazaExtraColors.current
     when {
+        panel.refreshError == ProbeError.TURNSTILE_REQUIRED && onOpenTurnstile != null -> {
+            ProbeErrorBanner(
+                error = ProbeError.TURNSTILE_REQUIRED,
+                actionLabel = stringResource(Res.string.probe_verify_turnstile),
+                onAction = { onOpenTurnstile(panel.address, onRetry) },
+            )
+        }
+
         panel.refreshError != null -> {
             InlineBanner(
                 text = stringResource(Res.string.probe_detail_stale_banner, TimeFormat.absolute(panel.snapshot.fetchedAt)),
@@ -472,6 +499,24 @@ private fun ProbeDetailStatusBanner(
 }
 
 @Composable
+private fun ProbeSuspectedBlockedBanner(highConfidence: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val extra = LocalPlazaExtraColors.current
+    InlineBanner(
+        text = stringResource(
+            if (highConfidence) {
+                Res.string.probe_detail_suspected_blocked_high_banner
+            } else {
+                Res.string.probe_detail_suspected_blocked_banner
+            },
+        ),
+        icon = Icons.Default.Warning,
+        containerColor = if (highConfidence) scheme.errorContainer else extra.warningContainer,
+        contentColor = if (highConfidence) scheme.onErrorContainer else extra.onWarningContainer,
+    )
+}
+
+@Composable
 private fun ProbeDetailHeaderCard(panel: ProbePanel, node: ProbeNode) {
     val scheme = MaterialTheme.colorScheme
     val stale = panel.refreshError != null
@@ -480,6 +525,7 @@ private fun ProbeDetailHeaderCard(panel: ProbePanel, node: ProbeNode) {
         probeOsShort(node.os),
         node.cpuCores?.let { stringResource(Res.string.probe_cores, it) },
         node.virtualization?.uppercase(),
+        node.bandwidth?.takeIf { it.isNotBlank() },
         node.group?.takeIf { it.isNotBlank() },
     )
     LayerCard(
@@ -810,6 +856,8 @@ private fun ProbePlanSpecCard(node: ProbeNode, nowMillis: Long) {
     val hasAny = expiryInfo != null ||
         priceText != null ||
         (trafficLimit != null && trafficUsed != null) ||
+        !node.bandwidth.isNullOrBlank() ||
+        node.returnRouteLines.isNotEmpty() ||
         virtArch != null ||
         !node.os.isNullOrBlank() ||
         !node.cpuName.isNullOrBlank() ||
@@ -887,6 +935,34 @@ private fun ProbePlanSpecCard(node: ProbeNode, nowMillis: Long) {
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                         color = if (over) scheme.error else scheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            node.bandwidth?.takeIf { it.isNotBlank() }?.let { bandwidth ->
+                dividerIfNeeded()
+                ProbeSpecRow(label = stringResource(Res.string.probe_plan_bandwidth), value = bandwidth)
+            }
+
+            if (node.returnRouteLines.isNotEmpty()) {
+                dividerIfNeeded()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(Res.string.probe_plan_return_routes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        node.returnRouteLines.forEach { line ->
+                            TonalTag(
+                                text = line,
+                                containerColor = scheme.secondaryContainer,
+                                contentColor = scheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1072,16 +1148,30 @@ private fun ProbeLatencyCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        measurement.lossPercent?.let { loss ->
-                            val tone = when {
-                                loss >= 10.0 -> BadgeTone.Warning
-                                loss > 0.0 -> BadgeTone.Caution
-                                else -> BadgeTone.Muted
+                        if (!measurement.routeLine.isNullOrBlank() || measurement.lossPercent != null) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                measurement.routeLine?.takeIf { it.isNotBlank() }?.let { line ->
+                                    TonalTag(
+                                        text = line,
+                                        containerColor = scheme.secondaryContainer,
+                                        contentColor = scheme.onSecondaryContainer,
+                                    )
+                                }
+                                measurement.lossPercent?.let { loss ->
+                                    val tone = when {
+                                        loss >= 10.0 -> BadgeTone.Warning
+                                        loss > 0.0 -> BadgeTone.Caution
+                                        else -> BadgeTone.Muted
+                                    }
+                                    BadgeChip(
+                                        text = stringResource(Res.string.probe_loss_badge, probeLossFormat(loss)),
+                                        tone = tone,
+                                    )
+                                }
                             }
-                            BadgeChip(
-                                text = stringResource(Res.string.probe_loss_badge, probeLossFormat(loss)),
-                                tone = tone,
-                            )
                         }
                     }
                     if (showSparkline) {

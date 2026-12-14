@@ -46,7 +46,7 @@ wrapper。
 ./gradlew --stop
 ```
 
-debug 和 release 的 applicationId 与名称不同，可以同时装在一台机器上。
+开发包（`debug` 和 `devRelease`）装成 `io.github.nodyssey.dev`，桌面名称是「Nodyssey Dev」，和发布版的包名、数据都分开，可以同时装在一台手机上。
 
 常用命令：
 
@@ -56,6 +56,7 @@ debug 和 release 的 applicationId 与名称不同，可以同时装在一台�
 | `./gradlew testDebugUnitTest testAndroidHostTest jvmTest` | 跑全部 JVM 测试。三个名字都要写：不写模块前缀是故意的，KMP 模块没有 build type，只写 `testDebugUnitTest` 会把它们的测试静默跳过 |
 | `./gradlew :app:lintDebug` | Android lint，warning 当 error |
 | `./gradlew :app:assembleDebug` | 打 debug 包 |
+| `./gradlew :app:installDevRelease` | 把开发快包装到连着的手机上：和 release 一样开 R8 与资源压缩，用 debug 签名。看流畅度和手感用它；和 debug 包同包名同签名，可以互相覆盖，不用改版本号 |
 | `./gradlew :gallery:run` | 在桌面窗口里看 `:designsys` 的组件，不用开模拟器 |
 | `./gradlew :shared:macosArm64Test` | 在 Kotlin/Native 上再跑一遍 common 测试。只有 Mac 能跑，CI 的日常 job 不跑它 —— 它专抓「只有 JVM 才接受」的 common 代码 |
 | `./gradlew resolveAndLockAll --write-locks` | 改完依赖刷新全部 `gradle.lockfile`，要全部提交 |

@@ -1,12 +1,24 @@
 package io.github.nodyssey.core.html
 
+import com.fleeksoft.ksoup.select.Evaluator
+import com.fleeksoft.ksoup.select.Selector
 import io.github.plaza.core.net.CLOUDFLARE_CHALLENGE_MARKERS
+
+/** Compile once per page, not once per row. Ksoup evaluators keep mutable traversal state. */
+internal class PageSelectors {
+    private val compiled = mutableMapOf<String, Evaluator>()
+
+    operator fun get(css: String): Evaluator = compiled.getOrPut(css) { Selector.evaluatorOf(css) }
+}
 
 /**
  * Every CSS selector that depends on NodeSeek's markup. When the site changes its templates this
  * is the only file that should need editing — parsers must not inline selector strings.
  */
 object Selectors {
+
+    const val CF_EMAIL_ATTRIBUTE = "data-cfemail"
+    const val CF_EMAIL_PLACEHOLDER = "[$CF_EMAIL_ATTRIBUTE]"
 
     // Safe text conversion for email HTML; these depend on HTML semantics rather than forum markup.
     const val MAIL_ACTIVE_CONTENT = "script,style,iframe,object,embed,svg,form,input,noscript,template,head"

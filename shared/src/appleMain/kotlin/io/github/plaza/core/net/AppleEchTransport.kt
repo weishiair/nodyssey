@@ -37,6 +37,7 @@ class AppleEchTransport(
     private val referer: String,
     private val sessionCookies: SessionCookies,
     private val byteSession: () -> NSURLSession,
+    private val routeNetwork: suspend () -> AppleRouteNetwork,
     private val storage: NSHTTPCookieStorage = NSHTTPCookieStorage.sharedHTTPCookieStorage,
     private val forumResponses: ForumResponseDiagnostics? = null,
     private val followRedirects: Boolean = true,
@@ -100,7 +101,8 @@ class AppleEchTransport(
         maxBytes: Int,
         observeFailure: Boolean = false,
     ): AppleEchResponse {
-        val nativeSettings = NativeEchSettings(settings.chain.map { NativeEchResolver(it.url, it.bootstrap) }, settings.includeIPv6)
+        val resolvers = settings.chain.map { NativeEchResolver(it.url, it.bootstrap) }
+        val alternate = settings.smartRouteResolvers.getOrNull(1)
         var current = request
         repeat(MAX_REDIRECTS + 1) { hop ->
             sessionCookies.dropUnreplayable()
@@ -121,6 +123,8 @@ class AppleEchTransport(
                 is HttpBody.Multipart -> headers["Content-Type"] = "multipart/form-data; boundary=----NodysseyFormBoundary7MA4YWxkTrZu0gW"
                 else -> Unit
             }
+            val smart = alternate?.let { NativeSmartRoute(NativeEchResolver(it, emptyList()), routeNetwork()) }
+            val nativeSettings = NativeEchSettings(resolvers, settings.includeIPv6, smart)
             val input = NativeEchInput(current.url, current.method, headers.map { listOf(it.key, it.value) }, Base64.encode(body), nativeSettings, maxBytes)
             val result = callNative(input)
             if (current.body != null) onUploadProgress?.invoke(1f)
@@ -199,7 +203,12 @@ data class AppleEchResponse(
 
 @Serializable private data class NativeEchResolver(val url: String, val bootstrap: List<String>)
 
-@Serializable private data class NativeEchSettings(val resolvers: List<NativeEchResolver>, val ipv6: Boolean)
+/** A path update retires the old connection pool even if the interface type did not change. */
+@Serializable data class AppleRouteNetwork(val transport: String, val generation: Long, val directory: String)
+
+@Serializable private data class NativeSmartRoute(val alternate: NativeEchResolver, val network: AppleRouteNetwork)
+
+@Serializable private data class NativeEchSettings(val resolvers: List<NativeEchResolver>, val ipv6: Boolean, val smart: NativeSmartRoute?)
 
 @Serializable private data class NativeEchInput(val url: String, val method: String, val headers: List<List<String>>, val body: String, val settings: NativeEchSettings, @kotlinx.serialization.SerialName("max_body") val maxBody: Int)
 

@@ -101,13 +101,11 @@ internal class WebKitSvgRasterizer {
         pixelSize: (SvgSize) -> Pair<Int, Int>?,
     ): ByteArray? =
         gate.withLock {
-            // WebKit's own API contract: a `WKWebView` is a main-thread object from `init` onwards.
-            withContext(Dispatchers.Main) {
-                withTimeoutOrNull(RENDER_TIMEOUT_MILLIS) {
-                    val size = intrinsic ?: measure(markup) ?: return@withTimeoutOrNull null
-                    val (widthPx, heightPx) = pixelSize(size) ?: return@withTimeoutOrNull null
-                    render(markup, size, widthPx, heightPx)
-                }
+            withTimeoutOrNull(RENDER_TIMEOUT_MILLIS) {
+                val encoded = markup.toNSData().base64EncodedStringWithOptions(0u)
+                val size = intrinsic ?: measure(encoded) ?: return@withTimeoutOrNull null
+                val (widthPx, heightPx) = pixelSize(size) ?: return@withTimeoutOrNull null
+                render(encoded, size, widthPx, heightPx)
             }
         }
 
@@ -121,28 +119,21 @@ internal class WebKitSvgRasterizer {
      * A page's script setting does not apply here: `allowsContentJavaScript` stops scripts the page
      * carries, and this question is asked by the app, not by the page.
      */
-    private suspend fun measure(markup: ByteArray): SvgSize? {
-        val webView = offscreenWebView(CGRectMake(0.0, 0.0, MEASURE_FRAME, MEASURE_FRAME))
-        val delegate = LoadDelegate()
-        webView.navigationDelegate = delegate
-        try {
-            val page = imagePage(markup, viewportWidth = MEASURE_FRAME.toInt(), imageStyle = "display:block")
-            if (!delegate.awaitLoad { webView.loadHTMLString(page, baseURL = null) }) return null
-            val answer =
-                suspendCancellableCoroutine<String?> { continuation ->
-                    webView.evaluateJavaScript(MEASURE_SCRIPT) { result, _ -> continuation.resume(result as? String) }
-                } ?: return null
-            val numbers = answer.split(' ').mapNotNull(String::toFloatOrNull)
-            if (numbers.size != 2) return null
-            return SvgSize(numbers[0], numbers[1]).takeIf { it.width > 0f && it.height > 0f }
-        } finally {
-            webView.stopLoading()
-            webView.navigationDelegate = null
-        }
+    private suspend fun measure(encoded: String): SvgSize? {
+        val frame = CGRectMake(0.0, 0.0, MEASURE_FRAME, MEASURE_FRAME)
+        val page = imagePage(encoded, viewportWidth = MEASURE_FRAME.toInt(), imageStyle = "display:block")
+        val answer = withPage(frame, page) { webView ->
+            suspendCancellableCoroutine<String?> { continuation ->
+                webView.evaluateJavaScript(MEASURE_SCRIPT) { result, _ -> continuation.resume(result as? String) }
+            }
+        } ?: return null
+        val numbers = answer.split(' ').mapNotNull(String::toFloatOrNull)
+        if (numbers.size != 2) return null
+        return SvgSize(numbers[0], numbers[1]).takeIf { it.width > 0f && it.height > 0f }
     }
 
     private suspend fun render(
-        markup: ByteArray,
+        encoded: String,
         intrinsic: SvgSize,
         widthPx: Int,
         heightPx: Int,
@@ -151,16 +142,24 @@ internal class WebKitSvgRasterizer {
         // page needs no scaling of its own. Nothing is drawn at this size — the PDF is vector, and the
         // pixels are decided when it is rasterised — so a big document costs no memory here.
         val frame = CGRectMake(0.0, 0.0, intrinsic.width.toDouble(), intrinsic.height.toDouble())
+        val pdf = withPage(frame, wrapperPage(encoded, intrinsic)) { printToPdf(it, frame) } ?: return null
+        return pdf.toByteArray().toPng(widthPx, heightPx)
+    }
+
+    // Only WebKit needs the main thread. Page construction and PDF rasterisation stay on Coil's decoder dispatcher.
+    private suspend fun <T> withPage(
+        frame: CValue<CGRect>,
+        page: String,
+        onLoaded: suspend (WKWebView) -> T?,
+    ): T? = withContext(Dispatchers.Main) {
         val webView = offscreenWebView(frame)
         // Held for the length of the render: `navigationDelegate` is a weak reference, and a delegate
         // that only the web view knows about is deallocated before it is ever called back.
         val delegate = LoadDelegate()
         webView.navigationDelegate = delegate
         try {
-            val page = wrapperPage(markup, intrinsic)
-            if (!delegate.awaitLoad { webView.loadHTMLString(page, baseURL = null) }) return null
-            val pdf = printToPdf(webView, frame) ?: return null
-            return pdf.toByteArray().toPng(widthPx, heightPx)
+            if (!delegate.awaitLoad { webView.loadHTMLString(page, baseURL = null) }) return@withContext null
+            onLoaded(webView)
         } finally {
             webView.stopLoading()
             webView.navigationDelegate = null
@@ -256,23 +255,20 @@ internal class WebKitSvgRasterizer {
      * viewport as the document's own width makes one CSS pixel one point instead, so the image fills
      * the frame the caller built from the same numbers.
      */
-    private fun wrapperPage(markup: ByteArray, intrinsic: SvgSize): String =
+    private fun wrapperPage(encoded: String, intrinsic: SvgSize): String =
         imagePage(
-            markup,
+            encoded,
             viewportWidth = intrinsic.width.roundToInt().coerceAtLeast(1),
             imageStyle = "width:100%;height:auto;display:block",
         )
 
-    private fun imagePage(markup: ByteArray, viewportWidth: Int, imageStyle: String): String {
-        val encoded = markup.toNSData().base64EncodedStringWithOptions(0u)
-        return """
+    private fun imagePage(encoded: String, viewportWidth: Int, imageStyle: String): String = """
             <!doctype html><html><head><meta charset="utf-8">
             <meta name="viewport" content="width=$viewportWidth">
             <style>html,body{margin:0;padding:0;background:transparent}
             img{$imageStyle}</style></head>
             <body><img src="data:image/svg+xml;base64,$encoded"></body></html>
-        """.trimIndent()
-    }
+    """.trimIndent()
 
     /**
      * `WKNavigationDelegate` as a Kotlin object, holding the one continuation the load is awaited on.

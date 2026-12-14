@@ -33,8 +33,12 @@ class NativeSheetLocalsTest {
             "LocalFixedBottomBarHeight" to "tab bar under the presenting screen",
             "LocalBottomBarSafeAreaOverlap" to "tab bar under the presenting screen",
             "LocalKeepBottomBarVisibleOnScroll" to "tab bar under the presenting screen",
+            // Bottom-chrome clearance for the presenting screen's shell snackbar overlay.
+            "LocalOverlayBottomClearance" to "shell snackbar clearance on the presenting screen",
             // Split-pane squeeze animation state of the presenting iPad tab root.
             "LocalIosPadSqueezing" to "split-pane squeeze state of the presenting tab root",
+            "LocalPreparedReports" to "thread snapshot cache; sheets parse their own code blocks on demand",
+            "LocalTurnstileOrigin" to "set by the probe verification dialog around its own widget",
         )
 
     private val designsysNotForwarded =
@@ -47,6 +51,8 @@ class NativeSheetLocalsTest {
             "LocalLiquidGlassTabAccentColor" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalLiquidGlassTabScale" to "set by LiquidGlassBottomTabs around its own tab row",
             "LocalRichLinkLongClick" to "set by each RichContent around its own text",
+            "LocalDeferBlockImages" to "scrolling reader only; iOS loads block images immediately",
+            "LocalReadingFlingBehavior" to "only provided for Android; iOS keeps the default fling",
         )
 
     @Test

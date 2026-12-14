@@ -69,6 +69,7 @@ import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.RuntimeShader
 import com.kyant.backdrop.asComposeShader
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -137,7 +138,6 @@ fun LiquidGlassBottomTabs(
 ) {
     val reducedMotion =
         LocalEinkMode.current || MaterialTheme.motionScheme.defaultSpatialSpec<Float>() is SnapSpec<*>
-    val tabsBackdrop = rememberLayerBackdrop()
     val hasSelection = selectedIndex in 0 until tabsCount
     val selectTab by rememberUpdatedState(onTabSelected)
 
@@ -264,8 +264,13 @@ fun LiquidGlassBottomTabs(
 
         // Layer 2: Hidden accent-tinted capture of the bar so the floating droplet magnifies and
         // refracts the icons underneath it in the active theme's accent colour while keeping
-        // multi-colour decorations such as unread badges untinted.
-        if (hasSelection) {
+        // multi-colour decorations such as unread badges untinted. At rest the visible row already
+        // draws the selected tab in the accent colour; the pill only needs its translucent fill.
+        val magnifying by remember(drag, selectedIndex) {
+            derivedStateOf { drag.pressProgress > 0f || drag.value != selectedIndex.toFloat() }
+        }
+        val tabsBackdrop = if (hasSelection && magnifying) rememberLayerBackdrop() else null
+        if (tabsBackdrop != null) {
             CompositionLocalProvider(
                 LocalLiquidGlassTabScale provides {
                     lerp(1f, 1.18f, drag.pressProgress)
@@ -316,7 +321,7 @@ fun LiquidGlassBottomTabs(
 
         // Layer 3: Draggable liquid-glass indicator lens.
         if (hasSelection) {
-            val dropletBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
+            val dropletBackdrop = tabsBackdrop?.let { rememberCombinedBackdrop(backdrop, it) } ?: emptyBackdrop()
             Box(
                 modifier = Modifier
                     .padding(BarInnerPadding)

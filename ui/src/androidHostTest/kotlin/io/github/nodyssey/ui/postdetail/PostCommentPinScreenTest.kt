@@ -17,6 +17,7 @@ import io.github.nodyssey.data.PostPinWriter
 import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.session.SessionState
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,7 +84,12 @@ class PostCommentPinScreenTest {
         runBlocking { repository.refreshThread(42, 1) }
         lateinit var vm: PostDetailViewModel
         composeRule.runOnUiThread {
-            vm = PostDetailViewModel(42, repository, MutableStateFlow(SessionState(isSignedIn = true)))
+            vm = PostDetailViewModel(
+                42,
+                repository,
+                MutableStateFlow(SessionState(isSignedIn = true)),
+                dispatchers = AppDispatchers(default = dispatcher),
+            )
             store.put("post", vm)
         }
         composeRule.setContent {

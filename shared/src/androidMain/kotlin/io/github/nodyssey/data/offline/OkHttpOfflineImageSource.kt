@@ -1,6 +1,7 @@
 package io.github.nodyssey.data.offline
 
 import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.net.withHttpsImageUrl
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,7 +31,7 @@ class OkHttpOfflineImageSource(
         maxBytes: Long,
     ): ByteArray? =
         withContext(dispatchers.io) {
-            val request = Request.Builder().url(url).build()
+            val request = Request.Builder().url(url).build().withHttpsImageUrl()
             client().newCall(request).execute().use { response ->
                 val body = response.body
                 if (!response.isSuccessful) return@withContext null

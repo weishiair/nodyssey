@@ -1,0 +1,65 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "node-hk": {
+      "client": "node-hk",
+      "time": "2026-12-08T03:00:00Z",
+      "cpu": 18.4,
+      "ram": 1073741824,
+      "ram_total": 4294967296,
+      "swap": 0,
+      "swap_total": 1073741824,
+      "load": 0.42,
+      "load5": 0.35,
+      "load15": 0.28,
+      "disk": 10737418240,
+      "disk_total": 42949672960,
+      "net_in": 20480,
+      "net_out": 40960,
+      "net_total_up": 53687091200,
+      "net_total_down": 107374182400,
+      "process": 128,
+      "connections": 64,
+      "connections_udp": 8,
+      "online": true,
+      "uptime": 864000,
+      "ping": {
+        "12": {
+          "name": "Guangzhou CT",
+          "latest": 12.64,
+          "avg": 13.12,
+          "tail": 0.08,
+          "loss": 0.5,
+          "min": 11.2,
+          "max": 16.8
+        },
+        "18": {
+          "name": "Shanghai CM",
+          "latest": 0.35,
+          "avg": 0.4,
+          "tail": 0.0,
+          "loss": 0.0,
+          "min": 0.2,
+          "max": 0.9
+        },
+        "24": {
+          "name": "Beijing CU",
+          "latest": -1,
+          "avg": 0,
+          "tail": 0,
+          "loss": 100,
+          "min": 0,
+          "max": 0
+        }
+      }
+    },
+    "node-hidden": {
+      "client": "node-hidden",
+      "time": "2026-12-08T03:00:00Z",
+      "cpu": 5.2,
+      "online": true,
+      "ping": {}
+    }
+  }
+}

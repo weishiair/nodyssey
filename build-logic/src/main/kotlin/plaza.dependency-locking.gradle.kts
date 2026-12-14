@@ -36,6 +36,10 @@ val lockedConfigurations =
         // note in `plaza.android.application` for why it exists at all.
         "nonMinifiedCompileClasspath",
         "nonMinifiedRuntimeClasspath",
+        // `:app`'s release build under the development identity, which is installed on a phone and
+        // so is as much a shipped graph as `release` itself.
+        "devReleaseCompileClasspath",
+        "devReleaseRuntimeClasspath",
         // The same two categories again for a Kotlin Multiplatform module, where none of the six
         // names above exists: build types are an Android idea, and a KMP module names its
         // configurations after targets and compilations instead.

@@ -6,7 +6,11 @@ import androidx.compose.ui.text.TextRange
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.net.JsonApi
 import io.github.nodyssey.data.DirectMessage
@@ -25,6 +29,8 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -365,6 +371,233 @@ class MessageThreadViewModelTest {
             assertEquals(0, notifications.counts.value.messages)
         }
 
+    /**
+     * Regression: backing out right after glancing at a short private message cancels
+     * viewModelScope, which used to abort POST markViewed mid-flight so the server kept it unread
+     * until a second visit.
+     */
+    @Test
+    fun `backing out immediately after reading still finishes posting markViewed and refreshes the badge`() =
+        runTest(dispatcher) {
+            val markGate = CompletableDeferred<Unit>()
+            val repository = FakeMessageRepository(unreadIds = listOf(11L, 12L), markReadGate = markGate)
+            val counts = FakeCountsApi(unread = """{"message":2}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+            advanceUntilIdle()
+
+            val store = ViewModelStore()
+            ViewModelProvider.create(
+                store,
+                viewModelFactory { initializer { viewModel(repository, notifications) } },
+            )[MessageThreadViewModel::class]
+            // History loads and starts posting markViewed, which pauses on markGate.
+            runCurrent()
+            assertEquals(0, notifications.counts.value.messages)
+
+            // User presses Back while markViewed is still in flight.
+            counts.unread = """{"message":0}"""
+            store.clear()
+            runCurrent()
+
+            markGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L, 12L), repository.markedRead)
+            assertEquals(0, notifications.counts.value.messages)
+            assertEquals(1, counts.getCalls - 1)
+        }
+
+    @Test
+    fun `backing out before history loads restores an unconfirmed optimistic list open`() =
+        runTest(dispatcher) {
+            val repository = FakeMessageRepository(unreadIds = listOf(11L))
+            repository.threadDelayMillis = 30_000L
+            val counts = FakeCountsApi(unread = """{"message":1}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+            notifications.beginConversationRead(uid = 4471L, optimisticCount = 1, lastMessageId = 11L)
+            assertEquals(0, notifications.counts.value.messages)
+
+            val store = ViewModelStore()
+            ViewModelProvider.create(
+                store,
+                viewModelFactory { initializer { viewModel(repository, notifications) } },
+            )[MessageThreadViewModel::class]
+            runCurrent()
+
+            // Leave before the thread ever loads: the reader never saw the message.
+            store.clear()
+            advanceUntilIdle()
+
+            assertEquals(1, notifications.counts.value.messages)
+            assertTrue(repository.markedRead.isEmpty())
+        }
+
+    @Test
+    fun `opening from the list with another unread conversation does not double-subtract the badge`() =
+        runTest(dispatcher) {
+            val markGate = CompletableDeferred<Unit>()
+            val repository = FakeMessageRepository(unreadIds = listOf(11L), markReadGate = markGate)
+            val counts = FakeCountsApi(unread = """{"message":2}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+            notifications.beginConversationRead(uid = 4471L, optimisticCount = 1, lastMessageId = 11L)
+            assertEquals(1, notifications.counts.value.messages)
+
+            viewModel(repository, notifications)
+            runCurrent()
+
+            // Must remain 1 for the other unread conversation rather than dropping to 0.
+            assertEquals(1, notifications.counts.value.messages)
+            counts.unread = """{"message":1}"""
+            markGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, notifications.counts.value.messages)
+        }
+
+    @Test
+    fun `a failed markRead restores the badge and retries on the next refresh`() =
+        runTest(dispatcher) {
+            val repository =
+                FakeMessageRepository(
+                    unreadIds = listOf(11L),
+                    markReadError = SiteException(SiteError.Network),
+                )
+            val counts = FakeCountsApi(unread = """{"message":1}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+
+            val vm = viewModel(repository, notifications)
+            advanceUntilIdle()
+
+            assertEquals(1, notifications.counts.value.messages)
+            assertTrue(repository.markedRead.isEmpty())
+
+            repository.markReadError = null
+            counts.unread = """{"message":0}"""
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(0, notifications.counts.value.messages)
+        }
+
+    @Test
+    fun `backing out and reopening the same conversation while markRead is in flight does not deduct twice`() =
+        runTest(dispatcher) {
+            val markGate = CompletableDeferred<Unit>()
+            val repository = FakeMessageRepository(unreadIds = listOf(11L), markReadGate = markGate)
+            val counts = FakeCountsApi(unread = """{"message":2}""")
+            val notifications = NotificationRepository(counts)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            notifications.refreshCounts()
+            assertEquals(2, notifications.counts.value.messages)
+
+            val firstStore = ViewModelStore()
+            ViewModelProvider.create(
+                firstStore,
+                viewModelFactory { initializer { viewModel(repository, notifications, session = session) } },
+            )[MessageThreadViewModel::class]
+            runCurrent()
+            assertEquals(1, notifications.counts.value.messages)
+
+            // Reader backs out while POST markViewed([11L]) is still in flight, then reopens the
+            // same conversation before the server finishes recording it.
+            firstStore.clear()
+            runCurrent()
+            val secondStore = ViewModelStore()
+            ViewModelProvider.create(
+                secondStore,
+                viewModelFactory { initializer { viewModel(repository, notifications, session = session) } },
+            )[MessageThreadViewModel::class]
+            runCurrent()
+
+            // Message 11 is already in flight: badge must stay 1 (the other conversation), not 0.
+            assertEquals(1, notifications.counts.value.messages)
+
+            counts.unread = """{"message":1}"""
+            markGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(1, notifications.counts.value.messages)
+            secondStore.clear()
+
+            // Even if a subsequent open still receives stale unreadIds = [11L] right after
+            // confirmation, the already-confirmed message must not be posted or deducted again.
+            val thirdStore = ViewModelStore()
+            ViewModelProvider.create(
+                thirdStore,
+                viewModelFactory { initializer { viewModel(repository, notifications, session = session) } },
+            )[MessageThreadViewModel::class]
+            advanceUntilIdle()
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(1, notifications.counts.value.messages)
+            thirdStore.clear()
+        }
+
+    @Test
+    fun `renewing cf_clearance while markRead is in flight still confirms the read for the same account`() =
+        runTest(dispatcher) {
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v1")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val markGate = CompletableDeferred<Unit>()
+            val repository = FakeMessageRepository(unreadIds = listOf(11L), markReadGate = markGate)
+            val counts = FakeCountsApi(unread = """{"message":2}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+
+            val store = ViewModelStore()
+            ViewModelProvider.create(
+                store,
+                viewModelFactory { initializer { viewModel(repository, notifications, session = session) } },
+            )[MessageThreadViewModel::class]
+            runCurrent()
+            assertEquals(1, notifications.counts.value.messages)
+
+            // Same account clears a Cloudflare challenge while markRead is still on the wire.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v2")
+            session.sync()
+            runCurrent()
+            assertEquals(1, notifications.counts.value.messages)
+
+            counts.unread = """{"message":1}"""
+            markGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(1, notifications.counts.value.messages)
+            store.clear()
+        }
+
+    @Test
+    fun `a cancelled markRead releases its in-flight claim so refresh can restore and retry`() =
+        runTest(dispatcher) {
+            val repository =
+                FakeMessageRepository(
+                    unreadIds = listOf(11L),
+                    markReadError = CancellationException("aborted"),
+                )
+            val counts = FakeCountsApi(unread = """{"message":1}""")
+            val notifications = NotificationRepository(counts)
+            notifications.refreshCounts()
+
+            val vm = viewModel(repository, notifications)
+            advanceUntilIdle()
+
+            assertEquals(1, notifications.counts.value.messages)
+            assertTrue(repository.markedRead.isEmpty())
+
+            repository.markReadError = null
+            counts.unread = """{"message":0}"""
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(listOf(11L), repository.markedRead)
+            assertEquals(0, notifications.counts.value.messages)
+        }
+
     /** 引用. The message waits over the bar as a card (3e) and goes out as a blockquote ahead of the reply. */
     @Test
     fun `引用 sends the message as a blockquote ahead of the reply`() =
@@ -695,9 +928,14 @@ class MessageThreadViewModelTest {
 }
 
 private class FakeCountsApi(
-    private val unread: String = """{"message":0}""",
+    var unread: String = """{"message":0}""",
 ) : JsonApi {
-    override suspend fun getJson(path: String, referer: String): String = unread
+    var getCalls = 0
+
+    override suspend fun getJson(path: String, referer: String): String {
+        getCalls++
+        return unread
+    }
 
     override suspend fun postJson(path: String, body: String, referer: String): String =
         """{"success":true}"""
@@ -708,6 +946,8 @@ private class FakeMessageRepository(
     private val unreadIds: List<Long> = emptyList(),
     private val level: Int? = 4,
     private val sendDelayMillis: Long = 0,
+    var markReadGate: CompletableDeferred<Unit>? = null,
+    var markReadError: Throwable? = null,
 ) : MessageRepository {
     val incoming = mutableListOf<DirectMessage>()
     var threadDelayMillis = 0L
@@ -724,6 +964,8 @@ private class FakeMessageRepository(
     override suspend fun markAllRead() = Unit
 
     override suspend fun markRead(messageIds: List<Long>) {
+        markReadGate?.await()
+        markReadError?.let { throw it }
         markedRead += messageIds
     }
 

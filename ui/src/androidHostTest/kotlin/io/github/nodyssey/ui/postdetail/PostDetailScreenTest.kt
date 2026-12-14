@@ -534,6 +534,18 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         composeRule.onNodeWithText("去验证").assertIsDisplayed()
     }
 
+    @Test
+    fun `a guest can sign in from a restricted thread opened without a feed preview`() {
+        var signIns = 0
+        setScreen(
+            PostDetailUiState(error = SiteError.LoginRequired),
+            onSignIn = { signIns++ },
+        )
+
+        composeRule.onNodeWithText("登录").performClick()
+        assertEquals(1, signIns)
+    }
+
     /**
      * The 等级不足 wall names the level and offers the way out — and offers *neither* 登录 nor 重试,
      * which is the whole reason it is not [SiteError.LoginRequired]: the reader is signed in already

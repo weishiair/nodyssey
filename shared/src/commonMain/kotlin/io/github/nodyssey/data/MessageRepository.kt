@@ -40,6 +40,8 @@ data class MessageConversation(
     val updatedAtText: String?,
     val unreadCount: Int,
     val isSystem: Boolean,
+    /** Latest message id reported by `message/list` (`max_id`), used to distinguish newer arrivals from stale reads. */
+    val latestMessageId: Long? = null,
 ) {
     companion object {
         const val SYSTEM_NAME = "系统通知"
@@ -265,6 +267,7 @@ class NetworkMessageRepository(
             // The list carries one row per conversation, so this is "has unread", counted as one.
             unreadCount = rows.count { !it.viewed && it.senderId == uid },
             isSystem = isSystem,
+            latestMessageId = newest.id?.toLongOrNull(),
         )
     }
 
@@ -324,7 +327,7 @@ private fun JsonObject.toRawMessage(): RawMessage? {
     val createdAt = text("created_at", "time", "sent_at", "last_time")
     val name = text("member_name", "username", "name")
     return RawMessage(
-        id = text("id", "message_id", "msg_id"),
+        id = text("id", "message_id", "msg_id", "max_id"),
         senderId = long("sender_id", "from", "member_id", "uid"),
         receiverId = long("receiver_id", "to", "target_id"),
         senderName = text("sender_name") ?: name,

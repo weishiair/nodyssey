@@ -1,13 +1,13 @@
 package io.github.nodyssey.ui.postlist
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -123,6 +124,7 @@ import io.github.nodyssey.ui.common.PageJumpSheet
 import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SelectableMenuItem
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.SortMenuItem
@@ -132,7 +134,6 @@ import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.arm
 import io.github.nodyssey.ui.common.boardFamilyColors
 import io.github.nodyssey.ui.common.boardFamilyOf
-import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
 import io.github.nodyssey.ui.common.hangFirstLineStart
@@ -199,6 +200,7 @@ import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -735,13 +737,20 @@ fun PostListScreen(
     // Track the retracting/reappearing floating navigation bar with the same spatial spec so
     // scroll-collapsing the controls never drops them ahead of the bar itself.
     val keepBottomBarVisible = LocalKeepBottomBarVisibleOnScroll.current
-    val animatedBottomBarClearance by animateDpAsState(
-        targetValue = if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp,
+    val targetBottomBarClearance =
+        if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp
+    // Measure the whole stack (including refresh or page keys) inside the animated navigation padding.
+    val density = LocalDensity.current
+    var controlsHeight by remember { mutableStateOf(PlazaFabHeight) }
+    val measureControls = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+    val animatedBottomBarClearance = animateDpAsState(
+        targetValue = targetBottomBarClearance,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "feedFloatingBarClearance",
     )
     // Expressive spatial springs overshoot past 0.dp on retraction; clamp before passing to padding.
-    val safeBottomBarClearance = animatedBottomBarClearance.coerceAtLeast(0.dp)
+    // Read only at measure time, through [bottomPadding]: the spring moves on every frame the bar does.
+    val bottomBarClearance = { animatedBottomBarClearance.value.coerceAtLeast(0.dp) }
 
     // The top bar reads state published after each composition instead of capturing it. On iOS (Compose
     // 1.13.0-alpha01) an invalidation raised mid-recomposition — a changed slot lambda, or a state written
@@ -753,12 +762,13 @@ fun PostListScreen(
     TabScaffold(
         modifier = modifier,
         snackbarHost = {
+            ReportOverlayBottomClearance(targetBottomBarClearance + Spacing.lg + controlsHeight)
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
                 PlazaSnackbarHost(
                     snackbarHostState,
                     // Scaffold already lifts this above its FAB. With a page rail, that FAB lives in
                     // the content instead, so only this path needs the floating navigation clearance.
-                    modifier = Modifier.padding(bottom = if (showPageBar) safeBottomBarClearance else 0.dp),
+                    modifier = Modifier.bottomPadding { if (showPageBar) bottomBarClearance() else 0.dp },
                 )
             }
         },
@@ -808,7 +818,7 @@ fun PostListScreen(
                     // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
                     // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
                     Column(
-                        modifier = Modifier.padding(bottom = safeBottomBarClearance),
+                        modifier = Modifier.bottomPadding(bottomBarClearance).then(measureControls),
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
@@ -822,7 +832,7 @@ fun PostListScreen(
                                     fadeIn(motionScheme.defaultEffectsSpec())
                             },
                             exit = if (drawsLiveGlass) {
-                                slideOutVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                                ExitTransition.None
                             } else {
                                 shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
                                     fadeOut(motionScheme.fastEffectsSpec())
@@ -847,8 +857,9 @@ fun PostListScreen(
     ) { padding, wide ->
         // The list runs on under the bottom bar and takes the bar's height as content padding — see
         // [withoutBottom].
-        val bottomInset = padding.bottomWithFloatingBar()
-        val activeBarInset = padding.calculateBottomPadding() + safeBottomBarClearance
+        // Scaffold publishes all edges together, even when only the collapsing header changes.
+        val safeBottomInset by remember(padding) { derivedStateOf { padding.calculateBottomPadding() } }
+        val bottomInset = safeBottomInset + floatingBottomBarHeight
         Box(
             Modifier
                 .padding(padding.withoutBottom())
@@ -874,7 +885,7 @@ fun PostListScreen(
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
-                    sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
+                    sharedWithThread = LocalThreadTransition.current != null && index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
                     onOpenBrowser = onOpenBrowser,
@@ -910,7 +921,9 @@ fun PostListScreen(
                         preferHorizontal = wide || LocalIosPad.current,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(bottom = activeBarInset),
+                            .bottomPadding { safeBottomInset + bottomBarClearance() }
+                            .padding(Spacing.lg)
+                            .then(measureControls),
                     )
                 }
             }
@@ -972,6 +985,8 @@ private fun BoardFeed(
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
+    // Save the source row across navigation so the return can match it without registering every row.
+    var transitionPostId by rememberSaveable(board.slug, sort) { mutableStateOf<Long?>(null) }
     val refreshPosts =
         rememberPagingRefreshScrollToTop(
             posts = posts,
@@ -1049,6 +1064,7 @@ private fun BoardFeed(
                     // who kept pulling got no refresh until the list had come to rest and they
                     // pulled again.
                     overscrollEffect = null,
+                    flingBehavior = rememberReadingFlingBehavior(),
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1085,8 +1101,11 @@ private fun BoardFeed(
                             else ->
                                 PostRow(
                                     post = post,
-                                    onClick = { onPostClick(post) },
-                                    sharedWithThread = sharedWithThread,
+                                    onClick = {
+                                        if (sharedWithThread) transitionPostId = post.summary.postId
+                                        onPostClick(post)
+                                    },
+                                    sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
                                 )
                         }
                     }
@@ -1126,7 +1145,7 @@ private fun FeedPageBar(
     val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
     // SubcomposeLayout instead of BoxWithConstraints so squeezing the list pane does not recompose
     // the floating native glass controls on every intermediate width when orientation is unchanged.
-    SubcomposeLayout(modifier.padding(Spacing.lg)) { constraints ->
+    SubcomposeLayout(modifier) { constraints ->
         // Base the fit on all three keys, so collapsing the shortcuts while scrolling keeps the
         // controls in the same place. A short viewport can otherwise compress the FAB.
         val short = constraints.maxHeight.toDp() < Sizes.minTouchTarget * 3 + PlazaFabHeight + gap + Spacing.sm
@@ -2361,3 +2380,11 @@ private fun PostListScreenCompactPreview() {
 private fun PostListSkeletonPreview() {
     PlazaTheme { FeedSkeleton() }
 }
+
+/** Let Modifier.padding read the spring during measurement instead of recomposing the feed every frame. */
+private fun Modifier.bottomPadding(bottom: () -> Dp): Modifier =
+    padding(
+        object : PaddingValues by PaddingValues.Zero {
+            override fun calculateBottomPadding(): Dp = bottom()
+        },
+    )

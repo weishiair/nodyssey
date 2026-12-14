@@ -1,8 +1,9 @@
 package io.github.nodyssey.data.offline
 
 import android.os.StatFs
+import okio.ByteString.Companion.encodeUtf8
 import java.io.File
-import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * [OfflineFileStore] on this device's filesystem.
@@ -20,32 +21,43 @@ class AndroidOfflineFileStore(
 ) : OfflineFileStore {
     private val images = File(root, "images")
 
-    override fun nameOf(url: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-        return digest.joinToString(separator = "") { byte -> "%02x".format(byte) }
+    // The downloader and Coil share this store. A miss on an empty library costs no hash or stat.
+    private val storedNames by lazy {
+        ConcurrentHashMap.newKeySet<String>().apply { images.list()?.let { addAll(it) } }
     }
+
+    override fun nameOf(url: String): String = url.encodeUtf8().sha256().hex()
 
     override fun hasStored(url: String): Boolean = fileOf(url) != null
 
     /** The stored file for this URL, or null when this device does not have it. */
-    fun fileOf(url: String): File? = File(images, nameOf(url)).takeIf { it.isFile }
+    fun fileOf(url: String): File? {
+        if (storedNames.isEmpty()) return null
+        val name = nameOf(url)
+        if (name !in storedNames) return null
+        return File(images, name).takeIf { it.isFile }
+    }
 
     override fun write(
         name: String,
         bytes: ByteArray,
     ): Long {
+        val names = storedNames
         images.mkdirs()
         val file = File(images, name)
         file.writeBytes(bytes)
+        names.add(name)
         return file.length()
     }
 
     override fun sweep(keep: Set<String>) {
-        images.listFiles()?.forEach { file -> if (file.name !in keep) file.delete() }
+        images.listFiles()?.forEach { file ->
+            if (file.name !in keep && file.delete()) storedNames.remove(file.name)
+        }
     }
 
     override fun clear() {
-        images.deleteRecursively()
+        if (images.deleteRecursively()) storedNames.clear()
     }
 
     /**
@@ -66,13 +78,6 @@ class AndroidOfflineFileStore(
     }
 
     companion object {
-        /**
-         * Opens the one directory downloads live in.
-         *
-         * A factory rather than a shared instance because the class holds nothing but that path:
-         * the dependency graph and the image loader each build their own, and there is no state for
-         * the two to disagree about.
-         */
         fun of(filesDir: File) = AndroidOfflineFileStore(File(filesDir, "offline"))
     }
 }

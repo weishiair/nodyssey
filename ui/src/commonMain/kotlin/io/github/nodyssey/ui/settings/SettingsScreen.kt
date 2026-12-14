@@ -28,6 +28,7 @@ import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
@@ -116,6 +117,11 @@ import io.github.nodyssey.ui.resources.settings_reply_actions_spread_hint
 import io.github.nodyssey.ui.resources.settings_report_format
 import io.github.nodyssey.ui.resources.settings_report_format_adapted
 import io.github.nodyssey.ui.resources.settings_report_format_source
+import io.github.nodyssey.ui.resources.settings_scroll_damping
+import io.github.nodyssey.ui.resources.settings_scroll_damping_hint
+import io.github.nodyssey.ui.resources.settings_scroll_damping_moderate
+import io.github.nodyssey.ui.resources.settings_scroll_damping_standard
+import io.github.nodyssey.ui.resources.settings_scroll_damping_strong
 import io.github.nodyssey.ui.resources.settings_search_avatar
 import io.github.nodyssey.ui.resources.settings_search_avatar_hint
 import io.github.nodyssey.ui.resources.settings_search_avatar_size
@@ -127,6 +133,8 @@ import io.github.nodyssey.ui.resources.settings_section_interaction
 import io.github.nodyssey.ui.resources.settings_section_lists
 import io.github.nodyssey.ui.resources.settings_section_storage
 import io.github.nodyssey.ui.resources.settings_section_thread
+import io.github.nodyssey.ui.resources.settings_shared_element
+import io.github.nodyssey.ui.resources.settings_shared_element_hint
 import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
@@ -151,6 +159,7 @@ import io.github.nodyssey.ui.resources.sticker_manage_tab_subs
 import io.github.nodyssey.ui.resources.sticker_manage_title
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.readingFlingDampingConfigurable
 import io.github.plaza.designsys.settings.SettingsChoicePresentation
 import io.github.plaza.designsys.settings.SettingsItem
 import io.github.plaza.designsys.settings.SettingsPage
@@ -199,6 +208,7 @@ fun SettingsRoute(
         onReadMarkColorChange = viewModel::setReadMarkColor,
         onAppLanguageChange = viewModel::setAppLanguage,
         onOneHandModeChange = viewModel::setOneHandMode,
+        onSharedElementTransitionChange = viewModel::setSharedElementTransition,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
@@ -210,6 +220,7 @@ fun SettingsRoute(
         onDisplayRefreshRateChange = viewModel::setDisplayRefreshRate,
         onPadLayoutModeChange = viewModel::setPadLayoutMode,
         onDisplayDensityChange = viewModel::setDisplayDensity,
+        onScrollDampingChange = viewModel::setScrollDamping,
         onFontScaleChange = viewModel::setFontScale,
         onStickerUniformSizeChange = viewModel::setStickerUniformSize,
         onStickerSizeChange = viewModel::setStickerSize,
@@ -275,6 +286,8 @@ fun SettingsScreen(
     padLayoutSupported: Boolean = rememberPadLayoutOptionAvailable(),
     onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
     onDisplayDensityChange: (DisplayDensity) -> Unit = {},
+    onScrollDampingChange: (ScrollDamping) -> Unit = {},
+    onSharedElementTransitionChange: (Boolean) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
@@ -332,6 +345,10 @@ fun SettingsScreen(
             add(padLayoutModeChoice(settings.padLayoutMode, onPadLayoutModeChange))
         }
         add(displayDensityChoice(settings.displayDensity, onDisplayDensityChange))
+        // Android only: iOS lists decelerate the way UIKit's do, and there is nothing to choose.
+        if (readingFlingDampingConfigurable) {
+            add(scrollDampingChoice(settings.scrollDamping, onScrollDampingChange))
+        }
         // Language belongs with the rest of the app's appearance and closes the group.
         add(appLanguageChoice(settings.appLanguage, onAppLanguageChange))
     }
@@ -511,6 +528,16 @@ fun SettingsScreen(
         }
         // Only where Compose runs the back stack; UIKit owns the iOS gesture and its animation.
         if (platformHasPredictiveBack) {
+            add(
+                SettingsItem.Toggle(
+                    key = "shared-element-transition",
+                    title = stringResource(Res.string.settings_shared_element),
+                    description = stringResource(Res.string.settings_shared_element_hint),
+                    icon = PlazaIcons.SwapHoriz,
+                    checked = settings.sharedElementTransition,
+                    onCheckedChange = onSharedElementTransitionChange,
+                ),
+            )
             add(
                 SettingsItem.Toggle(
                     key = "predictive-back",
@@ -898,6 +925,22 @@ private fun displayDensityChoice(selected: DisplayDensity, onSelect: (DisplayDen
         onSelect = onSelect,
         presentation = SettingsChoicePresentation.Segmented,
         description = stringResource(Res.string.settings_display_density_hint),
+    )
+
+@Composable
+private fun scrollDampingChoice(selected: ScrollDamping, onSelect: (ScrollDamping) -> Unit): SettingsItem.Choice =
+    settingsChoice(
+        key = "scroll-damping",
+        title = stringResource(Res.string.settings_scroll_damping),
+        choices = listOf(
+            ScrollDamping.STANDARD to stringResource(Res.string.settings_scroll_damping_standard),
+            ScrollDamping.MODERATE to stringResource(Res.string.settings_scroll_damping_moderate),
+            ScrollDamping.STRONG to stringResource(Res.string.settings_scroll_damping_strong),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+        presentation = SettingsChoicePresentation.Segmented,
+        description = stringResource(Res.string.settings_scroll_damping_hint),
     )
 
 @Composable

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +51,7 @@ import io.github.plaza.designsys.resources.richtext_action_retry
 import io.github.plaza.designsys.resources.richtext_image_load_failed
 import io.github.plaza.designsys.resources.richtext_image_skipped_action
 import io.github.plaza.designsys.richtext.RichLinkText
+import io.github.plaza.designsys.richtext.deferImageUntilVisible
 import io.github.plaza.designsys.richtext.imageClicks
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
@@ -206,6 +208,11 @@ private fun CellThumbnail(
     image: WrapCellImage,
     onImageClick: (String) -> Unit,
 ) {
+    val deferred = Modifier.deferImageUntilVisible(image.url)
+    if (deferred != null) {
+        Spacer(deferred.fillMaxWidth().height(THUMBNAIL_HEIGHT))
+        return
+    }
     var allowMetered by remember(image.url) { mutableStateOf(false) }
     var retryToken by remember(image.url) { mutableIntStateOf(0) }
     var failure by remember(image.url, allowMetered, retryToken) {

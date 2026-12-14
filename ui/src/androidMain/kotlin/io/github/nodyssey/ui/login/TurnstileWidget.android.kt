@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import io.github.nodyssey.core.NodeSeekSite
 import io.github.plaza.core.net.UserAgent
 
 /**
@@ -61,6 +60,7 @@ actual fun TurnstileWidget(
     val currentExpired by rememberUpdatedState(onExpired)
     val currentUnavailable by rememberUpdatedState(onUnavailable)
     val document = remember(sitekey, darkTheme) { turnstileDocument(sitekey, darkTheme) }
+    val baseUrl = LocalTurnstileOrigin.current.trimEnd('/') + "/"
     // A plain box, not snapshot state: `update` runs in the apply phase, and writing state there to
     // remember what it already did would schedule a recomposition to say nothing.
     val lastReset = remember { intArrayOf(resetSignal) }
@@ -105,7 +105,7 @@ actual fun TurnstileWidget(
                     }
                 // The base URL is the sitekey's hostname check — see [turnstileDocument].
                 loadDataWithBaseURL(
-                    NodeSeekSite.BASE_URL + "/",
+                    baseUrl,
                     document,
                     "text/html",
                     "utf-8",

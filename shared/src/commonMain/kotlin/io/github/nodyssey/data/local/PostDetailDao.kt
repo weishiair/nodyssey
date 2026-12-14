@@ -1,7 +1,7 @@
 package io.github.nodyssey.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
-import androidx.room.Embedded
 import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
@@ -11,43 +11,96 @@ import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ThreadSnapshot
 import kotlinx.coroutines.flow.Flow
 
-/**
- * A cached thread: the opening post plus every comment page fetched so far.
- *
- * `@Relation` has no ORDER BY, so [comments] arrives unordered and has to be sorted by
- * `(page, position)` — [toSnapshot] is the only place that happens.
- */
+/** Keep the JSON intact until the collector can compare it with the previous emission. */
 data class CachedThread(
-    @Embedded val detail: PostDetailEntity,
-    @Relation(parentColumn = "postId", entityColumn = "postId")
-    val comments: List<CommentEntity>,
+    val postId: Long,
+    val title: String,
+    val body: String?,
+    val totalPages: Int,
+    val firstLoadedPage: Int,
+    @ColumnInfo(name = "loadedPages") val lastLoadedPage: Int,
+    val collected: Boolean?,
+    val collectionCount: Int?,
+    val isAwarded: Boolean?,
+    val cachedAtMillis: Long,
+    @Relation(parentColumn = "postId", entityColumn = "postId", entity = CommentEntity::class)
+    val comments: List<CachedComment>,
 )
 
-fun CachedThread.toSnapshot(): ThreadSnapshot {
-    val ordered = comments.sortedWith(compareBy({ it.page }, { it.position }))
-    return ThreadSnapshot(
-        postId = detail.postId,
-        title = detail.title,
-        body = detail.body,
-        comments = ordered.map { it.content },
-        commentPages = ordered.map { it.page },
-        firstLoadedPage = detail.firstLoadedPage,
-        lastLoadedPage = detail.lastLoadedPage,
-        totalPages = detail.totalPages,
-        cachedAtMillis = detail.cachedAtMillis,
-        collected = detail.collected,
-        collectionCount = detail.collectionCount,
-        isAwarded = detail.isAwarded,
-    )
+data class CachedComment(
+    val postId: Long,
+    val page: Int,
+    val position: Int,
+    val content: String,
+)
+
+private val commentOrder = compareBy<CachedComment>({ it.page }, { it.position })
+
+/**
+ * One cache per thread collector, bounded by the current window. Room invalidates the entire
+ * relation even on a single reaction. Compare the JSON before decoding rich content;
+ * a featured copy and its original can share an id but have different badges.
+ */
+internal class ThreadSnapshotDecoder(
+    private val decodeContent: (String) -> PostContent = RichContentConverters()::jsonToContent,
+) {
+    private class Floor(val json: String, val content: PostContent)
+
+    private var body: Floor? = null
+    private var comments = emptyMap<Pair<Int, Int>, Floor>()
+
+    private fun decodeFloor(json: String, previous: Floor?): Floor =
+        previous?.takeIf { it.json == json } ?: Floor(json, decodeContent(json))
+
+    fun decode(row: CachedThread?): ThreadSnapshot? {
+        if (row == null) {
+            body = null
+            comments = emptyMap()
+            return null
+        }
+        body = row.body?.let { decodeFloor(it, body) }
+        val ordered = row.comments.sortedWith(commentOrder)
+        val next = HashMap<Pair<Int, Int>, Floor>(ordered.size)
+        val content = ArrayList<PostContent>(ordered.size)
+        val pages = ArrayList<Int>(ordered.size)
+        for (comment in ordered) {
+            val key = comment.page to comment.position
+            val floor = decodeFloor(comment.content, comments[key])
+            next[key] = floor
+            content.add(floor.content)
+            pages.add(comment.page)
+        }
+        comments = next
+        return ThreadSnapshot(
+            postId = row.postId,
+            title = row.title,
+            body = body?.content,
+            comments = content,
+            commentPages = pages,
+            firstLoadedPage = row.firstLoadedPage,
+            lastLoadedPage = row.lastLoadedPage,
+            totalPages = row.totalPages,
+            cachedAtMillis = row.cachedAtMillis,
+            collected = row.collected,
+            collectionCount = row.collectionCount,
+            isAwarded = row.isAwarded,
+        )
+    }
 }
+
+// Older builds cached framed 404s as fresh threads. A later page may have replies but no body.
+private const val READABLE_THREAD = """
+    SELECT * FROM post_details WHERE postId = :postId
+    AND (body IS NOT NULL OR EXISTS (SELECT 1 FROM post_comments WHERE postId = :postId))
+"""
 
 @Dao
 interface PostDetailDao {
     @Transaction
-    @Query("SELECT * FROM post_details WHERE postId = :postId")
+    @Query(READABLE_THREAD)
     fun observeThread(postId: Long): Flow<CachedThread?>
 
-    @Query("SELECT * FROM post_details WHERE postId = :postId")
+    @Query(READABLE_THREAD)
     suspend fun findDetail(postId: Long): PostDetailEntity?
 
     /**
@@ -135,10 +188,8 @@ interface PostDetailDao {
             upsertDetail(detail.copy(body = body.copy(reactions = transform(body.reactions))))
             return
         }
-        val row = findComments(postId).firstOrNull { it.content.commentId == commentId } ?: return
-        upsertComments(
-            listOf(row.copy(content = row.content.copy(reactions = transform(row.content.reactions)))),
-        )
+        val rows = matchingComments(postId, commentId)
+        upsertComments(rows.map { it.copy(content = it.content.copy(reactions = transform(it.content.reactions))) })
     }
 
     /**
@@ -155,8 +206,13 @@ interface PostDetailDao {
         count: Int?,
     )
 
-    @Query("SELECT * FROM post_comments WHERE postId = :postId")
-    suspend fun findComments(postId: Long): List<CommentEntity>
+    // Android's system SQLite need not have JSON functions. Narrow the rows before Room decodes
+    // them, then match the actual id: the same digits may occur in a quote or a longer id.
+    @Query("SELECT * FROM post_comments WHERE postId = :postId AND instr(content, CAST(:commentId AS TEXT)) > 0")
+    suspend fun findCommentCandidates(postId: Long, commentId: Long): List<CommentEntity>
+
+    private suspend fun matchingComments(postId: Long, commentId: Long): List<CommentEntity> =
+        findCommentCandidates(postId, commentId).filter { it.content.commentId == commentId }
 
     /** Keep an accepted write visible even if the following page-1 read fails. */
     @Transaction
@@ -164,7 +220,7 @@ interface PostDetailDao {
         val detail = findDetail(postId) ?: return
         // Pinning changes page membership. The old window stays readable, but is no longer fresh.
         upsertDetail(detail.copy(cachedAtMillis = 0))
-        val rows = findComments(postId).filter { it.content.commentId == commentId }
+        val rows = matchingComments(postId, commentId)
         upsertComments(rows.map { it.copy(content = it.content.copy(isPinned = pinned)) })
     }
 

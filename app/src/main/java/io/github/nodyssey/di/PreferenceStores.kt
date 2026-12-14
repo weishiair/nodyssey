@@ -90,6 +90,10 @@ internal val Context.vpsCalculatorDataStore: DataStore<Preferences> by preferenc
 
 internal val Context.probeDataStore: DataStore<Preferences> by preferencesDataStore(name = "server-probes")
 
+internal val Context.probeCredentialsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "server-probe-credentials",
+)
+
 internal val Context.offlineDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "offline",
 )

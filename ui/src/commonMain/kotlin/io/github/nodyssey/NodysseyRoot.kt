@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.settings.ColorSource
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
@@ -54,6 +55,8 @@ import io.github.nodyssey.ui.settings.theme.toPlaza
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.LocalLinkPrefetcher
 import io.github.plaza.designsys.component.PlazaSpinner
+import io.github.plaza.designsys.component.ProvideReadingFling
+import io.github.plaza.designsys.component.ReadingFlingFriction
 import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.richtext.StickerSizing
@@ -99,12 +102,6 @@ fun NodysseyRoot(
     modifier: Modifier = Modifier,
 ) {
     NodysseyChrome(container, initialSettings, modifier) { storedSettings ->
-        // Read here rather than inside the guide so that a Compose preview of it stays platform-free,
-        // and so the answer is re-read on resume — which is how coming back from the system settings
-        // with the switch thrown turns the guide's button into its own confirmation.
-        val appLinksEnabled = rememberAppLinkHandlingEnabled()
-        val openAppLinkSettings = rememberAppLinkSettingsLauncher()
-        val scope = rememberCoroutineScope()
         Box {
             AccountBoundary(container) {
                 MainNavigation(
@@ -130,6 +127,9 @@ fun NodysseyRoot(
              * to everyone, once, on every launch.
              */
             if (storedSettings?.onboardingSeen == false) {
+                val appLinksEnabled = rememberAppLinkHandlingEnabled()
+                val openAppLinkSettings = rememberAppLinkSettingsLauncher()
+                val scope = rememberCoroutineScope()
                 OnboardingScreen(
                     onFinish = {
                         scope.launch { container.settingsRepository.setOnboardingSeen(true) }
@@ -282,9 +282,9 @@ internal fun NodysseyChrome(
                 LocalAccountBadgeStyle provides settings.accountBadgeStyleInForce(),
                 // 我的表情 rides here for the reason the basket does: three editors draw the panel and
                 // every post body's long press can add to it. See `LocalStickerLibrary`.
-                LocalStickerLibrary provides container.stickerLibrary,
+                LocalStickerLibrary providesComputed { container.stickerLibrary },
                 // The editors' 图床 key, for the same reason: three screens, no ViewModel of theirs.
-                LocalImageHostRepository provides container.imageHostRepository,
+                LocalImageHostRepository providesComputed { container.imageHostRepository },
                 // The one thing on this list that is not a setting: it is what the platform says this
                 // build is called, so that a debug build's screens say "Nodyssey·D" like its launcher
                 // icon does. See `LocalAppName`.
@@ -303,7 +303,9 @@ internal fun NodysseyChrome(
                         // A post body turns up on six screens, and a selection in any of them should go
                         // when the reader taps somewhere else — not only somewhere inside that body.
                         DismissTextSelectionOnTap {
-                            content(storedSettings)
+                            ProvideReadingFling(settings.scrollDamping.flingFriction()) {
+                                content(storedSettings)
+                            }
                         }
                     }
                 }
@@ -311,3 +313,11 @@ internal fun NodysseyChrome(
         }
     }
 }
+
+/** 滚动阻尼's level as a multiple of the platform's fling friction; see [ReadingFlingFriction]. */
+private fun ScrollDamping.flingFriction(): Float =
+    when (this) {
+        ScrollDamping.STANDARD -> ReadingFlingFriction.STANDARD
+        ScrollDamping.MODERATE -> ReadingFlingFriction.MODERATE
+        ScrollDamping.STRONG -> ReadingFlingFriction.STRONG
+    }

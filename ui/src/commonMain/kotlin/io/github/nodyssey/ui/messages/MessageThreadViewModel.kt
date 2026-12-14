@@ -20,7 +20,6 @@ import io.github.nodyssey.data.MessageFailure
 import io.github.nodyssey.data.MessageRecovery
 import io.github.nodyssey.data.MessageRepository
 import io.github.nodyssey.data.MessageThread
-import io.github.nodyssey.data.NotificationCategory
 import io.github.nodyssey.data.NotificationRepository
 import io.github.nodyssey.data.ProfileRepository
 import io.github.nodyssey.data.composer.ImageAttachment
@@ -61,6 +60,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -125,6 +125,8 @@ class MessageThreadViewModel(
     private val sendJobs = mutableMapOf<String, Job>()
     private var draftHandle: MessageDraftHandle? = null
     private var activeFingerprint = session.state.value.fingerprint
+    private var activeAccountFingerprint = session.state.value.accountFingerprint
+    private var hasLoadedHistory = false
 
     init {
         refresh()
@@ -154,12 +156,18 @@ class MessageThreadViewModel(
 
     private fun observeDrafts() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            session.state.distinctUntilChangedBy { it.isSignedIn to it.fingerprint }.collectLatest { account ->
-                val renewedSession = account.isSignedIn && account.fingerprint != activeFingerprint
-                if (!account.isSignedIn || account.fingerprint != activeFingerprint) {
+            session.state.distinctUntilChangedBy { Triple(it.isSignedIn, it.fingerprint, it.accountFingerprint) }.collectLatest { account ->
+                notifications.reconcileSession(account.isSignedIn, account.accountFingerprint)
+                val changedSession =
+                    account.fingerprint != activeFingerprint ||
+                        account.accountFingerprint != activeAccountFingerprint
+                val renewedSession = account.isSignedIn && changedSession
+                if (!account.isSignedIn || changedSession) {
                     val resumePolling = pollJob?.isActive == true
                     stopPolling()
                     activeFingerprint = account.fingerprint
+                    activeAccountFingerprint = account.accountFingerprint
+                    hasLoadedHistory = false
                     historyRevision++
                     loadJob?.cancel()
                     sendJobs.values.toList().forEach { it.cancel() }
@@ -392,7 +400,14 @@ class MessageThreadViewModel(
             }
         }
 
+    override fun onCleared() {
+        if (!hasLoadedHistory) {
+            notifications.abandonConversationRead(_uiState.value.uid)
+        }
+    }
+
     private fun applyHistory(thread: MessageThread): String {
+        hasLoadedHistory = true
         val now = clock.nowMillis()
         val resolvedName = thread.userName.ifBlank { _uiState.value.userName }
         _uiState.update { state ->
@@ -415,7 +430,7 @@ class MessageThreadViewModel(
                 nowMillis = now,
             )
         }
-        markRead(thread.unreadIds)
+        markRead(thread)
         return resolvedName
     }
 
@@ -423,15 +438,82 @@ class MessageThreadViewModel(
      * Tells the server the conversation has been read, then re-reads the badge.
      *
      * Fetching the history is not what clears it — the site posts the ids back and only then does
-     * `unread-count` drop, which is why the 私信 badge used to outlive reading the message.
+     * `unread-count` drop, which is why the 私信 badge used to outlive reading the message. The
+     * write runs under [NonCancellable] so backing out immediately after reading a short message
+     * does not abort `markViewed` mid-flight.
      */
-    private fun markRead(ids: List<Long>) {
-        if (ids.isEmpty()) return
-        notifications.noteRead(NotificationCategory.MESSAGES, ids.size)
-        viewModelScope.launch {
-            runCatchingExceptCancellation {
-                repository.markRead(ids)
-                notifications.refreshCounts()
+    private fun markRead(thread: MessageThread) {
+        val uid = _uiState.value.uid
+        val latestMessageId = thread.latestMessageId()
+        val latestTimestampMillis = thread.latestTimestampMillis()
+        if (thread.unreadIds.isEmpty()) {
+            notifications.confirmConversationRead(
+                uid = uid,
+                lastMessageId = latestMessageId,
+                lastTimestampMillis = latestTimestampMillis,
+            )
+            return
+        }
+        val sessionAtStart = session.state.value
+        if (!sessionAtStart.isSignedIn || !viewModelScope.isActive) return
+        val messageTimestamps =
+            buildMap {
+                thread.messages.forEach { message ->
+                    val id = message.id.toLongOrNull() ?: return@forEach
+                    val sentAt = message.sentAtMillis ?: return@forEach
+                    put(id, sentAt)
+                }
+            }
+        val claim =
+            notifications.beginConversationMarkRead(
+                uid = uid,
+                messageIds = thread.unreadIds,
+                lastMessageId = latestMessageId,
+                lastTimestampMillis = latestTimestampMillis,
+                messageTimestamps = messageTimestamps,
+            ) ?: return
+        val callLastMessageId = claim.messageIds.maxOrNull() ?: latestMessageId
+        val callLastTimestampMillis =
+            claim.messageIds.mapNotNull(messageTimestamps::get).maxOrNull() ?: latestTimestampMillis
+        var settled = false
+        val job =
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    withContext(NonCancellable) {
+                        runCatchingExceptCancellation {
+                            repository.markRead(claim.messageIds)
+                        }.onSuccess {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
+                                notifications.confirmConversationRead(
+                                    uid = uid,
+                                    lastMessageId = callLastMessageId,
+                                    lastTimestampMillis = callLastTimestampMillis,
+                                    callId = claim.callId,
+                                )
+                                runCatchingExceptCancellation { notifications.refreshCounts() }
+                            } else {
+                                notifications.failConversationRead(uid, claim.callId)
+                            }
+                        }.onFailure {
+                            settled = true
+                            if (session.state.value.isSignedIn && session.state.value.accountFingerprint == sessionAtStart.accountFingerprint) {
+                                notifications.failConversationRead(uid, claim.callId)
+                                runCatchingExceptCancellation { notifications.refreshCounts() }
+                            } else {
+                                notifications.failConversationRead(uid, claim.callId)
+                            }
+                        }
+                    }
+                } finally {
+                    if (!settled) {
+                        notifications.failConversationRead(uid, claim.callId)
+                    }
+                }
+            }
+        job.invokeOnCompletion {
+            if (!settled) {
+                notifications.failConversationRead(uid, claim.callId)
             }
         }
     }
@@ -630,6 +712,12 @@ internal fun messageFailure(throwable: Throwable, nowMillis: Long): MessageFailu
         else -> MessageFailure(MessageRecovery.RETRY, detail)
     }
 }
+
+private fun MessageThread.latestMessageId(): Long? =
+    (messages.mapNotNull { it.id.toLongOrNull() } + unreadIds).maxOrNull()
+
+private fun MessageThread.latestTimestampMillis(): Long? =
+    messages.mapNotNull { it.sentAtMillis }.maxOrNull()
 
 private fun MessageBubble.toDraftBubble() = MessageDraftBubble(
     id = id,

@@ -12,6 +12,7 @@ import coil3.request.Options
 import coil3.request.maxBitmapSize
 import coil3.size.Scale
 import coil3.size.pxOrElse
+import io.github.plaza.core.image.isAnimatedWebp
 import io.github.plaza.designsys.image.AnimatedFrame
 import io.github.plaza.designsys.image.AnimatedFramesImage
 import kotlinx.coroutines.CancellationException
@@ -134,13 +135,7 @@ internal class IosAnimatedImageDecoder private constructor(
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
             val src = result.source.source()
             val gif = src.rangeEquals(0, GIF87) || src.rangeEquals(0, GIF89)
-            if (!gif && !(
-                    src.rangeEquals(0, RIFF) && src.rangeEquals(8, WEBP_EXTENDED) &&
-                        src.request(21) && src.buffer[20].toInt() and 2 != 0
-                    )
-            ) {
-                return null
-            }
+            if (!gif && !src.isAnimatedWebp()) return null
             return IosAnimatedImageDecoder(result.source, options, gif)
         }
     }
@@ -149,8 +144,6 @@ internal class IosAnimatedImageDecoder private constructor(
         const val MAX_BYTES = 16L * 1024 * 1024
         val GIF87 = "GIF87a".encodeUtf8()
         val GIF89 = "GIF89a".encodeUtf8()
-        val RIFF = "RIFF".encodeUtf8()
-        val WEBP_EXTENDED = "WEBPVP8X".encodeUtf8()
     }
 }
 

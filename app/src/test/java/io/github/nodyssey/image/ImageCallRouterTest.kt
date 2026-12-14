@@ -46,4 +46,15 @@ class ImageCallRouterTest {
         assertEquals(1, forumAsked)
         assertEquals(1, elsewhereAsked)
     }
+
+    @Test
+    fun `a cleartext post image is requested over HTTPS with its encoded path and query intact`() {
+        val client = OkHttpClient()
+        val router = ImageCallRouter(forum = { error("not a forum image") }, elsewhere = { client })
+        val request = Request.Builder().url("http://images.example:80/a%2Fb.png?key=one%2Btwo").build()
+
+        val outgoing = router.newCall(request).request()
+
+        assertEquals("https://images.example/a%2Fb.png?key=one%2Btwo", outgoing.url.toString())
+    }
 }

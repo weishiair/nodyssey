@@ -15,6 +15,7 @@ import io.github.nodyssey.core.net.DynamicSignTransport
 import io.github.nodyssey.core.net.LiveProxyConfig
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.core.net.SiteTransportLifetime
+import io.github.nodyssey.core.net.SmartRoute
 import io.github.nodyssey.core.net.WebViewChallengeSolver
 import io.github.nodyssey.core.net.WebViewDohRoute
 import io.github.nodyssey.core.net.dnsOverHttpsResolvers
@@ -118,6 +119,7 @@ import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OkHttpOfflineImageSource
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
 import io.github.nodyssey.data.offline.WorkManagerOfflineScheduler
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
 import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.NetworkProxyConnectionTester
@@ -191,6 +193,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -239,6 +242,7 @@ class DefaultAppContainer(
     override val dispatchers: AppDispatchers = AppDispatchers(),
     override val clock: AppClock = AppClock.System,
     private val databases: AndroidSiteDatabases = AndroidSiteDatabases(context),
+    private val offlineFiles: AndroidOfflineFileStore = AndroidOfflineFileStore.of(context.filesDir),
     private val webViewNetworkState: (() -> StateFlow<WebViewNetworkState>)? = null,
 ) : AndroidAppContainer {
     private val appContext = context.applicationContext
@@ -247,6 +251,7 @@ class DefaultAppContainer(
     private val lifetime = SiteTransportLifetime()
     private val accountRequests = AccountRequestGate()
     override val isActive: Boolean get() = lifetime.isActive
+    override val probeTurnstileEnabled: Boolean get() = true
     private val clients = mutableListOf<OkHttpClient>()
 
     override suspend fun <T> runSiteWork(block: suspend () -> T): T {
@@ -376,8 +381,10 @@ class DefaultAppContainer(
 
     private val dohSettings: DohSettings by lazy { DataStoreDohSettings(appContext.dnsDataStore) }
 
-    private val effectiveDohConfig = MutableStateFlow(DohConfig(enabled = false))
-    private val externalProxy by lazy { AndroidProxyMonitor(appContext, appScope, site.origin) }
+    private val effectiveDohConfig = MutableStateFlow<DohConfig?>(null)
+    private val externalProxy by lazy {
+        AndroidProxyMonitor(appContext, appScope, site.origin, onNetworkChanged = connectionPool::evictAll)
+    }
     private val dohPolicy by lazy {
         ProxyAwareDoh(
             scope = appScope,
@@ -422,6 +429,18 @@ class DefaultAppContainer(
             .build().let(::ownClient)
     }
 
+    private val smartRoute by lazy {
+        if (site != Site.NODESEEK) return@lazy null
+        val fresh = dohClient.newBuilder().cache(null).callTimeout(4, TimeUnit.SECONDS).build()
+        SmartRoute(
+            scope = appScope,
+            preferences = appContext.getSharedPreferences("nodeseek-route", Context.MODE_PRIVATE),
+            clock = clock,
+            network = { externalProxy.networkHandle },
+            resolver = dnsOverHttpsResolvers { fresh },
+        )
+    }
+
     /**
      * The resolver behind all three clients below.
      *
@@ -435,13 +454,14 @@ class DefaultAppContainer(
         dohPolicy
         AppDns(
             scope = appScope,
-            config = effectiveDohConfig,
+            config = effectiveDohConfig.filterNotNull(),
             resolvers = dnsOverHttpsResolvers { dohClient },
             // A connection already open to an address the old resolver handed out would otherwise
             // keep carrying requests, and the change would look like it had done nothing.
             onResolverChanged = connectionPool::evictAll,
             clock = clock,
             proxyActive = ::isDohPausedForProxy,
+            smartRoute = smartRoute,
         )
     }
 
@@ -527,6 +547,7 @@ class DefaultAppContainer(
             .connectionPool(connectionPool)
             // 加密 DNS, or the platform resolver while it is off — see [AppDns].
             .dns(appDns)
+            .apply { smartRoute?.let { eventListenerFactory(it) } }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             // A ProxySelector, not `.proxy(Proxy)`: consulted on every call rather than baked in once,
@@ -583,7 +604,7 @@ class DefaultAppContainer(
         WebViewDohRoute(
             client = client,
             paused = { accountRequests.isPaused },
-            active = { effectiveDohConfig.value.enabled },
+            active = { effectiveDohConfig.value?.enabled == true },
         )
     }
 
@@ -818,7 +839,7 @@ class DefaultAppContainer(
         RoomOfflineLibrary(
             dao = database.offlineDao(),
             remote = remotePosts,
-            files = AndroidOfflineFileStore.of(appContext.filesDir),
+            files = offlineFiles,
             // The app's own client, so a stored picture arrives under the same cookies and headers
             // as one on screen — see [OkHttpOfflineImageSource]. Lazily, because building it starts
             // the proxy machinery and a graph that never downloads anything should not pay for that.
@@ -996,7 +1017,13 @@ class DefaultAppContainer(
                 .retryOnConnectionFailure(false)
                 .build(),
         )
-        DefaultProbeRepository(appContext.probeDataStore, lifetime.guard(OkHttpTransport(client)), clock, dispatchers)
+        DefaultProbeRepository(
+            dataStore = appContext.probeDataStore,
+            http = lifetime.guard(OkHttpTransport(client)),
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(appContext.probeCredentialsDataStore, KeystoreSecretCipher()),
+        )
     }
 
     override val mailRepository: MailRepository by lazy {

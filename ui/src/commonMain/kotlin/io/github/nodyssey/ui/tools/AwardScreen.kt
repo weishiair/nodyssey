@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -40,8 +41,10 @@ import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.webViewUrl
@@ -189,6 +192,7 @@ fun AwardScreen(
     val refresh = posts.loadState.refresh
     val toolbarExpanded =
         toolbarPinned || !listState.canScrollBackward || showPageSheet || refresh is LoadState.Error
+    ReportOverlayBottomClearance(if (posts.itemCount > 0 && state.totalPages > 1) FabOverlayBottomClearance else 0.dp)
 
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),

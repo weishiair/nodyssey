@@ -89,6 +89,7 @@ class DohSettingsViewModel(
                         servers = config.servers.forScreen(ordered),
                         includeIPv6 = config.includeIPv6,
                         fallbackToSystem = config.fallbackToSystem,
+                        smartRoute = config.smartRoute,
                     )
                 }
             }.launchIn(viewModelScope)
@@ -220,6 +221,9 @@ class DohSettingsViewModel(
         _uiState.update { it.copy(editing = null) }
     }
 
+    fun setSmartRoute(value: Boolean) =
+        _uiState.update { it.copy(smartRoute = value, testFailure = null, resolution = null) }
+
     fun setIncludeIPv6(value: Boolean) =
         _uiState.update { it.copy(includeIPv6 = value, testFailure = null, resolution = null) }
 
@@ -311,6 +315,7 @@ data class DohSettingsUiState(
     val servers: List<DohServer> = DefaultDohServers,
     val includeIPv6: Boolean = true,
     val fallbackToSystem: Boolean = false,
+    val smartRoute: Boolean = true,
     /** Set when a save was refused, and cleared by the next change to the list. */
     val problem: DohConfigProblem? = null,
     /** The sheet open on one server, or null. */
@@ -343,6 +348,7 @@ internal fun DohSettingsUiState.toConfig() = DohConfig(
     servers = servers,
     includeIPv6 = includeIPv6,
     fallbackToSystem = fallbackToSystem,
+    smartRoute = smartRoute,
 )
 
 /**

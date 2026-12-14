@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": [
+    {
+      "client": "node-hk",
+      "lines": ["CN2 GIA", "CMIN2", "CN2 GIA"],
+      "tasks": [
+        { "ping_task_id": 12, "line": "CN2 GIA" },
+        { "ping_task_id": 12, "line": "163" },
+        { "ping_task_id": 18, "line": "CMIN2" }
+      ],
+      "suspected_blocked": true,
+      "high_confidence": true
+    },
+    {
+      "client": "node-hidden",
+      "lines": ["9929"],
+      "tasks": [],
+      "suspected_blocked": false,
+      "high_confidence": true
+    }
+  ]
+}

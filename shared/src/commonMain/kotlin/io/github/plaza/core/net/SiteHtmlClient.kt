@@ -39,14 +39,16 @@ class SiteHtmlClient(
         (config.sessionUrls + config.baseUrl).mapNotNull { WebUrl.parse(it)?.host?.lowercase() }.toSet()
 
     /** Returns the page body, or throws [SiteException] describing why it is unusable. */
-    override suspend fun getHtml(path: String): String = withContext(dispatchers.io) {
+    override suspend fun getHtml(path: String): String = getPage(path).body
+
+    internal suspend fun getPage(path: String): HttpResponse = withContext(dispatchers.io) {
         val response = transport.execute(pageRequest(path))
         val url = absoluteUrl(path) ?: error("Invalid path: $path")
         refuseForeignAnswer(response)
         challengeDetector.detect(response.body, response.code, response.headers, url)?.let { failure ->
             throw SiteException(failure)
         }
-        response.body
+        response
     }
 
     override suspend fun resolveRedirect(path: String): String? = withContext(dispatchers.io) {

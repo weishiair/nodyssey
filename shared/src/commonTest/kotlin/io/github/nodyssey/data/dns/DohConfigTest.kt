@@ -60,6 +60,36 @@ class DohConfigTest {
     }
 
     @Test
+    fun `smart routing keeps the selected resolver first without extending the normal DNS chain`() {
+        val west = DohProvider.WEISHIAIR.url
+        val japan = custom("custom-1", "https://resolver-jp.weishiair.de/dns-query")
+        val config = DohConfig(servers = listOf(DohServer.preset(DohProvider.WEISHIAIR), japan))
+
+        assertEquals(listOf(west, japan.url), DohConfig().smartRouteResolvers)
+        assertEquals(listOf(japan.url, west), config.smartRouteResolvers)
+        assertEquals(listOf(japan), config.chain)
+        val optedOut = config.copy(smartRoute = false)
+        assertTrue(optedOut.smartRouteEligible)
+        assertTrue(optedOut.smartRouteResolvers.isEmpty())
+    }
+
+    @Test
+    fun `smart routing skips disabled or manually configured resolvers`() {
+        val west = custom("custom-1", DohProvider.WEISHIAIR.url)
+        val other = custom("custom-2", "https://resolver.weishiair.de/dns-query/other")
+        listOf(
+            DohConfig(enabled = false),
+            DohConfig(servers = listOf(other)),
+            DohConfig(servers = listOf(west.copy(bootstrapOverride = "192.0.2.53"))),
+            DohConfig(servers = listOf(west, other)),
+            DohConfig(servers = listOf(west, other.copy(customUrl = ""))),
+        ).forEach { config ->
+            assertFalse(config.smartRouteEligible)
+            assertTrue(config.smartRouteResolvers.isEmpty())
+        }
+    }
+
+    @Test
     fun `a switched-off config is never wrong however it is set`() {
         val nothingTicked = DohConfig(enabled = false, servers = DefaultDohServers.map { it.copy(checked = false) })
 

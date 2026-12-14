@@ -57,6 +57,7 @@ class DohSettingsViewModelTest {
         val viewModel = viewModel()
         advanceUntilIdle()
 
+        viewModel.setSmartRoute(false)
         viewModel.toggleServer("GOOGLE")
         viewModel.moveServer("GOOGLE", 0)
         viewModel.addServer()
@@ -85,6 +86,7 @@ class DohSettingsViewModelTest {
     /** What is saved is the order on screen: that is the order `AppDns` asks them in. */
     @Test
     fun `保存 commits the servers in the order they were arranged`() = runTest(dispatcher) {
+        settings.saved.value = DohConfig(smartRoute = false)
         val viewModel = viewModel()
         advanceUntilIdle()
 
@@ -97,6 +99,8 @@ class DohSettingsViewModelTest {
 
         assertEquals(listOf("CLOUDFLARE", "WEISHIAIR"), settings.saved.value.chain.map { it.id })
         assertEquals(true, settings.saved.value.fallbackToSystem)
+        // Selecting multiple servers hides the switch. Saving must not undo an earlier opt-out.
+        assertEquals(false, settings.saved.value.smartRoute)
         assertNull(viewModel.uiState.value.problem)
     }
 

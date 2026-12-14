@@ -88,7 +88,12 @@ private val NativeGlassInterop = UIKitInteropProperties(
 )
 
 @Composable
-actual fun AdaptiveGlassButton(action: GlassAction, modifier: Modifier, fallback: @Composable () -> Unit) {
+actual fun AdaptiveGlassButton(
+    action: GlassAction,
+    modifier: Modifier,
+    floating: Boolean,
+    fallback: @Composable () -> Unit,
+) {
     if (!nativeControls || (action.symbol == null && action.title == null)) {
         fallback()
         return
@@ -98,14 +103,15 @@ actual fun AdaptiveGlassButton(action: GlassAction, modifier: Modifier, fallback
     val prominentBackground = if (dark) MaterialTheme.colorScheme.primaryContainer else accent
     val scale = LocalPlazaFontScale.current
     val host = remember { NativeGlassButtonHost(action) }
+    val clipHost = remember(host) { NativeClipContainer(host.view) }
     val remeasure = rememberUIKitInteropRemeasureRequester()
     AnimatedGlassSize(modifier = modifier) { sizeModifier ->
         UIKitView(
-            factory = { host.view },
-            modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(host.view),
+            factory = { clipHost },
+            modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
             properties = NativeGlassInterop,
             update = {
-                host.update(action, accent.toUIColor(), dark, scale, prominentBackground.toUIColor())
+                host.update(action, accent.toUIColor(), dark, scale, prominentBackground.toUIColor(), floating)
                 remeasure.requestRemeasure()
             },
             onRelease = { host.dispose() },
@@ -127,14 +133,15 @@ actual fun AdaptiveGlassToolbar(
     val dark = LocalPlazaDarkTheme.current
     val scale = LocalPlazaFontScale.current
     val host = remember(vertical) { NativeGlassToolbarHost(vertical) }
+    val clipHost = remember(host) { NativeClipContainer(host.view) }
     val accent = MaterialTheme.colorScheme.primary
     val foreground = MaterialTheme.colorScheme.onSurfaceVariant
     val surface = LocalPlazaLayers.current.raised.copy(alpha = if (dark) 0.50f else 0.65f)
     val remeasure = rememberUIKitInteropRemeasureRequester()
     AnimatedGlassSize(modifier = modifier) { sizeModifier ->
         UIKitView(
-            factory = { host.view },
-            modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(host.view),
+            factory = { clipHost },
+            modifier = sizeModifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
             properties = NativeGlassInterop,
             update = {
                 host.update(actions, foreground.toUIColor(), accent.toUIColor(), surface, dark, scale)
@@ -264,11 +271,12 @@ actual fun AdaptiveGlassNotice(
     val accent = MaterialTheme.colorScheme.primary
     val scale = LocalPlazaFontScale.current
     val host = remember { NativeGlassNoticeHost() }
+    val clipHost = remember(host) { NativeClipContainer(host.view) }
     LaunchedEffect(message) { UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message) }
     val remeasure = rememberUIKitInteropRemeasureRequester()
     UIKitView(
-        factory = { host.view },
-        modifier = modifier.remeasureRequester(remeasure).clipNativeToCompose(host.view),
+        factory = { clipHost },
+        modifier = modifier.remeasureRequester(remeasure).clipNativeToCompose(clipHost),
         properties = NativeGlassInterop,
         update = {
             host.update(message, action, dismissAction, accent.toUIColor(), dark, scale)
@@ -279,7 +287,11 @@ actual fun AdaptiveGlassNotice(
 }
 
 /** Keeps one UIButton while recomposition replaces its action, disabled state and menu. */
-internal class NativeGlassButtonHost(initial: GlassAction, private val grouped: Boolean = false) {
+internal class NativeGlassButtonHost(
+    initial: GlassAction,
+    private val grouped: Boolean = false,
+    private val glassConfiguration: (Boolean) -> UIButtonConfiguration? = { plaza_glass_button_configuration(it) },
+) {
     private val state = NativeGlassActionState(initial)
     private val focus = NativeMenuFocus()
     val view: UIButton = UIButton.buttonWithConfiguration(
@@ -330,6 +342,7 @@ internal class NativeGlassButtonHost(initial: GlassAction, private val grouped: 
         scale: Float,
         // Material's dark primary is a pale tone made for text; filled behind white glass it glows.
         prominentBackground: UIColor = accent,
+        floating: Boolean = false,
     ) {
         state.action = action
         view.overrideUserInterfaceStyle = interfaceStyle(dark)
@@ -338,7 +351,7 @@ internal class NativeGlassButtonHost(initial: GlassAction, private val grouped: 
         view.accessibilityLabel = action.label
         view.configuration = when {
             grouped -> UIButtonConfiguration.plainButtonConfiguration().apply { baseForegroundColor = accent }
-            else -> plaza_glass_button_configuration(action.prominent) ?: materialButtonConfiguration(action.prominent)
+            else -> glassConfiguration(action.prominent) ?: materialButtonConfiguration(action.prominent, floating)
         }.apply {
             if (action.compact) buttonSize = UIButtonConfigurationSize.UIButtonConfigurationSizeSmall
             title = action.title
@@ -539,7 +552,7 @@ internal class NativeGlassToolbarHost(private val vertical: Boolean) {
     }
 }
 
-private class NativeGlassNoticeHost {
+internal class NativeGlassNoticeHost {
     val view = floatingMaterialView(maximumRadius = 20.0)
     private val label = UILabel().apply {
         numberOfLines = 0
@@ -606,14 +619,26 @@ private class MaterialCapsuleView(private val maximumRadius: Double) : UIVisualE
 }
 
 /**
- * What a floating button wears before iOS 26: the system's filled or gray capsule. The gray one
- * takes the label colour rather than the accent, as the glass button it stands in for does.
+ * What a standalone button wears before iOS 26: a filled capsule for prominent actions, a system
+ * gray capsule on solid surfaces, and the same system material blur as [MaterialCapsuleView] when
+ * [floating] over scrolling content. Bare `grayButtonConfiguration` uses translucent `systemFill`
+ * with no blur, leaving text scrolling beneath a floating capsule readable through it.
  */
-private fun materialButtonConfiguration(prominent: Boolean): UIButtonConfiguration =
+private fun materialButtonConfiguration(
+    prominent: Boolean,
+    floating: Boolean = false,
+): UIButtonConfiguration =
     if (prominent) {
         UIButtonConfiguration.filledButtonConfiguration()
     } else {
-        UIButtonConfiguration.grayButtonConfiguration().apply { baseForegroundColor = UIColor.labelColor }
+        UIButtonConfiguration.grayButtonConfiguration().apply {
+            baseForegroundColor = UIColor.labelColor
+            if (floating) {
+                background = background.apply {
+                    visualEffect = FloatingMaterialBlurEffect
+                }
+            }
+        }
     }.apply { cornerStyle = UIButtonConfigurationCornerStyleCapsule }
 
 /** The bar title's weight: iOS 26's regular, or the semibold every earlier navigation bar uses. */
@@ -711,6 +736,12 @@ private fun GlassMenuAction.uiAction(onSelect: () -> Unit): UIAction =
             (if (destructive) UIMenuElementAttributesDestructive else 0uL)
         state = if (selected) UIMenuElementState.UIMenuElementStateOn else UIMenuElementState.UIMenuElementStateOff
     }
+
+// Reused across floor/page updates while scrolling so UIKit keeps its underlying UIVisualEffectView
+// instead of recreating it on every configuration reassignment.
+private val FloatingMaterialBlurEffect: UIBlurEffect by lazy {
+    UIBlurEffect.effectWithStyle(UIBlurEffectStyle.UIBlurEffectStyleSystemMaterial)
+}
 
 private const val BADGE_SIZE = 8.0
 private const val PRIMARY_TOOLBAR_BUTTON_SIZE = 48.0

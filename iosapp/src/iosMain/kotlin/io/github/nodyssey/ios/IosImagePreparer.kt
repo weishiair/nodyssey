@@ -8,6 +8,7 @@ import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostUpload
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.image.downscaledJpeg
+import io.github.plaza.core.image.isAnimatedWebp
 import io.github.plaza.core.toByteArray
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSData
@@ -19,9 +20,8 @@ import platform.Foundation.dataWithContentsOfURL
  *
  * The source is a `file://` URL rather than Android's `content://` URI — see `ImagePicker.ios.kt` for
  * why the picker has to write a file here at all — and the rest is the same shape
- * `DefaultImagePreparer` has: bounded decode so a fifty-megapixel photo never exists in full, GIFs
- * passed through untouched because decoding one would silently upload a still frame, and anything
- * undecodable handed over as it is for the host to judge.
+ * `DefaultImagePreparer` has: bounded decode for stills, GIF and animated WebP passed through
+ * untouched, and anything undecodable handed over as it is for the host to judge.
  *
  * **JPEG where Android sends WebP**, and that is the one real difference. Android picks WebP because
  * it is the smallest format all six hosts accept and nodeimage.com re-encodes to it regardless.
@@ -44,6 +44,10 @@ class IosImagePreparer(
             val bytes = data.toByteArray()
             if (bytes.isGif()) {
                 return@withContext ImageHostUpload(bytes, displayName.withExtension("gif"), MIME_GIF)
+            }
+
+            if (bytes.isAnimatedWebp()) {
+                return@withContext ImageHostUpload(bytes, displayName.withExtension("webp"), MIME_WEBP)
             }
 
             val bounded = data.downscaledJpeg(MAX_EDGE_PX, JPEG_QUALITY / 100.0)
@@ -86,6 +90,7 @@ class IosImagePreparer(
         const val JPEG_QUALITY = 86
         const val MIME_JPEG = "image/jpeg"
         const val MIME_GIF = "image/gif"
+        const val MIME_WEBP = "image/webp"
         const val MIME_OCTET = "application/octet-stream"
     }
 }

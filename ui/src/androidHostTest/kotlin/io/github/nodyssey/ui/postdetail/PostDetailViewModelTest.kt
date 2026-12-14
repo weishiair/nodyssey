@@ -19,15 +19,20 @@ import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
+import io.github.nodyssey.model.ThreadSnapshot
 import io.github.plaza.core.AppClock
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.RichNode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -52,6 +57,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class PostDetailViewModelTest {
     private val dispatcher = StandardTestDispatcher()
+    private val dispatchers = AppDispatchers(default = dispatcher)
     private val remote = FakePostRemoteDataSource()
     private val clock = MutableClock()
     private lateinit var database: NodeSeekDatabase
@@ -131,7 +137,7 @@ class PostDetailViewModelTest {
         val heldRepository = object : PostRepository by repository {
             override suspend fun threadReplyCount(postId: Long): Int? = count.await()
         }
-        val vm = PostDetailViewModel(42, heldRepository, session)
+        val vm = PostDetailViewModel(42, heldRepository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         vm.loadReplyCount()
         runCurrent()
@@ -215,6 +221,12 @@ class PostDetailViewModelTest {
 
         assertEquals(listOf(1), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply), vm.uiState.value.comments)
+        val firstIndex = requireNotNull(vm.uiState.value.readingIndex)
+        assertNull(firstIndex.floorPositions[12])
+        assertEquals(3, firstIndex.loadedFloor)
+        val firstRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(3, firstRead.lastSeenCommentCount)
+        assertNull(firstRead.commentCount)
 
         vm.loadNextPage()
         advanceUntilIdle()
@@ -222,6 +234,11 @@ class PostDetailViewModelTest {
         val state = vm.uiState.value
         assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
         assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        val originalPosition = requireNotNull(state.readingIndex).floorPositions.getValue(12)
+        assertEquals(laterReply, state.comments[originalPosition])
+        val lastRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(12, lastRead.lastSeenCommentCount)
+        assertEquals(12, lastRead.commentCount)
         assertEquals(listOf(laterReply), state.comments.filterIndexed { index, _ -> state.matchesFloor(index, 12) })
         assertEquals(listOf(1, 1, 1, 1, 2), state.commentPages)
         assertEquals(state.comments.size, state.comments.indices.map(state::commentKey).toSet().size)
@@ -318,6 +335,46 @@ class PostDetailViewModelTest {
         assertEquals(2, state.totalPages)
         assertEquals(12, state.replyCount)
         assertEquals(30, state.readerLastFloor())
+        assertEquals(20, database.readMarkDao().find(42)?.lastSeenCommentCount)
+    }
+
+    @Test
+    fun `author scan stays in progress until the last replies reach the reader`() = runTest(dispatcher) {
+        givenAuthorReplies()
+        val publish = CompletableDeferred<Unit>()
+        val held = withScreenFilter { snapshot ->
+            if (snapshot?.lastLoadedPage == 3) publish.await()
+            true
+        }
+        val vm = PostDetailViewModel(42, held, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        assertEquals(1..3, repository.cachedPages(42))
+        assertTrue(vm.uiState.value.isScanningAuthor)
+        publish.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertFalse(vm.uiState.value.isScanningAuthor)
+    }
+
+    @Test
+    fun `refreshing the author filter discovers a new page beyond the cached window`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, totalPages = 1) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        givenAuthorReplies()
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1, 1, 2, 3), remote.detailRequests.map { it.second })
+        assertEquals(3, vm.uiState.value.authorScanChecked)
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertEquals(3, vm.uiState.value.commentSourcePages.last())
     }
 
     @Test
@@ -427,6 +484,18 @@ class PostDetailViewModelTest {
         assertEquals(10, vm.uiState.value.comments.size)
     }
 
+    // Hold or coalesce emissions on the screen observer without delaying independent Room reads.
+    private fun withScreenFilter(publish: suspend (ThreadSnapshot?) -> Boolean) = object : PostRepository by repository {
+        private var observing = false
+
+        override fun thread(postId: Long): Flow<ThreadSnapshot?> {
+            val snapshots = repository.thread(postId)
+            if (observing) return snapshots
+            observing = true
+            return snapshots.filter(publish)
+        }
+    }
+
     private fun viewModel(
         postId: Long = 42,
         initialFloor: String? = null,
@@ -449,6 +518,7 @@ class PostDetailViewModelTest {
         profiles = profiles,
         clock = clock,
         settings = settings,
+        dispatchers = dispatchers,
     )
 
     /**
@@ -792,6 +862,26 @@ class PostDetailViewModelTest {
         }
 
     @Test
+    fun `a jump still lands when Room coalesces the refreshed reply with a reaction`() = runTest(dispatcher) {
+        remote.detailResult = { _, _ -> detailWithFloors(1) }
+        val refreshed = detailWithFloors(2)
+        val coalesced = withScreenFilter { it?.comments != refreshed.comments }
+        val vm = PostDetailViewModel(42, coalesced, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> refreshed }
+        vm.showPublishedReply(2)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingScroll)
+        assertEquals("#1", vm.uiState.value.comments.last().floor)
+
+        database.postDetailDao().updateReactions(42, refreshed.comments.last().commentId!!) { PostReactions(likeCount = 1) }
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.comments.last().reactions?.likeCount)
+        assertEquals(PendingScroll(1, "#2"), vm.uiState.value.pendingScroll)
+    }
+
+    @Test
     fun `a notification refetches a fresh cached page when its new reply is missing`() = runTest(dispatcher) {
         remote.detailResult = { _, _ -> detailWithFloors(1) }
         repository.refreshThread(postId = 42, page = 1)
@@ -860,6 +950,24 @@ class PostDetailViewModelTest {
         assertEquals(listOf("#1"), vm.uiState.value.comments.map { it.floor })
         assertEquals(SiteError.Network, vm.uiState.value.error)
         assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun `replies seen on a thread refresh are not new when the feed catches up`() = runTest(dispatcher) {
+        givenListedPost(postId = 42, commentCount = 5)
+        remote.detailResult = { _, _ -> detailWithFloors(5) }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> detailWithFloors(8) }
+        vm.refresh()
+        advanceUntilIdle()
+
+        givenListedPost(postId = 42, commentCount = 8)
+        assertNull(repository.seenRepliesIfUnread(42))
+        assertEquals(8, database.readMarkDao().find(42)?.commentCount)
+        givenListedPost(postId = 42, commentCount = 9)
+        assertEquals(8, repository.seenRepliesIfUnread(42))
     }
 
     /**
@@ -1010,14 +1118,20 @@ class PostDetailViewModelTest {
     @Test
     fun `removing session data clears a still alive detail entry`() =
         runTest(dispatcher) {
+            val source = javaClass.classLoader!!.getResourceAsStream("fixtures/reports/ip-quality.txt")!!.bufferedReader().use { it.readText() }
+            val block = RichNode.CodeBlock(source, "ansi")
+            val body = FakePostRemoteDataSource.content("report").copy(nodes = listOf(RichNode.Fold("IP", listOf(block))))
+            remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, body) }
             repository.refreshThread(postId = 42, page = 1)
             val vm = viewModel()
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.body)
+            assertEquals("86.53.*.*", vm.uiState.value.reports.getValue(block).single().report.target)
 
             repository.clearSessionData()
             advanceUntilIdle()
 
+            assertTrue(vm.uiState.value.reports.isEmpty())
             assertNull(vm.uiState.value.body)
             assertTrue(vm.uiState.value.comments.isEmpty())
             assertEquals(1, vm.uiState.value.lastLoadedPage)
@@ -1534,7 +1648,7 @@ class PostDetailViewModelTest {
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val reactions = GatedReactionRepository(repository, gate)
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1559,7 +1673,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "鸡腿不足"),
                 )
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1580,7 +1694,7 @@ class PostDetailViewModelTest {
     fun `toggling does nothing while the collection state is unknown`() =
         runTest(dispatcher) {
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
             assertNull(vm.uiState.value.collected)
 
@@ -1597,7 +1711,7 @@ class PostDetailViewModelTest {
                 FakePostRemoteDataSource.detail(postId, page, collected = true, collectionCount = 7)
             }
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1615,7 +1729,7 @@ class PostDetailViewModelTest {
             }
             val gate = CompletableDeferred<Unit>()
             val collecting = CollectingRepository(repository, gate = gate)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1642,7 +1756,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "收藏夹已满"),
                 )
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()

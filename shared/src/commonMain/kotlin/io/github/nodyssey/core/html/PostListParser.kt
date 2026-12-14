@@ -10,7 +10,8 @@ object PostListParser {
 
     fun parse(html: String, page: Int): PostListPage {
         val document = SiteHtml.parse(html)
-        val posts = document.select(Selectors.LIST_ITEM).mapNotNull(::parseItem)
+        val css = PageSelectors()
+        val posts = document.select(Selectors.LIST_ITEM).mapNotNull { parseItem(it, css) }
         return PostListPage(
             posts = posts,
             page = page,
@@ -29,35 +30,35 @@ object PostListParser {
         )
     }
 
-    private fun parseItem(item: Element): PostSummary? {
-        val titleLink = item.selectFirst(Selectors.LIST_TITLE_LINK) ?: return null
+    private fun parseItem(item: Element, css: PageSelectors): PostSummary? {
+        val titleLink = item.selectFirst(css[Selectors.LIST_TITLE_LINK]) ?: return null
         val route = NodeSeekSite.parsePostRoute(titleLink.attr("href")) ?: return null
 
-        val authorLink = item.selectFirst(Selectors.LIST_AUTHOR)
-        val categoryLink = item.selectFirst(Selectors.LIST_CATEGORY)
-        val lastActive = item.selectFirst(Selectors.LIST_LAST_ACTIVE)
-        val lockIcon = item.selectFirst(Selectors.LIST_LOCKED)
+        val authorLink = item.selectFirst(css[Selectors.LIST_AUTHOR])
+        val categoryLink = item.selectFirst(css[Selectors.LIST_CATEGORY])
+        val lastActive = item.selectFirst(css[Selectors.LIST_LAST_ACTIVE])
+        val lockIcon = item.selectFirst(css[Selectors.LIST_LOCKED])
 
         return PostSummary(
             postId = route.postId,
             title = titleLink.text().trim(),
             authorName = authorLink?.text()?.trim().orEmpty(),
             authorUid = NodeSeekSite.parseUid(authorLink?.attr("href")),
-            avatarUrl = NodeSeekSite.absoluteUrl(item.selectFirst(Selectors.LIST_AVATAR)?.attr("src")),
+            avatarUrl = NodeSeekSite.absoluteUrl(item.selectFirst(css[Selectors.LIST_AVATAR])?.attr("src")),
             categoryTitle = categoryLink?.text()?.trim()?.ifBlank { null },
             categorySlug = categoryLink?.attr("href")?.substringAfterLast('/')?.ifBlank { null },
-            viewCount = item.selectFirst(Selectors.LIST_VIEWS)?.text()?.toCountOrNull(),
-            commentCount = item.selectFirst(Selectors.LIST_COMMENTS)?.text()?.toCountOrNull(),
+            viewCount = item.selectFirst(css[Selectors.LIST_VIEWS])?.text()?.toCountOrNull(),
+            commentCount = item.selectFirst(css[Selectors.LIST_COMMENTS])?.text()?.toCountOrNull(),
             lastActiveText = lastActive?.text()?.trim()?.ifBlank { null },
             lastActiveTitle = lastActive?.attr("title")?.ifBlank { null },
-            lastCommenterName = item.selectFirst(Selectors.LIST_LAST_COMMENTER)?.text()?.trim()?.ifBlank { null },
-            isPinned = item.selectFirst(Selectors.LIST_PINNED) != null,
-            isAwarded = item.selectFirst(Selectors.LIST_AWARDED) != null,
+            lastCommenterName = item.selectFirst(css[Selectors.LIST_LAST_COMMENTER])?.text()?.trim()?.ifBlank { null },
+            isPinned = item.selectFirst(css[Selectors.LIST_PINNED]) != null,
+            isAwarded = item.selectFirst(css[Selectors.LIST_AWARDED]) != null,
             // The site ships the row and hides it in CSS (`.blocked-post{display:none}`), so the
             // class is the only thing that says "this account blocked the author".
             isBlocked = item.hasClass(Selectors.BLOCKED_POST_CLASS),
             // 公告行的红框「只读」与锁图标语义相同；只有真实锁图标携带等级。
-            isLocked = lockIcon != null || item.selectFirst(Selectors.LIST_READ_ONLY) != null,
+            isLocked = lockIcon != null || item.selectFirst(css[Selectors.LIST_READ_ONLY]) != null,
             lockLevel = lockIcon?.let(::parseLockLevel),
         )
     }

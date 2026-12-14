@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "node-hk": {
+      "uuid": "node-hk",
+      "name": "Hong Kong GIA",
+      "cpu_name": "AMD EPYC 7763",
+      "virtualization": "kvm",
+      "arch": "amd64",
+      "cpu_cores": 4,
+      "os": "Debian GNU/Linux 12",
+      "region": "HK",
+      "public_remark": "BGP + CN2",
+      "mem_total": 4294967296,
+      "swap_total": 1073741824,
+      "disk_total": 42949672960,
+      "weight": 1,
+      "price": 9.9,
+      "billing_cycle": 30,
+      "currency": "$",
+      "expired_at": "2027-01-15T00:00:00Z",
+      "group": "Asia",
+      "tags": "BGP;LowLatency",
+      "bandwidth": "1 Gbps",
+      "hidden": false,
+      "traffic_limit": 1073741824000,
+      "traffic_limit_type": "sum",
+      "effective_traffic_limit": 2147483648000,
+      "effective_traffic_type": "max",
+      "traffic_reset_day": 15
+    },
+    "node-hidden": {
+      "name": "Internal Relay",
+      "region": "SG",
+      "weight": 2,
+      "hidden": true,
+      "bandwidth": "500 Mbps",
+      "traffic_reset_day": 0
+    }
+  }
+}

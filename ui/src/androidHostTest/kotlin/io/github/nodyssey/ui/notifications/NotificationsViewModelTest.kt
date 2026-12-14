@@ -1,5 +1,9 @@
 package io.github.nodyssey.ui.notifications
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.net.JsonApi
 import io.github.nodyssey.data.MessageConversation
@@ -16,11 +20,14 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -220,6 +227,595 @@ class NotificationsViewModelTest {
         assertFalse(viewModel.uiState.value.hasUnread)
     }
 
+    /**
+     * Regression for needing two visits to clear a private-message red badge: switching from the
+     * default 互动 tab to 私信 starts a refresh whose pre-read response used to overwrite the row
+     * and counts after the user had already opened the conversation, and the 30s throttle then kept
+     * that stale badge on screen when backing out.
+     */
+    @Test
+    fun `opening a conversation while tab-switch refresh is in flight keeps the red badge cleared`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, messages = messages)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            val countsGate = CompletableDeferred<Unit>()
+            val listGate = CompletableDeferred<Unit>()
+            api.countsGate = countsGate
+            messages.conversationsGate = listGate
+
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            runCurrent()
+
+            // Reader taps the already-rendered unread conversation before the tab-switch refresh returns.
+            viewModel.markConversationOpened(7L)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            // The pre-read refresh lands afterwards with the old unread snapshot.
+            countsGate.complete(Unit)
+            listGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertFalse(viewModel.uiState.value.hasUnread)
+        }
+
+    @Test
+    fun `confirming a conversation read from outside the list clears its row badge immediately`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = FakeMessages(unreadCount = 1, latestMessageId = 100L),
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Simulates opening the thread via deep link or user space without tapping the list row.
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `a newer message in a previously read conversation raises its unread badge again`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // A newer message arrives from the same peer.
+            messages.latestMessageId = 101L
+            messages.updatedAtMillis = 1_785_000_060_000L
+            api.counts = """{"message":1}"""
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `an in-flight refresh cannot revert an interaction row just marked opened`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val viewModel = viewModel(api)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+
+            val listGate = CompletableDeferred<Unit>()
+            api.interactionsGate = listGate
+            viewModel.refresh()
+            runCurrent()
+
+            api.counts = """{"atMe":0}"""
+            viewModel.markOpened("42")
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+
+            listGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+        }
+
+    @Test
+    fun `switching directly to another account clears the previous account's message read marks`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            // Account A reads conversation 7 (e.g. 系统通知) up to message id 100.
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Direct switch to Account B without an intermediate signed-out emission: Account B's
+            // own unread conversation 7 with id <= 100 must NOT be suppressed by Account A's mark.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+
+            // Same guarantee when a new ViewModel is constructed over the shared repository after a
+            // direct switch to Account C (the AccountBoundary / NativeShell path).
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-c")
+            session.sync()
+            val recreated =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertEquals(1, recreated.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `a failed count refresh after markAllRead succeeds does not restore old red badges`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":2,"message":3}""")
+            val viewModel = viewModel(api, messages = FakeMessages(unreadCount = 1, latestMessageId = 100L))
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // messages.markAllRead() succeeds, but the follow-up unread-count GET fails.
+            api.countsError = SiteException(SiteError.Network)
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+            assertFalse(viewModel.uiState.value.hasUnread)
+
+            // Same guarantee for 互动 全部已读: post succeeds, trailing unread-count GET fails.
+            api.countsError = null
+            viewModel.selectTab(NotificationTab.INTERACTIONS)
+            advanceUntilIdle()
+            api.countsError = SiteException(SiteError.Network)
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.interactions)
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+            assertFalse(viewModel.uiState.value.hasUnread)
+        }
+
+    @Test
+    fun `renewing cf_clearance for the same account preserves conversation read marks`() =
+        runTest(dispatcher) {
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v1")
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+
+            viewModel.markConversationOpened(7L)
+            repository.confirmConversationRead(uid = 7L, lastMessageId = 100L, lastTimestampMillis = 1_785_000_000_000L)
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Renewing cf_clearance changes fingerprint and generation, but the signed-in account
+            // is unchanged so its confirmed read watermark must survive.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=v2")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Switching to a different account afterwards must still clear the previous account's mark.
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `a second failed markAllRead on messages does not undo the first confirmed markAllRead`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // First mark-all succeeds and clears the loaded snapshot.
+            api.counts = """{"message":0}"""
+            viewModel.markAllRead()
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // A later count poll reports a new unread message while the conversation list fails to
+            // reload; the second mark-all fails, and the follow-up refresh also fails.
+            messages.fails = true
+            api.counts = """{"message":1}"""
+            repository.refreshCounts()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            messages.markAllError = SiteException(SiteError.Network)
+            viewModel.markAllRead()
+            advanceUntilIdle()
+
+            // The conversation row from before the first confirmed mark-all must remain read.
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `cancelling an in-flight markAllRead releases suppression so a same-account refresh restores badges`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val store = ViewModelStore()
+            val first =
+                ViewModelProvider.create(
+                    store,
+                    viewModelFactory {
+                        initializer {
+                            NotificationsViewModel(
+                                repository = repository,
+                                messages = messages,
+                                search = NoSearch,
+                                session = session,
+                                clock = AppClock { 1_785_000_000_000L },
+                            )
+                        }
+                    },
+                )[NotificationsViewModel::class]
+            advanceUntilIdle()
+            first.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, first.uiState.value.counts.messages)
+            assertEquals(1, first.uiState.value.conversations.single().unreadCount)
+
+            // Pause markAllRead in flight, then cancel the ViewModel scope before it settles.
+            messages.markAllGate = CompletableDeferred()
+            first.markAllRead()
+            runCurrent()
+            assertEquals(0, repository.counts.value.messages)
+            assertEquals(0, first.uiState.value.conversations.single().unreadCount)
+
+            store.clear()
+            runCurrent()
+            assertEquals(1, repository.counts.value.messages)
+
+            // Recreating the screen for the same account must recover both counts and row badges.
+            messages.markAllGate = null
+            val recreated =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = session,
+                    clock = AppClock { 1_785_000_000_000L },
+                )
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertTrue(recreated.uiState.value.hasUnread)
+
+            // Same guarantee if messages.markAllRead() itself throws CancellationException while the
+            // ViewModel remains alive.
+            recreated.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            messages.markAllError = CancellationException("aborted")
+            recreated.markAllRead()
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+            assertTrue(recreated.uiState.value.hasUnread)
+
+            messages.markAllError = null
+            recreated.refresh()
+            advanceUntilIdle()
+            assertEquals(1, recreated.uiState.value.counts.messages)
+            assertEquals(1, recreated.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `a new message arriving as markAllRead confirms surfaces both the total badge and the row red dot`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            var now = 1_785_000_000_000L
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { now },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(100L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Pause markAllRead on the wire: a brand-new message (101) arrives right after the
+            // server clears 100, and a stale pre-confirm refresh also starts before markAllRead acks.
+            val markAllGate = CompletableDeferred<Unit>()
+            messages.markAllGate = markAllGate
+            viewModel.markAllRead()
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            val staleRefreshGate = CompletableDeferred<Unit>()
+            messages.conversationsGate = staleRefreshGate
+            viewModel.refresh()
+            runCurrent()
+
+            // Server now holds the new message (101) after markAllRead succeeded.
+            messages.conversationsGate = null
+            messages.latestMessageId = 101L
+            messages.updatedAtMillis = now + 60_000L
+            api.counts = """{"message":1}"""
+            markAllGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            // Even if the older pre-confirm refresh finishes afterwards, it must not revert the
+            // conversation snapshot back under allMessagesReadVersion and hide the new red dot.
+            staleRefreshGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Clean second mark-all (counts drops to 0), then a later background count poll reports
+            // message 102 within the 30s throttle while the auto-reload transiently fails:
+            // returning via refreshIfStale must retry and reload rows without waiting 30s.
+            messages.markAllGate = null
+            api.counts = """{"message":0}"""
+            viewModel.markAllRead()
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            now += 5_000L
+            messages.latestMessageId = 102L
+            messages.updatedAtMillis = now
+            messages.fails = true
+            api.counts = """{"message":1}"""
+            repository.refreshCounts()
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            messages.fails = false
+            viewModel.refreshIfStale()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(102L, viewModel.uiState.value.conversations.single().latestMessageId)
+            assertEquals(1, viewModel.uiState.value.conversations.single().unreadCount)
+        }
+
+    @Test
+    fun `overlapping markAllRead and another conversation read still surfaces a new conversation's red dot`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val repository = NotificationRepository(api)
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val now = 1_785_000_000_000L
+            val viewModel =
+                NotificationsViewModel(
+                    repository = repository,
+                    messages = messages,
+                    search = NoSearch,
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    clock = AppClock { now },
+                )
+            advanceUntilIdle()
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+
+            // Start markAllRead; while it is in flight, two new messages arrive (conv 8 & conv 9)
+            // and conv 8 starts its own single-conversation markRead.
+            val markAllGate = CompletableDeferred<Unit>()
+            messages.markAllGate = markAllGate
+            viewModel.markAllRead()
+            runCurrent()
+
+            val conv8Claim =
+                requireNotNull(
+                    repository.beginConversationMarkRead(
+                        uid = 8L,
+                        messageIds = listOf(200L),
+                        lastMessageId = 200L,
+                        lastTimestampMillis = now + 10_000L,
+                    ),
+                )
+
+            // markAllRead confirms while conv 8's single read is still in flight: the immediate
+            // refreshCounts() after confirmMarkAllMessagesRead() is blocked by conv 8's in-flight
+            // read and stays 0.
+            api.counts = """{"message":2}"""
+            markAllGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(0, viewModel.uiState.value.conversations.single().unreadCount)
+
+            // Conv 8 finishes its single read and refreshes counts -> server answers 1 (conv 9).
+            // The ViewModel must automatically reload conversations so conv 9 shows its red dot.
+            messages.customConversations =
+                listOf(
+                    MessageConversation(
+                        uid = 9L,
+                        userName = "peer9",
+                        avatarUrl = null,
+                        snippet = contentPreview("新消息"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 20_000L,
+                        updatedAtText = null,
+                        unreadCount = 1,
+                        isSystem = false,
+                        latestMessageId = 201L,
+                    ),
+                    MessageConversation(
+                        uid = 8L,
+                        userName = "peer8",
+                        avatarUrl = null,
+                        snippet = contentPreview("已读"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 10_000L,
+                        updatedAtText = null,
+                        unreadCount = 0,
+                        isSystem = false,
+                        latestMessageId = 200L,
+                    ),
+                    MessageConversation(
+                        uid = 7L,
+                        userName = "nssk",
+                        avatarUrl = null,
+                        snippet = contentPreview("在的"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now,
+                        updatedAtText = null,
+                        unreadCount = 0,
+                        isSystem = false,
+                        latestMessageId = 100L,
+                    ),
+                )
+            api.counts = """{"message":1}"""
+            repository.confirmConversationRead(
+                uid = 8L,
+                lastMessageId = 200L,
+                lastTimestampMillis = now + 10_000L,
+                callId = conv8Claim.callId,
+            )
+            repository.refreshCounts()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            val rows = viewModel.uiState.value.conversations.associateBy { it.uid }
+            assertEquals(1, rows.getValue(9L).unreadCount)
+            assertEquals(0, rows.getValue(8L).unreadCount)
+            assertEquals(0, rows.getValue(7L).unreadCount)
+            assertTrue(viewModel.uiState.value.hasUnread)
+
+            // Also verify the failure path: a second markAllRead overlaps with conv 10's single
+            // read, which fails after markAllRead confirms -> conv 10's red dot must appear once
+            // its failure releases refreshCounts().
+            val secondGate = CompletableDeferred<Unit>()
+            messages.markAllGate = secondGate
+            viewModel.markAllRead()
+            runCurrent()
+            val conv10Claim =
+                requireNotNull(
+                    repository.beginConversationMarkRead(
+                        uid = 10L,
+                        messageIds = listOf(300L),
+                        lastMessageId = 300L,
+                        lastTimestampMillis = now + 30_000L,
+                    ),
+                )
+            secondGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            messages.customConversations =
+                listOf(
+                    MessageConversation(
+                        uid = 10L,
+                        userName = "peer10",
+                        avatarUrl = null,
+                        snippet = contentPreview("未读"),
+                        isSnippetMine = false,
+                        updatedAtMillis = now + 30_000L,
+                        updatedAtText = null,
+                        unreadCount = 1,
+                        isSystem = false,
+                        latestMessageId = 300L,
+                    ),
+                )
+            api.counts = """{"message":1}"""
+            repository.failConversationRead(uid = 10L, callId = conv10Claim.callId)
+            repository.refreshCounts()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            assertEquals(1, viewModel.uiState.value.conversations.single { it.uid == 10L }.unreadCount)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
@@ -239,9 +835,21 @@ class NotificationsViewModelTest {
 }
 
 /** A conversation list that answers, or refuses to. */
-private class FakeMessages(private val fails: Boolean = false, private val unreadCount: Int = 0) : MessageRepository by NoMessages {
+private class FakeMessages(
+    var fails: Boolean = false,
+    private val unreadCount: Int = 0,
+    var latestMessageId: Long? = null,
+    var updatedAtMillis: Long = 1_785_000_000_000L,
+) : MessageRepository by NoMessages {
+    var conversationsGate: CompletableDeferred<Unit>? = null
+    var markAllGate: CompletableDeferred<Unit>? = null
+    var markAllError: Throwable? = null
+    var customConversations: List<MessageConversation>? = null
+
     override suspend fun conversations(): List<MessageConversation> {
+        conversationsGate?.await()
         if (fails) throw SiteException(SiteError.Network)
+        customConversations?.let { return it }
         return listOf(
             MessageConversation(
                 uid = 7,
@@ -249,12 +857,18 @@ private class FakeMessages(private val fails: Boolean = false, private val unrea
                 avatarUrl = null,
                 snippet = contentPreview("在的"),
                 isSnippetMine = false,
-                updatedAtMillis = 1_785_000_000_000L,
+                updatedAtMillis = updatedAtMillis,
                 updatedAtText = null,
                 unreadCount = unreadCount,
                 isSystem = false,
+                latestMessageId = latestMessageId,
             ),
         )
+    }
+
+    override suspend fun markAllRead() {
+        markAllGate?.await()
+        markAllError?.let { throw it }
     }
 }
 
@@ -292,18 +906,30 @@ private class FakeApi(
     private val replies: String = """{"replyList":[]}""",
 ) : JsonApi {
     var mentionUnread = true
+    var countsGate: CompletableDeferred<Unit>? = null
+    var countsError: Throwable? = null
+    var interactionsGate: CompletableDeferred<Unit>? = null
     val postedPaths = mutableListOf<String>()
     val postedBodies = mutableListOf<String>()
 
     override suspend fun getJson(path: String, referer: String): String =
         when {
-            path.startsWith("/api/notification/unread-count") -> counts
+            path.startsWith("/api/notification/unread-count") -> {
+                countsGate?.await()
+                countsError?.let { throw it }
+                counts
+            }
 
-            path.startsWith("/api/notification/reply-to-me") -> replies
+            path.startsWith("/api/notification/reply-to-me") -> {
+                interactionsGate?.await()
+                replies
+            }
 
-            else ->
+            else -> {
+                interactionsGate?.await()
                 """{"atList":[{"id":1,"comment_id":42,"post_id":703863,"member_id":12,"username":"nssk",
                    "post_title":"求教如何改用户名","viewed":${if (mentionUnread) 0 else 1}}]}"""
+            }
         }
 
     override suspend fun postJson(path: String, body: String, referer: String): String {
