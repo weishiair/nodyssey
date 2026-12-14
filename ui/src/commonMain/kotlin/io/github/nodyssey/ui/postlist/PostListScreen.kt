@@ -39,11 +39,11 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -207,9 +207,9 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
 import io.github.plaza.designsys.theme.Spacing
-import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardBorderStroke
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.cardOutline
+import io.github.plaza.designsys.theme.cardOutlineStroke
+import io.github.plaza.designsys.theme.controlShadow
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.delay
@@ -1364,11 +1364,11 @@ private fun AccountButton(
             Box(
                 modifier = Modifier
                     .size(AccountAvatarSize)
-                    .cardShadow(AccountAvatarShape, LocalPlazaLayers.current.shadows)
+                    .controlShadow(AccountAvatarShape, LocalPlazaLayers.current.shadows)
                     .clip(AccountAvatarShape)
                     .background(LocalPlazaLayers.current.raised)
-                    // The search pill's outline, for the same reason: on 墨水屏 it is the only edge.
-                    .cardBorder(LocalPlazaLayers.current, AccountAvatarShape),
+                    // The search pill's outline: 1dp on 墨水屏, 0.5dp hairline on pure-white light.
+                    .cardOutline(LocalPlazaLayers.current, AccountAvatarShape),
                 contentAlignment = Alignment.Center,
             ) {
                 PlazaIcon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(HeaderIconSize))
@@ -1402,34 +1402,40 @@ private fun SearchPill(
 ) {
     val layers = LocalPlazaLayers.current
     val shape = MaterialTheme.shapes.medium
-    Surface(
-        onClick = onClick,
-        shape = shape,
-        color = layers.raised,
-        border = layers.cardBorderStroke,
+    Box(
         modifier = modifier
             .height(HeaderControlHeight)
-            .cardShadow(shape, layers.shadows),
+            .controlShadow(shape, layers.shadows),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        // Keep the shadow on the 40dp visual box: clickable Surface wraps its modifier in
+        // minimumInteractiveComponentSize (48dp), which would cast the shadow 4dp past the pill.
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = layers.raised,
+            border = layers.cardOutlineStroke,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            PlazaIcon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(HeaderIconSize),
-            )
-            Text(
-                text = stringResource(Res.string.home_search_hint),
-                // The hint is chrome, sized with the pill rather than with the reading size.
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = Spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                PlazaIcon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(HeaderIconSize),
+                )
+                Text(
+                    text = stringResource(Res.string.home_search_hint),
+                    // The hint is chrome, sized with the pill rather than with the reading size.
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -1467,17 +1473,20 @@ private fun SortButton(
         ),
         modifier = Modifier.size(HeaderControlHeight),
     ) {
-        Box {
-            FilledIconButton(
+        Box(
+            modifier = Modifier
+                .size(HeaderControlHeight)
+                .controlShadow(shape, layers.shadows),
+        ) {
+            // OutlinedIconButton draws its border on the 40dp Surface rather than the 48dp touch
+            // target, matching SearchPill beside it.
+            OutlinedIconButton(
                 onClick = { menuOpen = true },
                 shape = shape,
-                modifier = Modifier
-                    .size(HeaderControlHeight)
-                    .cardShadow(shape, layers.shadows)
-                    // As the search pill beside it: on 墨水屏 the raised tone is the page's paper.
-                    .cardBorder(layers, shape),
+                border = layers.cardOutlineStroke,
+                modifier = Modifier.fillMaxSize(),
                 colors =
-                IconButtonDefaults.filledIconButtonColors(
+                IconButtonDefaults.outlinedIconButtonColors(
                     containerColor = layers.raised,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
