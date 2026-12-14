@@ -35,7 +35,7 @@ import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.controlShadow
 import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.nativeGlassAvailable
 import kotlin.math.roundToInt
@@ -130,7 +130,7 @@ internal fun AdaptiveSegmentedTabRowContent(
                         placeable.placeRelative(x = x, y = 0)
                     }
                 }
-                .cardShadow(thumbShape, layers.shadows)
+                .controlShadow(thumbShape, layers.shadows)
                 .background(thumbColor, thumbShape)
                 .cardBorder(layers, thumbShape),
         )

@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
-import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
 import io.github.plaza.designsys.theme.cardShadow
 
 /**
@@ -72,7 +72,7 @@ fun LayerCard(
                 else -> layers.card
             },
         )
-    val border = layers.cardBorderStroke
+    val border = layers.cardOutlineStroke
     val shadowed = modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(

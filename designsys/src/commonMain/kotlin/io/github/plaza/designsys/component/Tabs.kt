@@ -33,7 +33,7 @@ import androidx.compose.ui.zIndex
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.controlShadow
 
 /**
  * One tab's label and, optionally, the count badge beside it — already formatted, so a caller that
@@ -128,7 +128,7 @@ fun PillTabRow(
                     .zIndex(-1f)
                     .fillMaxHeight()
                     .padding(horizontal = PillThumbInset, vertical = PillTrackInset + PillThumbInset)
-                    .cardShadow(thumbShape, layers.shadows)
+                    .controlShadow(thumbShape, layers.shadows)
                     .background(layers.raised, thumbShape)
                     .cardBorder(layers, thumbShape),
             )
