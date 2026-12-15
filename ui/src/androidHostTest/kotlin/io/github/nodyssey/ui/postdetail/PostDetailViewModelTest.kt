@@ -2420,6 +2420,51 @@ class PostDetailViewModelTest {
             assertEquals(listOf(30), tracked.all().map { it.lastKnownCount })
         }
 
+    @Test
+    fun `refreshing the thread clears stale peeked floors and re-peeking a page drops deleted floors`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+            val floor12 = FakePostRemoteDataSource.content("十二楼保留").copy(
+                commentId = 12,
+                floor = "#12",
+                authorName = "u12",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 保留")))),
+            )
+            val floor13 = FakePostRemoteDataSource.content("十三楼稍后被删").copy(
+                commentId = 13,
+                floor = "#13",
+                authorName = "u13",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 将删")))),
+            )
+            var page2Comments = listOf(floor12, floor13)
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1) else page2Comments,
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            assertEquals(listOf(12, 13), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+
+            // Server deletes #13 from page 2; refreshing the thread invalidates stale peeked floors.
+            page2Comments = listOf(floor12)
+            vm.closeConversation()
+            vm.refresh()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.peekedFloors.isEmpty())
+            assertTrue(vm.uiState.value.scannedConversationPages.isEmpty())
+
+            // Re-scanning page 2 populates only the surviving #12 without reviving deleted #13.
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+        }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

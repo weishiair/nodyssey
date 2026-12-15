@@ -1065,6 +1065,8 @@ class PostDetailViewModel(
         page: Int,
     ): Map<Int, PeekedFloor> {
         val updated = LinkedHashMap(existing)
+        // Re-peeking the same page replaces its earlier snapshot so deleted floors do not linger.
+        updated.values.removeAll { it.page == page }
         detail.comments.forEach { comment ->
             if (isPageOneCrossPageHot(comment, page)) return@forEach
             val floor = NodeSeekSite.parseFloorNumber(comment.floor) ?: return@forEach
@@ -1384,6 +1386,7 @@ class PostDetailViewModel(
                             isPrepending = false,
                             isRefreshing = false,
                             isRefreshingTail = false,
+                            peekedFloors = if (replacesWindow) emptyMap() else it.peekedFloors,
                             scannedConversationPages = if (replacesWindow) emptySet() else it.scannedConversationPages,
                             pendingScroll = scrollTo ?: it.pendingScroll,
                         )
