@@ -176,6 +176,11 @@ class PostDetailViewModel(
     private var conversationScanJob: Job? = null
     private var conversationScanGeneration = 0
 
+    // True once a conversation scan has extended Room past the pages the reader actually visited,
+    // preventing background/delayed Room emissions from advancing unread/tracked-thread baselines
+    // until the reader genuinely scrolls, jumps, or refreshes onto the thread's tail.
+    private var scannedBeyondUserRead = false
+
     /** Where the reader is *now*, reported by the screen as it scrolls. See [recordReadingPosition]. */
     private val readingPosition = MutableStateFlow<ReadingPosition?>(null)
 
@@ -239,6 +244,7 @@ class PostDetailViewModel(
                     authorScanJob?.cancel()
                     conversationScanGeneration++
                     conversationScanJob?.cancel()
+                    scannedBeyondUserRead = false
                     conversationRootJob?.cancel()
                     quotePeekJob?.cancel()
                     replyCountJob?.cancel()
@@ -300,11 +306,15 @@ class PostDetailViewModel(
                 // Marking read on *opening* instead looked equivalent and was not: opening an
                 // uncached post offline shows nothing but an error, and the thread still ended up
                 // dimmed in the list as though it had been read.
-                if (!sourceState.value.onlyAuthor) repository.markThreadRead(postId, prepared.loadedFloor)
+                if (!sourceState.value.onlyAuthor && !scannedBeyondUserRead) {
+                    repository.markThreadRead(postId, prepared.loadedFloor)
+                }
                 // Reading the last page is being told about every reply on it, so a followed thread
                 // must not announce those replies later. Only the last page: floor #10 on page 1 of
                 // forty says nothing about how many replies the thread has.
-                if (!sourceState.value.onlyAuthor) prepared.lastFloor?.let { trackedThreads?.advance(postId, it) }
+                if (!sourceState.value.onlyAuthor && !scannedBeyondUserRead) {
+                    prepared.lastFloor?.let { trackedThreads?.advance(postId, it) }
+                }
             }
         }
 
@@ -953,6 +963,7 @@ class PostDetailViewModel(
         conversationScanJob = viewModelScope.launch {
             runCatchingExceptCancellation {
                 val cached = repository.cachedPages(postId) ?: (sourceState.value.firstLoadedPage..sourceState.value.lastLoadedPage)
+                val lastBeforeScan = cached.last
                 var first = cached.first
                 var last = cached.last
                 var total = sourceState.value.totalPages
@@ -965,6 +976,11 @@ class PostDetailViewModel(
                     )
                 }
                 suspend fun fetch(page: Int) {
+                    if (page > lastBeforeScan) {
+                        // Flag before extendThread writes to Room so neither in-flight nor
+                        // post-scan Room emissions can advance tracked-thread / read baselines.
+                        scannedBeyondUserRead = true
+                    }
                     total = repository.extendThread(postId, page)
                     first = minOf(first, page)
                     last = maxOf(last, page)
@@ -1091,6 +1107,22 @@ class PostDetailViewModel(
     ) {
         if (sourceState.value.onlyAuthor) return
         readingPosition.value = ReadingPosition(page, floor)
+        val state = sourceState.value
+        if (scannedBeyondUserRead && page >= state.totalPages) {
+            scannedBeyondUserRead = false
+            advanceReadProgressForLoadedTail()
+        }
+    }
+
+    private fun advanceReadProgressForLoadedTail() {
+        val state = sourceState.value
+        if (state.onlyAuthor || !state.hasContent) return
+        val loadedFloor = lastFloorNumber(state.comments)
+        val lastFloor = loadedFloor.takeIf { state.lastLoadedPage >= state.totalPages && !state.hasNextPage }
+        viewModelScope.launch {
+            repository.markThreadRead(postId, loadedFloor)
+            if (lastFloor != null) trackedThreads?.advance(postId, lastFloor)
+        }
     }
 
     private fun bringIntoView(
@@ -1106,6 +1138,10 @@ class PostDetailViewModel(
         if (target > state.totalPages) return
         val scroll = PendingScroll(target, floor)
         if (target in state.firstLoadedPage..state.lastLoadedPage) {
+            if (scannedBeyondUserRead && target >= state.totalPages) {
+                scannedBeyondUserRead = false
+                advanceReadProgressForLoadedTail()
+            }
             updateState { it.copy(pendingScroll = scroll) }
             return
         }
@@ -1276,7 +1312,8 @@ class PostDetailViewModel(
                 store.untrack(postId)
                 return@launch
             }
-            val complete = state.hasContent && !state.hasNextPage && state.lastLoadedPage >= state.totalPages
+            val complete =
+                state.hasContent && !state.hasNextPage && state.lastLoadedPage >= state.totalPages && !scannedBeyondUserRead
             val known = if (complete) lastFloorNumber(state.comments) else null
             val added =
                 store.track(
@@ -1344,9 +1381,15 @@ class PostDetailViewModel(
                     } else {
                         repository.extendThread(postId, page)
                     }
-                    if (scrollTo != null) awaitPublishedThread()
+                    if (scrollTo != null || (replacesWindow && scannedBeyondUserRead)) awaitPublishedThread()
                 }.onSuccess {
                     if (page == 1) pinRefreshRequired = false
+                    if (scannedBeyondUserRead && (replacesWindow || tail || page >= sourceState.value.totalPages)) {
+                        scannedBeyondUserRead = false
+                        if (tail || page >= sourceState.value.totalPages) {
+                            advanceReadProgressForLoadedTail()
+                        }
+                    }
                     // Neither content nor the read mark is applied here: both follow from the Room
                     // observation above, so there is exactly one path by which either can happen.
                     updateState {

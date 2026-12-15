@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.postdetail
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,17 +151,38 @@ internal fun ConversationThreadSheet(
     val eink = LocalEinkMode.current
     val listState = rememberLazyListState()
 
-    // Scroll straight to a requested child floor once when opening from a specific nested preview
-    // row or when scanning re-roots the open conversation under an earlier ancestor, without
-    // yanking the reader back when later scanned pages append more children.
-    var scrolledToTarget by remember(sheet.rootFloor, sheet.highlightFloor) { mutableStateOf(false) }
-    LaunchedEffect(sheet.rootFloor, sheet.highlightFloor, children.size) {
+    // Auto-scroll to a requested child floor at most once per open sheet lifecycle, and stop
+    // auto-scrolling once the reader manually scrolls — even if scanning discovers an earlier
+    // ancestor root and updates sheet.rootFloor / sheet.highlightFloor.
+    var scrolledHighlight by remember { mutableStateOf<Int?>(null) }
+    var userHasScrolled by remember { mutableStateOf(false) }
+    val programmaticScrolling = remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                userHasScrolled = true
+            }
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress && !programmaticScrolling.value }.collect { userScrolling ->
+            if (userScrolling) {
+                userHasScrolled = true
+            }
+        }
+    }
+    LaunchedEffect(sheet.highlightFloor, children.size) {
         val target = sheet.highlightFloor ?: return@LaunchedEffect
-        if (scrolledToTarget) return@LaunchedEffect
+        if (userHasScrolled || scrolledHighlight == target) return@LaunchedEffect
         val index = children.indexOfFirst { it.floorNumber == target }
         if (index >= 0) {
-            listState.scrollToItem(index + 2)
-            scrolledToTarget = true
+            programmaticScrolling.value = true
+            try {
+                listState.scrollToItem(index + 2)
+                scrolledHighlight = target
+            } finally {
+                programmaticScrolling.value = false
+            }
         }
     }
 

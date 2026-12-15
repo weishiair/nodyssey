@@ -2353,6 +2353,50 @@ class PostDetailViewModelTest {
         assertEquals(listOf(2), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
     }
 
+    @Test
+    fun `scanning conversation pages does not advance tracked thread baseline until reader visits last page`() =
+        runTest(dispatcher) {
+            val tracked = TrackedThreadStore(database.trackedThreadDao(), clock)
+            tracked.track(42, "thread 42", commentCount = 10)
+            remote.detailResult = { postId, page ->
+                val start = (page - 1) * 10 + 1
+                val detail = FakePostRemoteDataSource.detail(postId, page, commentCount = 10, totalPages = 3)
+                detail.copy(
+                    comments = detail.comments.mapIndexed { i, c ->
+                        val floorNum = start + i
+                        c.copy(
+                            commentId = 1000L + floorNum,
+                            floor = "#$floorNum",
+                            reactions = PostReactions(upvoteCount = 1, upvoted = false),
+                        )
+                    },
+                )
+            }
+            val vm = viewModel(trackedThreads = tracked)
+            advanceUntilIdle()
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Scan all pages from inside the conversation drawer while the reader is still on page 1.
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            assertEquals(3, vm.uiState.value.lastLoadedPage)
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Closing the sheet or triggering a subsequent Room emission on page 1 must still keep
+            // the tracked baseline untouched until the reader actually reaches page 3.
+            vm.closeConversation()
+            advanceUntilIdle()
+            vm.react(1001L, ReactionAction.Upvote)
+            advanceUntilIdle()
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Once the reader scrolls onto the last page, the tracked baseline advances to #30.
+            vm.recordReadingPosition(3, "#30")
+            advanceUntilIdle()
+            assertEquals(listOf(30), tracked.all().map { it.lastKnownCount })
+        }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

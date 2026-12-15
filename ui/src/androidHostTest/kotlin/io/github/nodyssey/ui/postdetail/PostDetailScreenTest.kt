@@ -1574,6 +1574,162 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(seventhBefore.top, seventhAfter.top, 0.5f)
     }
 
+    @Test
+    @Config(shadows = [NoopMagnifier::class])
+    fun `conversation sheet keeps reading position when scan re-roots under an earlier ancestor`() {
+        fun reply(floor: Int, page: Int, targetAuthor: String, targetFloor: Int, text: String) =
+            content(text, author = "u$floor", floor = "#$floor").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef(targetAuthor, "#$targetFloor", "/post-8-$page#$targetFloor"),
+                            InlineNode.Text(" $text"),
+                        ),
+                    ),
+                ),
+            )
+
+        val ancestor = content("十一楼更早的根楼内容", author = "u11", floor = "#11")
+        val floor31 = reply(31, 4, "u11", 11, "三十一楼原本被当作临时根楼")
+        val children31 = listOf(
+            reply(32, 4, "u31", 31, "三十二楼初始高亮回复，切根后不应把读者拉回这里"),
+            reply(35, 4, "u31", 31, "三十五楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(36, 4, "u31", 31, "三十六楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(37, 4, "u31", 31, "三十七楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(38, 4, "u31", 31, "三十八楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(39, 4, "u31", 31, "三十九楼读者正在阅读的底部回复"),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 8,
+                title = "reroot stability",
+                body = null,
+                comments = listOf(floor31) + children31,
+                commentPages = List(children31.size + 1) { 4 },
+                firstLoadedPage = 4,
+                lastLoadedPage = 4,
+                totalPages = 4,
+                hasNextPage = false,
+                conversationSheet = ConversationSheetState(rootFloor = 31, highlightFloor = 32),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-8-4",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Reader manually scrolls down to #39.
+        val sheetListIndex = composeRule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().lastIndex
+        repeat(4) {
+            composeRule.onAllNodes(hasScrollToIndexAction())[sheetListIndex].performTouchInput {
+                swipeUp(startY = bottom * 0.85f, endY = top + 40f)
+            }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("三十九楼读者正在阅读的底部回复", substring = true).assertIsDisplayed()
+
+        // Scanning earlier pages brings in #11 and re-roots the open conversation from #31 -> #11
+        // while keeping highlightFloor = 32; reader must stay at #39 instead of snapping to #32.
+        state = state.copy(
+            comments = listOf(ancestor, floor31) + children31,
+            commentPages = listOf(2) + List(children31.size + 1) { 4 },
+            firstLoadedPage = 2,
+            conversationSheet = ConversationSheetState(rootFloor = 11, highlightFloor = 32),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("11楼的对话").assertIsDisplayed()
+        composeRule.onNodeWithText("三十九楼读者正在阅读的底部回复", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(shadows = [NoopMagnifier::class])
+    fun `conversation sheet sub-threshold downward drag snaps back without locking upward scroll`() {
+        val root = content("主楼四楼内容", author = "余承东Official", floor = "#4")
+        fun reply(floor: Int, text: String) =
+            content(text, author = "u$floor", floor = "#$floor").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef("余承东Official", "#4", "/post-42-1#4"),
+                            InlineNode.Text(" $text"),
+                        ),
+                    ),
+                ),
+            )
+
+        val replies = listOf(
+            reply(10, "十楼回复内容，用于铺开对话列表高度"),
+            reply(16, "十六楼回复内容，用于铺开对话列表高度，确保内容远超可视区域"),
+            reply(29, "二十九楼回复内容，用于铺开对话列表高度，确保内容远超可视区域"),
+            reply(31, "三十一楼回复内容，用于铺开对话列表高度，确保内容远超可视区域"),
+            reply(35, "三十五楼回复内容，用于铺开对话列表高度，确保内容远超可视区域"),
+            reply(41, "四十一楼回复内容，用于铺开对话列表高度，确保内容远超可视区域"),
+            reply(45, "四十五楼最底部的隐藏回复，回弹后仍须能上滑看到"),
+        )
+        var dismissed = false
+        val state = PostDetailUiState(
+            postId = 42,
+            title = "drag recovery",
+            body = content("正文"),
+            comments = listOf(root) + replies,
+            commentPages = List(replies.size + 1) { 1 },
+            firstLoadedPage = 1,
+            lastLoadedPage = 1,
+            totalPages = 1,
+            hasNextPage = false,
+            conversationSheet = ConversationSheetState(rootFloor = 4),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-42-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onCloseConversation = { dismissed = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialTitleTop = composeRule.onNodeWithText("4楼的对话").fetchSemanticsNode().boundsInRoot.top
+        val sheetListIndex = composeRule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().lastIndex
+        composeRule.onAllNodesWithText("四十五楼最底部的隐藏回复", substring = true).assertCountEquals(0)
+
+        // Drag gently downward from the top of the sheet list without reaching the dismiss threshold.
+        composeRule.onAllNodes(hasScrollToIndexAction())[sheetListIndex].performTouchInput {
+            swipeDown(startY = top + 60f, endY = top + 120f, durationMillis = 600)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(false, dismissed)
+        assertEquals(initialTitleTop, composeRule.onNodeWithText("4楼的对话").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+
+        // Immediately swiping upward must still scroll all the way to the bottom reply.
+        repeat(4) {
+            composeRule.onAllNodes(hasScrollToIndexAction())[sheetListIndex].performTouchInput {
+                swipeUp(startY = bottom * 0.85f, endY = top + 40f)
+            }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("四十五楼最底部的隐藏回复", substring = true).assertIsDisplayed()
+    }
+
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
     private fun jumpedState(
         floors: List<Int> = (121..130).toList(),
