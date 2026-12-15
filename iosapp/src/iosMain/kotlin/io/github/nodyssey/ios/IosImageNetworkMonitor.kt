@@ -5,6 +5,7 @@ package io.github.nodyssey.ios
 import io.github.nodyssey.data.diagnostics.NetworkTransport
 import io.github.plaza.core.net.AppleRouteNetwork
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import platform.Network.nw_interface_type_cellular
@@ -24,6 +25,8 @@ import platform.darwin.dispatch_queue_create
 internal object IosImageNetworkMonitor {
     private val directory = requireNotNull(cachesDirectory().path)
     private val network = MutableStateFlow<AppleRouteNetwork?>(null)
+    private val pathGeneration = MutableStateFlow(0L)
+    val generation = pathGeneration.asStateFlow()
     private val unmetered = MutableStateFlow<Boolean?>(null)
     private val monitor = nw_path_monitor_create()
 
@@ -41,7 +44,9 @@ internal object IosImageNetworkMonitor {
                     nw_path_uses_interface_type(path, nw_interface_type_wired) -> NetworkTransport.ETHERNET
                     else -> NetworkTransport.OTHER
                 }
-                network.value = AppleRouteNetwork(transport.name, (network.value?.generation ?: -1L) + 1, directory)
+                val next = AppleRouteNetwork(transport.name, (network.value?.generation ?: -1L) + 1, directory)
+                network.value = next
+                pathGeneration.value = next.generation
                 unmetered.value = path != null && transport != NetworkTransport.NONE && !nw_path_is_expensive(path)
             }
             nw_path_monitor_set_queue(monitor, dispatch_queue_create("io.github.nodyssey.images.network", null))

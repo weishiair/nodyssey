@@ -262,13 +262,14 @@ internal class OkHttpNetworkDiagnostics(
 
 /** Keep only Cloudflare's fixed ECH result, never the client's public IP or other trace fields. */
 internal fun echControlSummary(status: Int, body: String, routeEchBytes: Int): String {
-    val sni = if (status in 200..299) {
-        body.lineSequence().map(String::trim).singleOrNull { it.startsWith("sni=") }
-            ?.substringAfter("=")?.takeIf { it in setOf("encrypted", "plaintext", "off") }
-    } else {
-        null
-    }
+    val sni = traceSni(status, body)
     return "HTTP $status; sni=${sni ?: "unknown"}; route_ech_bytes=$routeEchBytes"
+}
+
+internal fun traceSni(status: Int, body: String): String? {
+    if (status !in 200..299) return null
+    return body.lineSequence().map(String::trim).singleOrNull { it.startsWith("sni=") }
+        ?.substringAfter("=")?.takeIf { it in setOf("encrypted", "plaintext", "off") }
 }
 
 /**
@@ -279,7 +280,7 @@ internal fun echControlSummary(status: Int, body: String, routeEchBytes: Int): S
  * therefore attached to a client built for this one probe, which is the only way the fields below can
  * be plain `var`s describing a single request.
  */
-private class ProbeRecorder(private val trace: ProbeTraceRecorder) : EventListener() {
+internal class ProbeRecorder(private val trace: ProbeTraceRecorder) : EventListener() {
     private var callStart = 0L
     private var dnsStart = 0L
     private var dnsEnd = 0L

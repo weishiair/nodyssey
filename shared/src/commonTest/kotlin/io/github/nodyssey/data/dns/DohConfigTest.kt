@@ -68,6 +68,8 @@ class DohConfigTest {
         assertEquals(listOf(west, japan.url), DohConfig().smartRouteResolvers)
         assertEquals(listOf(japan.url, west), config.smartRouteResolvers)
         assertEquals(listOf(japan), config.chain)
+        assertEquals(listOf(SmartRouteRegion.JAPAN, SmartRouteRegion.US_WEST), config.smartRouteResolvers.map(::smartRouteRegion))
+        assertNull(smartRouteRegion("${japan.url}/other"))
         val optedOut = config.copy(smartRoute = false)
         assertTrue(optedOut.smartRouteEligible)
         assertTrue(optedOut.smartRouteResolvers.isEmpty())

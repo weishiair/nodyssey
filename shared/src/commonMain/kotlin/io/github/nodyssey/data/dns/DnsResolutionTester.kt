@@ -1,31 +1,46 @@
 package io.github.nodyssey.data.dns
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.StateFlow
 
-/**
- * "测试解析" — one lookup of the forum's own hostname through whatever the app is currently resolving
- * with, so a saved server is verified by the same resolver every request will use rather than by a
- * client built specially for the test.
- *
- * The interface is here and the implementation is not, for the same reason `ProxyConnectionTester`'s
- * is not: performing a lookup means naming a resolver, and on Android that is OkHttp's `Dns`.
- */
+/** Tests a new forum connection through the saved DNS and TLS stack, not a separate resolver. */
 interface DnsResolutionTester {
     suspend fun resolve(): Result<DnsResolution>
 }
 
+/** SYSTEM is a direct choice, not evidence of a failed DoH lookup. */
+enum class DnsSource { DOH, SYSTEM_FALLBACK, SYSTEM, UNKNOWN }
+
+enum class SmartRouteRegion { JAPAN, US_WEST }
+
+/** Only a TLS verdict or the target site's own trace can establish ACCEPTED or NOT_USED. */
+enum class EchStatus { ACCEPTED, NOT_USED, REJECTED, NOT_ESTABLISHED, UNKNOWN }
+
+enum class ConnectionFailure { DNS, ECH_CONFIG, TCP, TLS, CERTIFICATE, HTTP, TIMEOUT, OTHER }
+
 /**
- * What a lookup answered.
- *
- * The addresses are shown rather than counted: someone who turned this on because a domain was being
- * hijacked can recognise the difference between the real answer and the one their network was
- * handing out, and no wording of "成功" carries that.
+ * One probe, including partial results when a later stage failed. A cached route is not a fresh
+ * DoH round trip. A missing measurement (null) differs from an observed absence (false).
  */
 data class DnsResolution(
     val host: String,
     val addresses: List<String>,
     val elapsedMillis: Long,
+    val source: DnsSource,
+    val ech: EchStatus,
+    val provider: DohProvider? = null,
+    val route: SmartRouteRegion? = null,
+    val cached: Boolean = false,
+    val echConfig: Boolean? = null,
+    val failure: ConnectionFailure? = null,
+    val httpCode: Int? = null,
+    val dnsMillis: Long? = null,
+)
+
+data class RecentConnectionCheck(
+    val config: DohConfig,
+    val networkGeneration: Long,
+    val testedAtMillis: Long,
+    val resolution: DnsResolution,
 )
 
 /**
@@ -41,11 +56,15 @@ class DohSupport(
     val settings: DohSettings,
     val tester: DnsResolutionTester,
     val capabilities: DohCapabilities,
+    val networkGeneration: StateFlow<Long>,
     /** Runtime suspension, separate from the saved preference so disconnecting restores it. */
-    val pausedForProxy: Flow<Boolean> = flowOf(false),
+    val pausedForProxy: StateFlow<Boolean>,
     /** 代为加载 and 网页兼容模式, where the platform's web view can answer the forum's reads; null hides them. */
     val webAssist: WebAssistSettings? = null,
-)
+) {
+    /** In memory only, so reopening settings can show the last check without sending a request. */
+    var recentCheck: RecentConnectionCheck? = null
+}
 
 /**
  * The parts of 加密 DNS that are not the same on both platforms.

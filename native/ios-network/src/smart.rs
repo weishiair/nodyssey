@@ -1,5 +1,7 @@
 //! A winner is an authenticated ECH connection, not just the first DNS reply or open TCP port.
-use super::{fail, handshake, tls_config, BoxError, Connector, Resolver, ResolverClient, Stream};
+use super::{
+    fail, handshake, tls_config, BoxError, Connector, Lookup, Resolver, ResolverClient, Stream,
+};
 use rustls::{client::EchStatus, pki_types::ServerName};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,7 +9,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{sync::Mutex, task::JoinSet, time::timeout};
 use tokio_rustls::TlsConnector;
@@ -42,6 +44,7 @@ struct Winner {
     ip: IpAddr,
     ech: Vec<u8>,
     selected: SystemTime,
+    resolver: Option<usize>,
 }
 
 impl Winner {
@@ -66,10 +69,11 @@ impl Winner {
             ServerName::try_from(HOST)?,
         )
         .await?;
-        if stream.tls.get_ref().1.ech_status() != EchStatus::Accepted {
-            return Err(fail("TLS", "ech_rejected"));
+        match stream.tls.get_ref().1.ech_status() {
+            EchStatus::Accepted => Ok(stream),
+            EchStatus::Rejected => Err(fail("TLS", "ech_rejected")),
+            _ => Err(fail("TLS", "handshake_failed")),
         }
-        Ok(stream)
     }
 }
 
@@ -104,6 +108,13 @@ impl Routes {
         while let Some(cached) = current.clone().filter(|entry| entry.fresh()) {
             drop(current);
             if let Ok(Ok(stream)) = timeout(Duration::from_secs(2), cached.open()).await {
+                client.observed(Lookup {
+                    resolver: cached.resolver,
+                    smart: true,
+                    cached: true,
+                    config: true,
+                    millis: None,
+                });
                 return Ok(stream);
             }
             current = self.winner.lock().await;
@@ -128,39 +139,68 @@ impl Routes {
 
     async fn race(&self, client: &Connector) -> Result<(Stream, Winner), BoxError> {
         let mut sources = JoinSet::new();
-        for resolver in [&client.resolvers[0], &self.alternate] {
+        let started = Instant::now();
+        for (index, resolver) in [&client.resolvers[0], &self.alternate]
+            .into_iter()
+            .enumerate()
+        {
             let client = client.clone();
             let resolver = resolver.clone();
-            sources.spawn(async move { client.records(&resolver, HOST, 443).await });
+            sources.spawn(async move {
+                client
+                    .records(&resolver, HOST, 443)
+                    .await
+                    .map(|r| (index, r))
+            });
         }
         let mut seen = Vec::new();
         let mut attempts = JoinSet::new();
         let mut last = fail("DNS", "no_address");
+        let mut answered = false;
         // Dropping either JoinSet cancels its remaining work. Only the winning stream reaches HTTP.
         while !sources.is_empty() || !attempts.is_empty() {
             tokio::select! {
                 Some(result) = sources.join_next(), if !sources.is_empty() => {
-                    let records = match result.map_err(|_| fail("DNS", "resolver_connection"))? {
+                    let (index, records) = match result.map_err(|_| fail("DNS", "resolver_connection"))? {
                         Ok(records) => records,
-                        Err(error) => { last = error; continue; }
+                        Err(error) => {
+                            if !answered { last = error; }
+                            continue;
+                        }
                     };
+                    answered = true;
+                    let lookup = Lookup {
+                        resolver: Some(index),
+                        smart: true,
+                        cached: false,
+                        config: records.ech.is_some(),
+                        millis: Some(started.elapsed().as_millis() as u64),
+                    };
+                    if seen.is_empty() {
+                        client.observed(lookup);
+                    }
                     let Some(ech) = records.ech else {
-                        last = fail("ECH_CONFIG", "unsupported_or_invalid");
+                        if seen.is_empty() { last = fail("ECH_CONFIG", "unsupported_or_invalid"); }
                         continue;
                     };
                     for ip in candidates(records.addrs, &ech, &mut seen, !sources.is_empty()) {
                         let winner = Winner {
-                            scope: self.scope.clone(), ip, ech: ech.clone(), selected: SystemTime::now(),
+                            scope: self.scope.clone(),
+                            ip,
+                            ech: ech.clone(),
+                            selected: SystemTime::now(),
+                            resolver: Some(index),
                         };
                         attempts.spawn(async move {
-                            let stream = winner.open().await?;
-                            Ok::<_, BoxError>((stream, winner))
+                            (winner.open().await, winner, lookup)
                         });
                     }
                 }
                 Some(result) = attempts.join_next(), if !attempts.is_empty() => {
-                    match result.map_err(|_| fail("TCP", "connection_task"))? {
-                        Ok(connection) => return Ok(connection),
+                    let (stream, winner, lookup) = result.map_err(|_| fail("TCP", "connection_task"))?;
+                    client.observed(lookup);
+                    match stream {
+                        Ok(stream) => return Ok((stream, winner)),
                         Err(error) => last = error,
                     }
                 }
@@ -216,9 +256,11 @@ mod tests {
             ip: "192.0.2.1".parse().unwrap(),
             ech: vec![1, 2, 3],
             selected: SystemTime::now(),
+            resolver: Some(1),
         };
         fs::write(&path, serde_json::to_vec(&winner).unwrap()).unwrap();
         let restored = Winner::restore(&path, &winner.scope, 0).unwrap();
+        assert_eq!(restored.resolver, Some(1));
         assert_eq!((restored.ip, restored.ech), (winner.ip, winner.ech.clone()));
         assert!(Winner::restore(&path, &winner.scope, 1).is_none());
         let cellular = Scope {
@@ -257,6 +299,7 @@ mod tests {
             ip: "192.0.2.1".parse().unwrap(),
             ech: vec![],
             selected: SystemTime::now(),
+            resolver: Some(1),
         };
         assert_eq!(
             cached.open().await.err().unwrap().to_string(),

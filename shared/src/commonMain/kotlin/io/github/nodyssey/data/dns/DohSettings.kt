@@ -27,7 +27,7 @@ import okio.IOException
  * answer, which is what this setting is usually reached for. [CLOUDFLARE] and [GOOGLE] resolve from
  * outside it, which is the only thing that helps when the *record* is what has been poisoned rather
  * than the reply; whether their endpoints are reachable at all is a property of the network the phone
- * is on, and 测试解析 is how someone finds out.
+ * is on, and 测试连接 is how someone finds out.
  */
 enum class DohProvider(
     val url: String,
@@ -100,6 +100,12 @@ fun List<DohServer>.nextCustomId(): String {
 
 private const val CUSTOM_ID_PREFIX = "custom-"
 private const val JAPAN_RESOLVER_URL = "https://resolver-jp.weishiair.de/dns-query"
+
+fun smartRouteRegion(url: String): SmartRouteRegion? = when (url) {
+    JAPAN_RESOLVER_URL -> SmartRouteRegion.JAPAN
+    DohProvider.WEISHIAIR.url -> SmartRouteRegion.US_WEST
+    else -> null
+}
 
 /**
  * 加密 DNS — how the app's own HTTP clients turn a hostname into an address.
