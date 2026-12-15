@@ -1231,6 +1231,86 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
     }
 
     @Test
+    fun `go to latest from the adjacent preceding page waits for append before consuming companion page scroll`() {
+        val page39 = (381..390).map { content("第三十九页 $it", author = "u$it", floor = "#$it") }
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 42,
+                title = "adjacent tail append",
+                body = null,
+                comments = page39,
+                commentPages = List(10) { 39 },
+                firstLoadedPage = 39,
+                lastLoadedPage = 39,
+                totalPages = 40,
+                hasNextPage = true,
+            ),
+        )
+        var scrollHandled = 0
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-42-39",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onLoadPage = { state = state.copy(isAppending = true) },
+                    onScrollHandled = {
+                        scrollHandled++
+                        state = state.copy(pendingScroll = null)
+                    },
+                    onVerify = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("点击跳楼", substring = true).performClick()
+        composeRule.onNodeWithText("到最新").performClick()
+        composeRule.waitForIdle()
+
+        val tailEarly = (391..396).map { content("末页普通 $it", author = "u$it", floor = "#$it") }
+        val floor397 = content("末页根楼397", author = "轻舟", floor = "#397")
+        val tailChildren = (398..400).map { number ->
+            val text = if (number == 400) "最新四百楼" else "末页子回复 $number"
+            content(text, author = "u$number", floor = "#$number").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef("轻舟", "#397", "/post-42-40#397"),
+                            InlineNode.Text(" $text"),
+                        ),
+                    ),
+                ),
+            )
+        }
+        // Step 1: Room publishes page 40 while the adjacent append is still in flight.
+        state = state.copy(
+            comments = page39 + tailEarly + floor397 + tailChildren,
+            commentPages = List(10) { 39 } + List(10) { 40 },
+            lastLoadedPage = 40,
+            hasNextPage = false,
+            isAppending = true,
+            pendingScroll = null,
+        )
+        composeRule.waitForIdle()
+        assertEquals(0, scrollHandled)
+
+        // Step 2: load().onSuccess clears isAppending and posts PendingScroll(40, floor = null).
+        state = state.copy(
+            isAppending = false,
+            pendingScroll = PendingScroll(page = 40, floor = null),
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("末页根楼397").assertIsDisplayed()
+        composeRule.onNodeWithText("最新四百楼").assertIsDisplayed()
+        assertEquals(1, scrollHandled)
+    }
+
+    @Test
     fun `tapping a quote ref reports the tapped floor's own page instead of the viewport top page`() {
         var peeked: Triple<InlineNode.QuoteRef, Int, String?>? = null
         val ref = InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1")

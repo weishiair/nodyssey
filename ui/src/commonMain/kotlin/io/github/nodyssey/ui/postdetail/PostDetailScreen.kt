@@ -719,6 +719,7 @@ fun PostDetailScreen(
         state.commentPages,
         state.lastLoadedPage,
         state.isLoading,
+        state.isAppending,
         state.error,
         state.body != null,
     ) {
@@ -732,7 +733,11 @@ fun PostDetailScreen(
             if (supersededByExplicitJump || state.error != null) {
                 pendingLatestPage = null
             } else {
-                if (state.lastLoadedPage < requestedLatest || state.comments.isEmpty()) return@LaunchedEffect
+                // An adjacent last-page jump (e.g. page 39 -> 40) loads via append (`isAppending = true`),
+                // so wait for the append to publish both the Room rows and its companion `PendingScroll`.
+                if (state.isAppending || state.lastLoadedPage < requestedLatest || state.comments.isEmpty()) {
+                    return@LaunchedEffect
+                }
                 val targetIndex = state.latestFloorItemIndex(readingIndex)
                 val latestFloor = readingIndex.loadedFloor
                 listState.scrollToItem(targetIndex)
