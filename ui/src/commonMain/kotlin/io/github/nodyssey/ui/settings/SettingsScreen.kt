@@ -24,6 +24,7 @@ import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -84,6 +85,11 @@ import io.github.nodyssey.ui.resources.settings_language_system
 import io.github.nodyssey.ui.resources.settings_language_zh_hans
 import io.github.nodyssey.ui.resources.settings_language_zh_hant
 import io.github.nodyssey.ui.resources.settings_licenses
+import io.github.nodyssey.ui.resources.settings_nested_replies
+import io.github.nodyssey.ui.resources.settings_nested_replies_grouped
+import io.github.nodyssey.ui.resources.settings_nested_replies_hint
+import io.github.nodyssey.ui.resources.settings_nested_replies_inline
+import io.github.nodyssey.ui.resources.settings_nested_replies_off
 import io.github.nodyssey.ui.resources.settings_network
 import io.github.nodyssey.ui.resources.settings_network_check_entry
 import io.github.nodyssey.ui.resources.settings_notify_summary_every
@@ -211,6 +217,7 @@ fun SettingsRoute(
         onSharedElementTransitionChange = viewModel::setSharedElementTransition,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
+        onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
@@ -290,6 +297,7 @@ fun SettingsScreen(
     onSharedElementTransitionChange: (Boolean) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
+    onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
@@ -455,6 +463,7 @@ fun SettingsScreen(
             ),
         )
         add(postReplyStyleChoice(settings.postReplyStyle, onPostReplyStyleChange))
+        add(nestedReplyModeChoice(settings.nestedReplyMode, onNestedReplyModeChange))
         add(
             SettingsItem.Toggle(
                 key = "reply-actions-spread",
@@ -987,6 +996,22 @@ private fun postReplyStyleChoice(selected: PostReplyStyle, onSelect: (PostReplyS
         onSelect = onSelect,
         presentation = SettingsChoicePresentation.Segmented,
         description = stringResource(Res.string.settings_post_reply_style_hint),
+    )
+
+@Composable
+private fun nestedReplyModeChoice(selected: NestedReplyMode, onSelect: (NestedReplyMode) -> Unit): SettingsItem.Choice =
+    settingsChoice(
+        key = "nested-reply-mode",
+        title = stringResource(Res.string.settings_nested_replies),
+        choices = listOf(
+            NestedReplyMode.OFF to stringResource(Res.string.settings_nested_replies_off),
+            NestedReplyMode.GROUPED to stringResource(Res.string.settings_nested_replies_grouped),
+            NestedReplyMode.INLINE to stringResource(Res.string.settings_nested_replies_inline),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+        presentation = SettingsChoicePresentation.Segmented,
+        description = stringResource(Res.string.settings_nested_replies_hint),
     )
 
 private val STICKER_SIZE_RANGE =

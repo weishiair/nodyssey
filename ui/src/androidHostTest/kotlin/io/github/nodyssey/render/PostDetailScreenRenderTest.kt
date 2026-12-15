@@ -19,14 +19,19 @@ import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.ReadingPosition
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.postdetail.CommentPinConfirmation
+import io.github.nodyssey.ui.postdetail.ConversationSheetState
+import io.github.nodyssey.ui.postdetail.PeekedFloor
 import io.github.nodyssey.ui.postdetail.PostDetailScreen
 import io.github.nodyssey.ui.postdetail.PostDetailUiState
+import io.github.nodyssey.ui.postdetail.QuotePeekState
 import io.github.nodyssey.ui.postdetail.ReplyAuthorInfo
+import io.github.nodyssey.ui.postdetail.ReturnOrigin
 import io.github.nodyssey.ui.postdetail.readingView
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.InlineStyle
@@ -63,9 +68,18 @@ class PostDetailScreenRenderTest {
         pureWhite: Boolean = false,
         softPalette: PlazaSoftPalette? = null,
         frostedGlass: Boolean = false,
+        einkMode: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
+        showNestedToggle: Boolean = false,
     ) {
-        PlazaTheme(darkTheme = darkTheme, fontScale = fontScale, pureWhite = pureWhite, softPalette = softPalette, frostedGlass = frostedGlass) {
+        PlazaTheme(
+            darkTheme = darkTheme,
+            fontScale = fontScale,
+            pureWhite = pureWhite,
+            softPalette = softPalette,
+            frostedGlass = frostedGlass,
+            einkMode = einkMode,
+        ) {
             CompositionLocalProvider(LocalDisplayDensity provides density) {
                 PostDetailScreen(
                     state = state,
@@ -76,6 +90,7 @@ class PostDetailScreenRenderTest {
                     onRetry = {},
                     onLoadMore = {},
                     onVerify = {},
+                    onToggleNestedReplies = if (showNestedToggle) ({}) else null,
                 )
             }
         }
@@ -257,6 +272,42 @@ class PostDetailScreenRenderTest {
     fun `neutral dark cards with signature links and quotes`() {
         composeRule.setContent { Screen(darkTheme = true, state = SIGNED_REPLIES, pureWhite = true) }
         composeRule.onRoot().captureRender("post-detail-neutral-dark-cards")
+    }
+
+    @Test
+    fun `nested replies inline pod in light`() {
+        composeRule.setContent { Screen(darkTheme = false, state = NESTED_REPLIES, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-light")
+    }
+
+    @Test
+    fun `nested replies inline pod in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, state = NESTED_REPLIES, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-dark")
+    }
+
+    @Test
+    fun `nested replies in e-ink`() {
+        composeRule.setContent { Screen(darkTheme = false, state = NESTED_REPLIES, einkMode = true, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-eink")
+    }
+
+    @Test
+    fun `nested replies conversation sheet in light`() {
+        val state = NESTED_REPLIES.copy(conversationSheet = ConversationSheetState(rootFloor = 1))
+        composeRule.setContent { Screen(darkTheme = false, state = state, showNestedToggle = true) }
+        composeRule.waitForIdle()
+        captureWindows("post-detail-nested-conversation-light")
+    }
+
+    @Test
+    fun `nested replies quote peek and return pill in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, state = NESTED_PEEK_STATE, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        composeRule.onRoot().captureRender("post-detail-nested-quote-peek-dark")
     }
 
     @Test
@@ -773,6 +824,168 @@ class PostDetailScreenRenderTest {
                     ),
                 )
             },
+        )
+
+        private val NESTED_FLOOR_1 = floor(
+            id = 501,
+            author = "轻舟",
+            floor = "#1",
+            createdAt = "1小时前",
+            text = listOf("同折腾党，电源那条深有体会。补充一点：机械硬盘尽量买不同批次，避免同时坏盘。"),
+            reactions = PostReactions(upvoteCount = 40, likeCount = 3),
+        )
+
+        private val NESTED_FLOOR_2 = floor(
+            id = 502,
+            author = "homelab_er",
+            floor = "#2",
+            createdAt = "56分钟前",
+            text = emptyList(),
+            isOp = true,
+            reactions = PostReactions(upvoteCount = 18),
+        ).copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-100-1#1"),
+                        InlineNode.Text(" 对，这个太重要了。我第一批四块盘是同型号同批次，用了两年差点一起阵亡。"),
+                    ),
+                ),
+            ),
+        )
+
+        private val NESTED_FLOOR_5 = floor(
+            id = 505,
+            author = "过路人",
+            floor = "#5",
+            createdAt = "48分钟前",
+            text = emptyList(),
+            reactions = PostReactions(upvoteCount = 9),
+        ).copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("homelab_er", "#2", "/post-100-1#2"),
+                        InlineNode.Text(" 冷备盘平时不通电的话，建议每半年通电做一次 SMART + scrub 校验，防止磁衰减。"),
+                    ),
+                ),
+            ),
+        )
+
+        private val NESTED_FLOOR_8 = floor(
+            id = 508,
+            author = "轻舟",
+            floor = "#8",
+            createdAt = "35分钟前",
+            text = emptyList(),
+            reactions = PostReactions(upvoteCount = 12),
+        ).copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("过路人", "#5", "/post-100-1#5"),
+                        InlineNode.Text(" 赞同，我用 ZFS 每季度自动 scrub 一次，外接冷备盘半年挂上去同步一次快照。"),
+                    ),
+                ),
+            ),
+        )
+
+        private val NESTED_FLOOR_122 = floor(
+            id = 622,
+            author = "homelab_er",
+            floor = "#122",
+            createdAt = "10分钟前",
+            text = emptyList(),
+            isOp = true,
+            reactions = PostReactions(upvoteCount = 6),
+        ).copy(
+            nodes = listOf(
+                RichNode.Quote(
+                    listOf(
+                        RichNode.Paragraph(
+                            listOf(
+                                InlineNode.QuoteRef("过路人", "#5", "/post-100-1#5"),
+                                InlineNode.Text(" 发布于 2026-12-14 21:20"),
+                            ),
+                        ),
+                        RichNode.Quote(
+                            listOf(
+                                RichNode.Paragraph(
+                                    listOf(
+                                        InlineNode.QuoteRef("轻舟", "#1", "/post-100-1#1"),
+                                        InlineNode.Text(" 机械硬盘尽量买不同批次，避免同时坏盘。"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        RichNode.Paragraph(
+                            listOf(InlineNode.Text("冷备盘平时不通电的话，建议每半年做一次 SMART + scrub 校验。")),
+                        ),
+                    ),
+                ),
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-100-1#1"),
+                        InlineNode.Text(" 已按你说的配好定期校验脚本了，顺手把电源也换成了海韵。"),
+                    ),
+                ),
+            ),
+        )
+
+        val NESTED_REPLIES = STATE.copy(
+            nestedReplyMode = NestedReplyMode.GROUPED,
+            replyCount = 396,
+            lastFloor = 396,
+            totalPages = 40,
+            hasNextPage = true,
+            replyAuthors = mapOf(
+                501L to ReplyAuthorInfo(4, 459),
+                502L to ReplyAuthorInfo(4, 388),
+                503L to ReplyAuthorInfo(2, 120),
+                505L to ReplyAuthorInfo(3, 210),
+                508L to ReplyAuthorInfo(4, 459),
+            ),
+            comments = listOf(
+                NESTED_FLOOR_1,
+                NESTED_FLOOR_2,
+                floor(
+                    id = 503,
+                    author = "momo_vps",
+                    floor = "#3",
+                    createdAt = "52分钟前",
+                    text = listOf("请问机箱用的是哪款？最近也在看 4 盘位小体积的。"),
+                    reactions = PostReactions(upvoteCount = 2),
+                ),
+                NESTED_FLOOR_5,
+                NESTED_FLOOR_8,
+            ),
+            commentPages = listOf(1, 1, 1, 1, 1),
+            peekedFloors = mapOf(122 to PeekedFloor(NESTED_FLOOR_122, page = 13)),
+        )
+
+        val NESTED_PEEK_STATE = LATER_PAGE.copy(
+            nestedReplyMode = NestedReplyMode.GROUPED,
+            replyCount = 396,
+            lastFloor = 396,
+            comments = listOf(
+                LATER_PAGE.comments.first(),
+                NESTED_FLOOR_122,
+            ) + LATER_PAGE.comments.drop(2),
+            peekedFloors = mapOf(
+                1 to PeekedFloor(NESTED_FLOOR_1, page = 1),
+                2 to PeekedFloor(NESTED_FLOOR_2, page = 1),
+                5 to PeekedFloor(NESTED_FLOOR_5, page = 1),
+                8 to PeekedFloor(NESTED_FLOOR_8, page = 1),
+            ),
+            quotePeek = QuotePeekState(
+                ref = InlineNode.QuoteRef("轻舟", "#1", "/post-100-1#1"),
+                floorNumber = 1,
+                targetPage = 1,
+                content = NESTED_FLOOR_1,
+                originPage = 13,
+                originFloor = "#122",
+            ),
+            returnOrigin = ReturnOrigin(13, "#122"),
         )
     }
 }

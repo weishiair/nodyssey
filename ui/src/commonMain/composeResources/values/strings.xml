@@ -2596,4 +2596,44 @@
     <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
     <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
     <string name="action_view_latest_in_web">网页查看最新</string>
+    <!-- 设置 › 帖子阅读：客户端基于引用关系构建的两层楼中楼视图。 -->
+    <string name="settings_nested_replies">楼中楼</string>
+    <string name="settings_nested_replies_hint">按引用关系聚合对话，点按引用先原地预览</string>
+    <string name="settings_nested_replies_off">关闭</string>
+    <string name="settings_nested_replies_grouped">归组</string>
+    <string name="settings_nested_replies_inline">无损内嵌</string>
+    <!-- 帖子详情评论区楼中楼：内嵌舱、全链路对话抽屉、原位引用溯源与返回原位胶囊。 -->
+    <string name="post_nested_replies_toggle">楼中楼</string>
+    <string name="post_nested_reply_count">查看全部 %1$d 条对话</string>
+    <string name="post_nested_reply_count_cross_page">查看全部 %1$d 条对话（含跨页）</string>
+    <string name="post_nested_view_conversation">查看对话</string>
+    <string name="post_nested_view_conversation_count">查看 %1$d 条对话</string>
+    <string name="post_nested_grouped_under">已归入 %1$d楼</string>
+    <string name="post_nested_page_badge">第 %1$d 页</string>
+    <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_summary_image">[图片]</string>
+    <string name="post_nested_summary_code">[代码块]</string>
+    <string name="post_nested_summary_media">[媒体]</string>
+    <string name="post_nested_summary_vote">[投票]</string>
+    <string name="post_conversation_title">%1$d楼的对话</string>
+    <string name="post_conversation_subtitle">共 %1$d 条回复</string>
+    <string name="post_conversation_subtitle_empty">暂无关联回复</string>
+    <string name="post_conversation_root_label">主楼 · %1$d楼</string>
+    <string name="post_conversation_list_header">全部回复（按楼层顺序）</string>
+    <string name="post_conversation_scan_hint">已汇总已加载页（%1$d/%2$d 页）</string>
+    <string name="post_conversation_scan_action">扫描全帖</string>
+    <string name="post_conversation_scanning">正在扫描全帖（%1$d/%2$d）…</string>
+    <string name="post_conversation_scan_done">已扫描全帖 %1$d 页</string>
+    <string name="post_conversation_reply_placeholder">回复 %1$s #%2$d…</string>
+    <string name="post_conversation_root_loading">正在加载 %1$d楼…</string>
+    <string name="post_conversation_root_missing">未能找到 %1$d楼（可能已被删除）</string>
+    <string name="post_quote_peek_title">引用来源 · %1$d楼（第 %2$d 页）</string>
+    <string name="post_quote_peek_title_op">引用来源 · 主楼</string>
+    <string name="post_quote_peek_loading">正在加载引用楼层…</string>
+    <string name="post_quote_peek_missing">该页未找到 %1$d楼，可能已被删除</string>
+    <string name="post_quote_peek_failed">加载失败，可直接跳楼查看</string>
+    <string name="post_quote_peek_jump">跳转至 %1$d楼</string>
+    <string name="post_quote_peek_jump_op">跳转至主楼</string>
+    <string name="post_return_to_floor">返回 %1$d楼</string>
+    <string name="post_return_to_op">返回主楼</string>
 </resources>
