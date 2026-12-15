@@ -68,6 +68,8 @@ struct Input {
     #[serde(default)]
     body: String,
     settings: Settings,
+    #[serde(default)]
+    probe: bool,
     #[serde(default = "default_body_limit")]
     max_body: usize,
 }
@@ -80,7 +82,22 @@ struct Facts {
     ech: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lookup: Option<Lookup>,
 }
+
+// The resolver index is scoped to this request's settings; never export custom URLs.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Lookup {
+    resolver: Option<usize>,
+    smart: bool,
+    cached: bool,
+    config: bool,
+    millis: Option<u64>,
+}
+
+type Probe = Arc<Mutex<Facts>>;
+
 #[derive(Debug, Serialize)]
 struct Output {
     code: u16,
@@ -109,6 +126,7 @@ struct Resolved {
     addrs: Vec<SocketAddr>,
     tls: Arc<ClientConfig>,
     expires: Instant,
+    lookup: Lookup,
 }
 struct Records {
     addrs: Vec<SocketAddr>,
@@ -126,6 +144,7 @@ struct Connector {
     smart: Option<Arc<smart::Routes>>,
     cache: Arc<tokio::sync::Mutex<HashMap<String, Resolved>>>,
     ipv6: bool,
+    probe: Option<Probe>,
 }
 
 impl ResolverClient {
@@ -192,6 +211,7 @@ impl Connector {
             smart,
             cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ipv6: settings.ipv6,
+            probe: None,
         })
     }
 
@@ -280,6 +300,12 @@ impl Connector {
         })
     }
 
+    fn observed(&self, lookup: Lookup) {
+        if let Some(probe) = &self.probe {
+            probe.lock().unwrap().lookup = Some(lookup);
+        }
+    }
+
     async fn resolve(&self, host: &str, port: u16) -> Result<Resolved, BoxError> {
         let key = format!("{host}:{port}");
         if let Some(cached) = self
@@ -290,10 +316,16 @@ impl Connector {
             .filter(|e| e.expires > Instant::now())
             .cloned()
         {
+            self.observed(Lookup {
+                cached: true,
+                millis: None,
+                ..cached.lookup
+            });
             return Ok(cached);
         }
         let mut last = fail("DNS", "no_address");
-        for resolver in self.resolvers.iter() {
+        let started = Instant::now();
+        for (index, resolver) in self.resolvers.iter().enumerate() {
             let records = match self.records(resolver, host, port).await {
                 Ok(records) => records,
                 Err(e) => {
@@ -301,7 +333,16 @@ impl Connector {
                     continue;
                 }
             };
+            let lookup = Lookup {
+                resolver: Some(index),
+                smart: false,
+                cached: false,
+                config: records.ech.is_some(),
+                millis: Some(started.elapsed().as_millis() as u64),
+            };
+            self.observed(lookup);
             let resolved = Resolved {
+                lookup,
                 addrs: records.addrs,
                 tls: tls_config(records.ech)?,
                 expires: Instant::now() + Duration::from_secs(records.ttl.clamp(1, 3600) as u64),
@@ -357,6 +398,22 @@ impl Connector {
     }
 }
 
+fn handshake_error(error: io::Error) -> BoxError {
+    let reason = match error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<rustls::Error>())
+    {
+        Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented) => {
+            "certificate_rejected"
+        }
+        Some(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::ServerRejectedEncryptedClientHello(_),
+        )) => "ech_rejected",
+        _ => "handshake_failed",
+    };
+    fail("TLS", reason)
+}
+
 async fn handshake(
     addr: SocketAddr,
     connector: TlsConnector,
@@ -370,23 +427,12 @@ async fn handshake(
     let tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(server_name, tcp))
         .await
         .map_err(|_| fail("TLS", "timeout"))?
-        .map_err(|e| {
-            let text = e.to_string().to_ascii_lowercase();
-            fail(
-                "TLS",
-                if text.contains("certificate") {
-                    "certificate_rejected"
-                } else if text.contains("ech") {
-                    "ech_rejected"
-                } else {
-                    "handshake_failed"
-                },
-            )
-        })?;
+        .map_err(handshake_error)?;
     let facts = Facts {
         stage: "HTTP".into(),
         ech: format!("{:?}", tls.get_ref().1.ech_status()),
         ip: Some(addr.ip().to_string()),
+        lookup: None,
     };
     Ok::<_, BoxError>(Stream { tls, facts })
 }
@@ -462,31 +508,52 @@ impl Service<Uri> for Connector {
     }
     fn call(&mut self, uri: Uri) -> Self::Future {
         let this = self.clone();
-        Box::pin(async move { this.connect(uri).await })
+        Box::pin(async move {
+            let stream = this.connect(uri).await?;
+            // HTTP may fail after a successful handshake, before Hyper returns response extensions.
+            if let Some(probe) = &this.probe {
+                let mut facts = probe.lock().unwrap();
+                facts.ech.clone_from(&stream.inner().facts.ech);
+                facts.ip.clone_from(&stream.inner().facts.ip);
+            }
+            Ok(stream)
+        })
     }
 }
 
 type HttpClient = Client<Connector, Full<Bytes>>;
-static CLIENTS: OnceLock<Mutex<Vec<(Settings, HttpClient)>>> = OnceLock::new();
-fn client(settings: &Settings) -> Result<HttpClient, BoxError> {
+static CLIENTS: OnceLock<Mutex<Vec<(Settings, Connector, HttpClient)>>> = OnceLock::new();
+fn client(settings: &Settings, probe: Option<Probe>) -> Result<HttpClient, BoxError> {
     let mut clients = CLIENTS.get_or_init(Default::default).lock().unwrap();
-    if let Some((_, client)) = clients.iter().find(|(s, _)| s == settings) {
-        return Ok(client.clone());
+    let (_, connector, client) = match clients.iter().find(|(s, _, _)| s == settings) {
+        Some(entry) => entry,
+        None => {
+            let connector = Connector::new(settings)?;
+            let client = Client::builder(TokioExecutor::new())
+                .pool_idle_timeout(Duration::from_secs(20))
+                .pool_max_idle_per_host(4)
+                .retry_canceled_requests(false)
+                .build(connector.clone());
+            if clients.len() >= 4 {
+                clients.remove(0);
+            }
+            clients.push((settings.clone(), connector, client));
+            clients.last().unwrap()
+        }
+    };
+    // Keep the live resolver cache and smart route, but never reuse an earlier TLS connection.
+    if probe.is_some() {
+        let mut connector = connector.clone();
+        connector.probe = probe;
+        return Ok(Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(0)
+            .retry_canceled_requests(false)
+            .build(connector));
     }
-    let connector = Connector::new(settings)?;
-    let client = Client::builder(TokioExecutor::new())
-        .pool_idle_timeout(Duration::from_secs(20))
-        .pool_max_idle_per_host(4)
-        .retry_canceled_requests(false)
-        .build(connector);
-    if clients.len() >= 4 {
-        clients.remove(0);
-    }
-    clients.push((settings.clone(), client.clone()));
-    Ok(client)
+    Ok(client.clone())
 }
 
-async fn execute(input: Input) -> Result<Output, BoxError> {
+async fn execute(input: Input, probe: Option<Probe>) -> Result<Output, BoxError> {
     let response_limit = input.max_body.min(MAX_BODY);
     let uri: Uri = input
         .url
@@ -521,7 +588,7 @@ async fn execute(input: Input) -> Result<Output, BoxError> {
         .header(header::ACCEPT_ENCODING, "gzip")
         .body(Full::new(Bytes::from(bytes)))
         .map_err(|_| fail("CONFIG", "invalid_headers"))?;
-    let response = client(&input.settings)?
+    let response = client(&input.settings, probe)?
         .request(request)
         .await
         .map_err(|e| {
@@ -546,7 +613,18 @@ async fn execute(input: Input) -> Result<Output, BoxError> {
             stage: "HTTP".into(),
             ech: "Unknown".into(),
             ip: None,
+            lookup: None,
         });
+    if input.probe {
+        facts.stage = "COMPLETE".into();
+        return Ok(Output {
+            code,
+            headers: vec![],
+            body: String::new(),
+            error: None,
+            facts,
+        });
+    }
     let gzip = response
         .headers()
         .get(header::CONTENT_ENCODING)
@@ -639,7 +717,8 @@ pub unsafe extern "C" fn nodyssey_network_start(request_json: *const c_char) -> 
         );
     }
     let handle = runtime().spawn(async move {
-        let output = match tokio::time::timeout(TIMEOUT, execute(input)).await {
+        let probe = input.probe.then(Probe::default);
+        let mut output = match tokio::time::timeout(TIMEOUT, execute(input, probe.clone())).await {
             Ok(Ok(output)) => output,
             error => {
                 let (stage, code) = match error {
@@ -662,10 +741,19 @@ pub unsafe extern "C" fn nodyssey_network_start(request_json: *const c_char) -> 
                         }
                         .into(),
                         ip: None,
+                        lookup: None,
                     },
                 }
             }
         };
+        if let Some(probe) = probe {
+            let facts = probe.lock().unwrap();
+            output.facts.lookup = facts.lookup;
+            if !facts.ech.is_empty() {
+                output.facts.ech.clone_from(&facts.ech);
+                output.facts.ip.clone_from(&facts.ip);
+            }
+        }
         if let Some(job) = jobs().lock().unwrap().get_mut(&id) {
             job.result = serde_json::to_string(&output).ok();
         }
@@ -706,6 +794,68 @@ pub unsafe extern "C" fn nodyssey_network_free(result: *mut c_char) {
 mod tests {
     use super::*;
     #[test]
+    fn only_an_authenticated_ech_rejection_reports_rejected() {
+        let rejection = rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::ServerRejectedEncryptedClientHello(None),
+        );
+        assert_eq!(
+            handshake_error(io::Error::other(rejection)).to_string(),
+            "TLS:ech_rejected"
+        );
+        assert_eq!(
+            handshake_error(io::Error::other("unexpected ECH extension")).to_string(),
+            "TLS:handshake_failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_reports_the_live_cached_resolver_even_if_tls_fails() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "url": "https://probe.test/", "method": "GET", "headers": [], "probe": true,
+            "settings": { "resolvers": [{"url": "https://127.0.0.1:1/dns-query"}] }
+        }))
+        .unwrap();
+        client(&input.settings, None).unwrap();
+        let cache = CLIENTS
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(settings, _, _)| *settings == input.settings)
+            .unwrap()
+            .1
+            .cache
+            .clone();
+        cache.lock().await.insert(
+            "probe.test:443".into(),
+            Resolved {
+                addrs: vec![addr],
+                tls: tls_config(None).unwrap(),
+                expires: Instant::now() + Duration::from_secs(60),
+                lookup: Lookup {
+                    resolver: Some(0),
+                    smart: false,
+                    cached: false,
+                    config: false,
+                    millis: Some(77),
+                },
+            },
+        );
+        let probe = Probe::default();
+        tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
+        });
+        let failure = execute(input, Some(probe.clone())).await.unwrap_err();
+        assert_eq!(failure.to_string(), "TLS:handshake_failed");
+        let lookup = probe.lock().unwrap().lookup.unwrap();
+        assert!(lookup.cached);
+        assert_eq!((lookup.resolver, lookup.millis), (Some(0), None));
+    }
+
+    #[test]
     fn ech_configuration_cannot_silently_downgrade() {
         assert!(tls_config(Some(vec![0, 1, 0])).is_err());
         assert!(tls_config(None).is_ok());
@@ -719,6 +869,7 @@ mod tests {
                 headers: vec![],
                 body: String::new(),
                 max_body: MAX_BODY,
+                probe: false,
                 settings: Settings {
                     resolvers: vec![],
                     ipv6: false,
@@ -726,7 +877,7 @@ mod tests {
                 },
             };
             assert_eq!(
-                execute(input).await.unwrap_err().to_string(),
+                execute(input, None).await.unwrap_err().to_string(),
                 "CONFIG:https_required"
             );
         }

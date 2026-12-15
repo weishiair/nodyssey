@@ -1,5 +1,8 @@
 package io.github.nodyssey.data.diagnostics
 
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.nodyssey.data.dns.traceEch
+import io.github.plaza.core.net.DownloadResponse
 import okhttp3.Dns
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
@@ -47,8 +50,9 @@ class ProbeTraceRecorderTest {
         val unmatched = recorder()
         val second = StreamingDns()
         unmatched.observe(second).newCall(Dns.Request(host)).enqueue(NoOpCallback)
-        second.callback.onRecords(second.call, true, listOf(ip, other))
-        assertEquals(1, unmatched.snapshot().dnsAnswers.single().httpsRecords)
+        val otherPort = Dns.Record.ServiceMetadata(host, port = 8443, echConfigList = metadata.echConfigList)
+        second.callback.onRecords(second.call, true, listOf(ip, other, otherPort))
+        assertEquals(2, unmatched.snapshot().dnsAnswers.single().httpsRecords)
         assertEquals(0, unmatched.snapshot().dnsAnswers.single().echConfigBytes)
     }
 
@@ -77,6 +81,22 @@ class ProbeTraceRecorderTest {
         assertEquals("HTTP 200; sni=unknown; route_ech_bytes=0", echControlSummary(200, "sni=encrypted\nsni=plaintext", 0))
         assertEquals("HTTP 200; sni=unknown; route_ech_bytes=0", echControlSummary(200, "sni=secret.example", 0))
         assertFalse("203.0.113.22" in echControlSummary(200, body, 71))
+    }
+
+    @Test
+    fun `only a trace from the exact target can establish ECH`() {
+        val url = "https://$host/cdn-cgi/trace"
+        fun status(body: String, target: String = url, contentType: String = "text/plain", code: Int = 200) =
+            DownloadResponse(code, target, mapOf("content-type" to contentType), body.encodeToByteArray()).traceEch(url, host)
+
+        val trace = "h=$host\nsni=encrypted\n"
+        assertEquals(EchStatus.ACCEPTED, status(trace))
+        assertEquals(EchStatus.NOT_USED, status("h=$host\nsni=plaintext"))
+        assertEquals(EchStatus.UNKNOWN, status(trace, target = "https://other.example/cdn-cgi/trace"))
+        assertEquals(EchStatus.UNKNOWN, status(trace, contentType = "text/html"))
+        assertEquals(EchStatus.UNKNOWN, status(trace, code = 403))
+        assertEquals(EchStatus.UNKNOWN, status("h=other.example\nsni=encrypted"))
+        assertEquals(EchStatus.UNKNOWN, status(trace + "sni=plaintext"))
     }
 
     @Test

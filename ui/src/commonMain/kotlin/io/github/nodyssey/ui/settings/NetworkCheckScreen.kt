@@ -385,7 +385,7 @@ private fun CheckSummaryCard(state: NetworkCheckUiState) {
  * there is nothing to tap — so a whole section fits a screenshot.
  */
 @Composable
-private fun CheckLineRow(
+internal fun CheckLineRow(
     line: CheckLine,
     first: Boolean,
 ) {
@@ -426,7 +426,7 @@ private fun CheckLineRow(
 }
 
 /** One label-and-value line. [alert] is "look at this one", not "this is broken". */
-private data class CheckLine(
+internal data class CheckLine(
     val label: String,
     val value: String,
     val alert: Boolean = false,

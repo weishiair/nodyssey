@@ -1,5 +1,6 @@
 package io.github.nodyssey.core.net
 
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.DohProvider
 import io.github.nodyssey.data.dns.DohServer
@@ -40,12 +41,14 @@ class AppDnsRecordsTest {
         val dns = AppDns(backgroundScope, MutableStateFlow(config), { resolver }, system, proxyActive = { true })
         runCurrent()
         val result = Result()
-        dns.newCall(request).enqueue(result)
+        lateinit var path: AppDns.Path
+        dns.newCall(request) { path = it }.enqueue(result)
         runCurrent()
         system.calls.single().records(true, listOf(ip, metadata))
         runCurrent()
 
         assertTrue(resolver.calls.isEmpty())
+        assertEquals(DnsSource.SYSTEM, path.source)
         assertEquals(listOf(ip, metadata), result.records)
         assertEquals(1, result.terminals)
     }
@@ -130,7 +133,8 @@ class AppDnsRecordsTest {
         })
         runCurrent()
         val result = Result()
-        dns.newCall(request).enqueue(result)
+        lateinit var path: AppDns.Path
+        dns.newCall(request) { path = it }.enqueue(result)
         runCurrent()
         first.calls.single().records(false, listOf(metadata))
         first.calls.single().fail(IOException("unreachable"))
@@ -138,6 +142,8 @@ class AppDnsRecordsTest {
         second.calls.single().records(true, listOf(ip))
         runCurrent()
 
+        assertEquals(DnsSource.DOH, path.source)
+        assertEquals(DohProvider.DNSPOD, path.provider)
         assertEquals(listOf(ip), result.records)
         assertEquals(1, result.terminals)
         dns.newCall(request).enqueue(Result())
@@ -220,7 +226,8 @@ class AppDnsRecordsTest {
         val dns = AppDns(backgroundScope, MutableStateFlow(config.copy(fallbackToSystem = true)), { resolver }, system)
         runCurrent()
         val result = Result()
-        dns.newCall(request).enqueue(result)
+        lateinit var path: AppDns.Path
+        dns.newCall(request) { path = it }.enqueue(result)
         runCurrent()
         resolver.calls[0].fail(IOException("first"))
         runCurrent()
@@ -229,6 +236,7 @@ class AppDnsRecordsTest {
         system.calls.single().records(true, listOf(ip, metadata))
         runCurrent()
 
+        assertEquals(DnsSource.SYSTEM_FALLBACK, path.source)
         assertEquals(listOf(ip, metadata), result.records)
         assertTrue(result.failures.isEmpty())
     }

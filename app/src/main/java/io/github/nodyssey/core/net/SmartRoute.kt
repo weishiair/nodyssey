@@ -23,6 +23,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Race DNS, not HTTP requests. OkHttp's fast fallback connects the candidates and reports the winner. */
 internal class SmartRoute(
@@ -32,6 +33,10 @@ internal class SmartRoute(
     private val network: () -> Long?,
     private val resolver: (DohResolverSpec) -> Dns?,
 ) : EventListener.Factory {
+    class Selection(val records: List<Dns.Record>, val source: String, val cached: Boolean)
+
+    class MissingEchConfig : UnknownHostException("No matching ECH records for $HOST")
+
     private data class Answer(
         val addresses: List<InetAddress>,
         val ech: ByteString,
@@ -41,7 +46,7 @@ internal class SmartRoute(
         fun records() = addresses.map { Dns.Record.IpAddress(HOST, it) } + Dns.Record.ServiceMetadata(HOST, echConfigList = ech)
     }
 
-    private class Flight(val result: Deferred<Answer?>) {
+    private class Flight(val result: Deferred<Result<Answer>>) {
         var readers = 0
     }
 
@@ -59,7 +64,7 @@ internal class SmartRoute(
         flight = null
     }
 
-    suspend fun resolve(specs: List<DohResolverSpec>): List<Dns.Record> {
+    suspend fun resolve(specs: List<DohResolverSpec>): Selection {
         val pending = synchronized(this) {
             val handle = network()
             val context = "$handle:${specs.first().includeIPv6}:${specs.first().url}"
@@ -69,7 +74,9 @@ internal class SmartRoute(
                 if (handle != null) answer = restore(context)
             }
             val cached = answer
-            if (cached != null && clock.nowMillis() - cached.timestamp in 0 until MAX_AGE) return cached.records()
+            if (cached != null && clock.nowMillis() - cached.timestamp in 0 until MAX_AGE) {
+                return Selection(cached.records(), cached.source, cached = true)
+            }
             answer = null
             val previousFailure = rejected
             val query = flight ?: Flight(scope.async { race(specs, previousFailure) }).also { flight = it }
@@ -77,7 +84,7 @@ internal class SmartRoute(
             query
         }
         try {
-            val result = pending.result.await() ?: throw UnknownHostException("No matching IP and ECH records for $HOST")
+            val result = pending.result.await().getOrThrow()
             synchronized(this) {
                 if (flight === pending) {
                     rejected = null
@@ -85,7 +92,7 @@ internal class SmartRoute(
                     flight = null
                 }
             }
-            return result.records()
+            return Selection(result.records(), result.source, cached = false)
         } finally {
             synchronized(this) {
                 pending.readers--
@@ -97,28 +104,35 @@ internal class SmartRoute(
         }
     }
 
-    private suspend fun race(specs: List<DohResolverSpec>, previousFailure: String?): Answer? = specs.map { spec ->
-        flow {
-            // Give the other source a head start if the faster one just returned an unusable route.
-            if (spec.url == previousFailure) delay(250)
-            // A new resolver per race prevents the previous network's DNS cache restoring a rejected key.
-            val dns = resolver(spec) ?: return@flow
-            val records = try {
-                dns.newCall(Dns.Request(HOST)).awaitRecords()
-            } catch (_: IOException) {
-                return@flow
+    private suspend fun race(specs: List<DohResolverSpec>, previousFailure: String?): Result<Answer> {
+        val sawAddresses = AtomicBoolean()
+        val winner = specs.map { spec ->
+            flow {
+                // Give the other source a head start if the faster one just returned an unusable route.
+                if (spec.url == previousFailure) delay(250)
+                // A new resolver per race prevents the previous network's DNS cache restoring a rejected key.
+                val dns = resolver(spec) ?: return@flow
+                val records = try {
+                    dns.newCall(Dns.Request(HOST)).awaitRecords()
+                } catch (_: IOException) {
+                    return@flow
+                }
+                sawAddresses.set(true)
+                val service = records.filterIsInstance<Dns.Record.ServiceMetadata>()
+                    .firstOrNull { it.port == 443 && (it.echConfigList?.size ?: 0) > 0 } ?: return@flow
+                val addresses = records.filterIsInstance<Dns.Record.IpAddress>()
+                    .filter { it.hostname == service.hostname }.map { it.address }.distinct()
+                if (addresses.isEmpty()) return@flow
+                // Keep both families in the shortlist even if all A records arrived before AAAA.
+                val families = addresses.distinctBy { it.javaClass }
+                val candidates = (families + (addresses - families.toSet())).take(3)
+                emit(Answer(candidates, requireNotNull(service.echConfigList), clock.nowMillis(), spec.url))
             }
-            val service = records.filterIsInstance<Dns.Record.ServiceMetadata>()
-                .firstOrNull { it.port == 443 && (it.echConfigList?.size ?: 0) > 0 } ?: return@flow
-            val addresses = records.filterIsInstance<Dns.Record.IpAddress>()
-                .filter { it.hostname == service.hostname }.map { it.address }.distinct()
-            if (addresses.isEmpty()) return@flow
-            // Keep both families in the shortlist even if all A records arrived before AAAA.
-            val families = addresses.distinctBy { it.javaClass }
-            val candidates = (families + (addresses - families.toSet())).take(3)
-            emit(Answer(candidates, requireNotNull(service.echConfigList), clock.nowMillis(), spec.url))
-        }
-    }.merge().firstOrNull()
+        }.merge().firstOrNull()
+        if (winner != null) return Result.success(winner)
+        if (sawAddresses.get()) return Result.failure(MissingEchConfig())
+        return Result.failure(UnknownHostException("No matching IP and ECH records for $HOST"))
+    }
 
     override fun create(call: Call): EventListener {
         val url = call.request().url

@@ -432,14 +432,14 @@ class IosAppContainer(
                 url = NodeSeekSite.BASE_URL,
                 host = WebUrl.parse(NodeSeekSite.BASE_URL)?.host.orEmpty(),
                 clock = clock,
-                encrypted = { if (encryptedTransport.isEnabled()) encryptedTransport.executeBytes(HttpRequest(NodeSeekSite.BASE_URL)).remoteAddress else null },
-                usesEncrypted = { encryptedTransport.isEnabled() },
+                transport = { encryptedTransport },
             ),
             capabilities = DohCapabilities(
                 canChooseRecordTypes = true,
                 canFallBackToSystem = false,
                 triesServersInOrder = true,
             ),
+            networkGeneration = IosImageNetworkMonitor.generation,
             pausedForProxy = dohPolicy.pausedForProxy,
         )
     }
