@@ -83,6 +83,7 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         state: PostDetailUiState,
         onRetry: () -> Unit = {},
         onBack: () -> Unit = {},
+        onLinkClick: (String) -> Unit = {},
         onSignIn: () -> Unit = {},
         onReact: (Long, ReactionAction) -> Unit = { _, _ -> },
         onLoadPage: (Int) -> Unit = {},
@@ -107,6 +108,7 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                     postUrl = "https://www.nodeseek.com/post-1-1",
                     onBack = onBack,
                     onOpenBrowser = {},
+                    onLinkClick = onLinkClick,
                     onImageClick = {},
                     onRetry = onRetry,
                     onLoadMore = onLoadMore,
@@ -1086,6 +1088,124 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
         composeRule.onNodeWithText("查看全部 3 条对话").assertIsDisplayed().performClick()
         assertEquals(1 to null, opened)
+    }
+
+    @Test
+    fun `go to latest lands on the parent pod when the newest floor is folded into an earlier root`() {
+        val floor1 = content("根楼内容", author = "轻舟", floor = "#1")
+        val middle = (2..9).map { content("普通回复 $it", author = "user$it", floor = "#$it") }
+        val floor10 = content("最新回复十楼", author = "homelab_er", floor = "#10").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"),
+                        InlineNode.Text(" 最新回复十楼"),
+                    ),
+                ),
+            ),
+        )
+        setScreen(
+            PostDetailUiState(
+                postId = 42,
+                title = "latest folded",
+                body = content("opening"),
+                comments = listOf(floor1) + middle + floor10,
+                commentPages = List(10) { 1 },
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 1,
+                hasNextPage = false,
+            ),
+        )
+
+        // Scroll away from #1 first, then tap 到最新.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(9)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("点击跳楼", substring = true).performClick()
+        composeRule.onNodeWithText("到最新").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("根楼内容").assertIsDisplayed()
+        composeRule.onNodeWithText("最新回复十楼").assertIsDisplayed()
+    }
+
+    @Test
+    fun `tapping a quote ref reports the tapped floor's own page instead of the viewport top page`() {
+        var peeked: Triple<InlineNode.QuoteRef, Int, String?>? = null
+        val ref = InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1")
+        val floor120 = content("第十二页最后一层", author = "u120", floor = "#120")
+        val floor121 = content("第十三页第一层", author = "u121", floor = "#121").copy(
+            nodes = listOf(RichNode.Quote(listOf(RichNode.Paragraph(listOf(ref, InlineNode.Text(" 原文")))))),
+        )
+        setScreen(
+            state = PostDetailUiState(
+                postId = 42,
+                title = "boundary pages",
+                body = null,
+                comments = listOf(floor120, floor121),
+                commentPages = listOf(12, 13),
+                firstLoadedPage = 12,
+                lastLoadedPage = 13,
+                totalPages = 20,
+                hasNextPage = true,
+            ),
+            onPeekQuote = { target, page, floor -> peeked = Triple(target, page, floor) },
+        )
+
+        composeRule.onNodeWithText("轻舟 · 1楼").performClick()
+        assertEquals(Triple(ref, 13, "#121"), peeked)
+    }
+
+    @Test
+    fun `tapping a cross-post quote ref opens the target link instead of peeking the current thread`() {
+        var openedUrl: String? = null
+        var peeked = false
+        val crossRef = InlineNode.QuoteRef("隔壁作者", "#2", "/post-999-1#2")
+        val floor5 = content("跨帖提及", author = "u5", floor = "#5").copy(
+            nodes = listOf(RichNode.Quote(listOf(RichNode.Paragraph(listOf(crossRef, InlineNode.Text(" 他帖内容")))))),
+        )
+        setScreen(
+            state = PostDetailUiState(
+                postId = 42,
+                title = "current thread",
+                body = content("opening"),
+                comments = listOf(floor5),
+                commentPages = listOf(1),
+            ),
+            onLinkClick = { openedUrl = it },
+            onPeekQuote = { _, _, _ -> peeked = true },
+        )
+
+        composeRule.onNodeWithText("隔壁作者 · 2楼").performClick()
+        assertEquals("https://www.nodeseek.com/post-999-1#2", openedUrl)
+        org.junit.Assert.assertFalse(peeked)
+    }
+
+    @Test
+    fun `imageGalleryFor scopes cross-page conversation images instead of falling back to main-thread images`() {
+        val mainImage = "https://img.example/main-a.png"
+        val crossPageImage = "https://img.example/cross-b.png"
+        val floor1 = content("一楼带图", author = "轻舟", floor = "#1").copy(
+            nodes = listOf(RichNode.BlockImage(crossPageImage, null)),
+        )
+        val floor121 = content("主列表带图", author = "u121", floor = "#121").copy(
+            nodes = listOf(RichNode.BlockImage(mainImage, null)),
+        )
+        val state = PostDetailUiState(
+            postId = 42,
+            title = "images",
+            body = null,
+            comments = listOf(floor121),
+            commentPages = listOf(13),
+            firstLoadedPage = 13,
+            lastLoadedPage = 13,
+            peekedFloors = mapOf(1 to PeekedFloor(floor1, page = 1)),
+            conversationSheet = ConversationSheetState(rootFloor = 1),
+        )
+
+        assertEquals(listOf(crossPageImage), state.imageGalleryFor(crossPageImage))
+        assertEquals(listOf(mainImage), state.imageGalleryFor(mainImage))
+        assertEquals(listOf("https://img.example/unlisted.png"), state.imageGalleryFor("https://img.example/unlisted.png"))
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */

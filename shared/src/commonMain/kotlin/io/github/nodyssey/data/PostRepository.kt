@@ -295,7 +295,7 @@ interface PostRepository {
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    )
+    ): ReactionOutcome
 
     /** Today's remaining free 加鸡腿, or null when the site would not say. */
     suspend fun freeChickenLegs(): FreeChickenLegs?
@@ -826,12 +826,13 @@ class OfflineFirstPostRepository(
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    ) {
+    ): ReactionOutcome {
         val writer = reactions ?: throw SiteException(SiteError.NotWired)
         val outcome = writer.react(postId = postId, commentId = commentId, action = action)
         database.postDetailDao().updateReactions(postId, commentId) { previous ->
             previous.applying(action, outcome)
         }
+        return outcome
     }
 
     override suspend fun freeChickenLegs(): FreeChickenLegs? = reactions?.freeChickenLegs()

@@ -217,4 +217,113 @@ class NestedRepliesTest {
         assertEquals(NestedReplySummary.Image, imageOnly.nestedPreviewSummary(directParentFloor = 1))
         assertFalse(imageOnly.nestedPreviewSummary(1) is NestedReplySummary.Empty)
     }
+
+    @Test
+    fun `blocked root keeps normal child replies visible in main stream until blocked content is shown`() {
+        val comments = listOf(
+            reply(1, "blocked_user", listOf(paragraph(InlineNode.Text("被屏蔽一楼")))).copy(isBlocked = true),
+            reply(2, "normal_user", listOf(paragraph(ref("blocked_user", 1), InlineNode.Text("正常用户回复")))),
+        )
+
+        val hiddenRoot = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+            showBlockedContent = false,
+        )
+        assertEquals(listOf(0, 1), hiddenRoot.visibleCommentIndices)
+        assertEquals(listOf(2), hiddenRoot.conversationChildren(1).map { it.floorNumber })
+
+        val revealedRoot = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+            showBlockedContent = true,
+        )
+        assertEquals(listOf(0), revealedRoot.visibleCommentIndices)
+    }
+
+    @Test
+    fun `reply targeting both opening post #0 and another floor stays visible as multi-target`() {
+        val comments = listOf(
+            reply(20, "轻舟", listOf(paragraph(InlineNode.Text("二十楼")))),
+            reply(
+                21,
+                "homelab_er",
+                listOf(paragraph(ref("op", 0), ref("轻舟", 20), InlineNode.Text(" 同时回复主帖和二十楼"))),
+            ),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(2, 3),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+
+        assertEquals(listOf(0, 1), graph.visibleCommentIndices)
+        val convo = graph.conversationChildren(20)
+        assertEquals(listOf(21), convo.map { it.floorNumber })
+        assertTrue(convo.single().isMultiTarget)
+    }
+
+    @Test
+    fun `cross-post quote ref is ignored during grouping and preview summary`() {
+        val crossPostRef = InlineNode.QuoteRef(name = "他帖作者", floor = "#2", url = "/post-999-1#2")
+        val comments = listOf(
+            reply(2, "本帖二楼", listOf(paragraph(InlineNode.Text("本帖二楼内容")))),
+            reply(5, "过路人", listOf(paragraph(crossPostRef, InlineNode.Text(" 详见隔壁帖子")))),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+            postId = 42L,
+        )
+
+        assertEquals(listOf(0, 1), graph.visibleCommentIndices)
+        assertTrue(graph.conversationChildren(2).isEmpty())
+        assertFalse(isSamePostQuoteRef(crossPostRef, currentPostId = 42L))
+        assertTrue(isSamePostQuoteRef(InlineNode.QuoteRef("本帖作者", "#2", "/post-42-1#2"), currentPostId = 42L))
+        assertEquals(
+            NestedReplySummary.Text("@他帖作者 #2 详见隔壁帖子"),
+            comments[1].nestedPreviewSummary(directParentFloor = 2, currentPostId = 42L),
+        )
+    }
+
+    @Test
+    fun `long linear reply chain resolves every floor to the root cleanly`() {
+        val comments = buildList {
+            add(reply(1, "user1", listOf(paragraph(InlineNode.Text("根楼")))))
+            for (floor in 2..200) {
+                add(reply(floor, "user$floor", listOf(paragraph(ref("user${floor - 1}", floor - 1), InlineNode.Text("第$floor 楼")))))
+            }
+        }
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = List(comments.size) { it / 10 + 1 },
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+            postId = 1L,
+        )
+
+        assertEquals(listOf(0), graph.visibleCommentIndices)
+        assertEquals((2..200).toList(), graph.conversationChildren(1).map { it.floorNumber })
+        assertEquals(1, graph.rootOf(200))
+    }
 }

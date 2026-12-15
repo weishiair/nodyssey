@@ -9,6 +9,7 @@ import io.github.nodyssey.data.NoReadingPositions
 import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.PostRepository
 import io.github.nodyssey.data.ProfileRepository
+import io.github.nodyssey.data.ReactionOutcome
 import io.github.nodyssey.data.ReadingPosition
 import io.github.nodyssey.data.ReadingPositionStore
 import io.github.nodyssey.data.TrackedThreadStore
@@ -2196,6 +2197,128 @@ class PostDetailViewModelTest {
         assertTrue(vm.uiState.value.peekedFloors.isEmpty())
     }
 
+    @Test
+    fun `scanning earlier page re-roots an open conversation sheet under the newly loaded ancestor`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼根源").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+            commentId = 11,
+            floor = "#11",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 跟进")))),
+        )
+        val floor12 = FakePostRemoteDataSource.content("十二楼").copy(
+            commentId = 12,
+            floor = "#12",
+            authorName = "过路人",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("homelab_er", "#11", "/post-42-2#11"), InlineNode.Text(" 再跟进")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor11, floor12),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.openConversation(11)
+        advanceUntilIdle()
+        assertEquals(11, requireNotNull(vm.uiState.value.conversationSheet).rootFloor)
+        assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(11)?.map { it.floorNumber })
+
+        vm.scanConversationPages()
+        advanceUntilIdle()
+
+        val sheet = requireNotNull(vm.uiState.value.conversationSheet)
+        assertEquals(1, sheet.rootFloor)
+        assertEquals(11, sheet.highlightFloor)
+        assertEquals(listOf(11, 12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+    }
+
+    @Test
+    fun `only-author mode keeps non-OP root content and conversation available from quote peek`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("普通用户一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟", authorUid = 9)
+        val floor5 = FakePostRemoteDataSource.content("楼主五楼").copy(
+            commentId = 5,
+            floor = "#5",
+            authorName = "op",
+            authorUid = 7,
+            isOriginalPoster = true,
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 楼主回复")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                body = FakePostRemoteDataSource.content("正文").copy(authorUid = 7, authorName = "op"),
+                comments = listOf(floor1, floor5),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+        assertEquals(listOf("#5"), vm.uiState.value.comments.map { it.floor })
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 1, originFloor = "#5")
+        advanceUntilIdle()
+        assertEquals("#1", vm.uiState.value.quotePeek?.content?.floor)
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        val graph = requireNotNull(vm.uiState.value.readingIndex).nestedGraph
+        assertEquals(1L, graph.floorContentByNumber[1]?.content?.commentId)
+        assertEquals("轻舟", graph.floorContentByNumber[1]?.content?.authorName)
+        assertEquals(listOf(5), graph.conversationChildren(1).map { it.floorNumber })
+    }
+
+    @Test
+    fun `peekQuoteRef ignores references belonging to another post`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                comments = listOf(FakePostRemoteDataSource.content("本帖一楼").copy(commentId = 1, floor = "#1")),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("他帖作者", "#1", "/post-999-1#1"), originPage = 1, originFloor = "#2")
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.quotePeek)
+    }
+
+    @Test
+    fun `reacting to a peeked cross-page floor updates the peek cache reactions immediately`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(
+            commentId = 101,
+            floor = "#1",
+            authorName = "轻舟",
+            reactions = PostReactions(upvoteCount = 40, upvoted = false),
+        )
+        val floor12 = FakePostRemoteDataSource.content("十二楼").copy(commentId = 112, floor = "#12", authorName = "homelab_er")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val reactionRepo = GatedReactionRepository(
+            delegate = repository,
+            outcome = ReactionOutcome(current = 41, coin = null),
+        )
+        val vm = PostDetailViewModel(42, reactionRepo, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 2, originFloor = "#12")
+        advanceUntilIdle()
+        assertEquals(40, vm.uiState.value.peekedFloors[1]?.content?.reactions?.upvoteCount)
+
+        vm.react(101, ReactionAction.Upvote)
+        advanceUntilIdle()
+
+        val updated = requireNotNull(vm.uiState.value.peekedFloors[1]?.content?.reactions)
+        assertEquals(41, updated.upvoteCount)
+        assertTrue(updated.upvoted)
+        assertEquals(41, vm.uiState.value.readingIndex?.nestedGraph?.floorContentByNumber?.get(1)?.content?.reactions?.upvoteCount)
+    }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
@@ -2237,6 +2360,7 @@ private class GatedReactionRepository(
     private val delegate: PostRepository,
     private val gate: CompletableDeferred<Unit>? = null,
     private val failure: Throwable? = null,
+    private val outcome: ReactionOutcome = ReactionOutcome(current = -1, coin = null),
 ) : PostRepository by delegate {
     var calls = 0
 
@@ -2244,9 +2368,10 @@ private class GatedReactionRepository(
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    ) {
+    ): ReactionOutcome {
         calls++
         gate?.await()
         failure?.let { throw it }
+        return outcome
     }
 }

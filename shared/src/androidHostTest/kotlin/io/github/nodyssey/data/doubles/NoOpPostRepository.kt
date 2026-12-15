@@ -61,7 +61,8 @@ internal open class NoOpPostRepository : PostRepository {
 
     override suspend fun noteOwnReplyPublished(postId: Long) = Unit
 
-    override suspend fun react(postId: Long, commentId: Long, action: ReactionAction) = Unit
+    override suspend fun react(postId: Long, commentId: Long, action: ReactionAction): ReactionOutcome =
+        ReactionOutcome(current = -1, coin = null)
 
     override suspend fun freeChickenLegs(): FreeChickenLegs? = null
 

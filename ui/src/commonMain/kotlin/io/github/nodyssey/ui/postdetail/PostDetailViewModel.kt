@@ -12,9 +12,11 @@ import io.github.nodyssey.data.FreeChickenLegs
 import io.github.nodyssey.data.NoReadingPositions
 import io.github.nodyssey.data.PostRepository
 import io.github.nodyssey.data.ProfileRepository
+import io.github.nodyssey.data.ReactionOutcome
 import io.github.nodyssey.data.ReadingPosition
 import io.github.nodyssey.data.ReadingPositionStore
 import io.github.nodyssey.data.TrackedThreadStore
+import io.github.nodyssey.data.applying
 import io.github.nodyssey.data.session.SessionState
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
@@ -124,7 +126,32 @@ class PostDetailViewModel(
     /** Publish the filtered projection in the same turn as flags, without another content store. */
     private inline fun updateState(transform: (PostDetailUiState) -> PostDetailUiState) {
         sourceState.update(transform)
-        _uiState.value = readingViews.viewOf(sourceState.value)
+        var projected = readingViews.viewOf(sourceState.value)
+        // Re-resolve an open conversation drawer whenever newly loaded pages uncover an earlier
+        // ancestor (e.g. page 2 opened on #11 -> #12, then page 1 loads #1 so #1 becomes the root).
+        val openSheet = sourceState.value.conversationSheet
+        val graph = projected.readingIndex?.nestedGraph
+        if (openSheet != null && graph != null) {
+            val resolvedRoot = graph.rootOf(openSheet.rootFloor)
+            if (resolvedRoot != openSheet.rootFloor) {
+                val preservedHighlight = openSheet.highlightFloor ?: openSheet.rootFloor
+                val rootAvailable = graph.floorContentByNumber[resolvedRoot] != null
+                sourceState.update { current ->
+                    val active = current.conversationSheet ?: return@update current
+                    if (active.rootFloor != openSheet.rootFloor) return@update current
+                    current.copy(
+                        conversationSheet = active.copy(
+                            rootFloor = resolvedRoot,
+                            highlightFloor = preservedHighlight,
+                            isLoadingRoot = if (rootAvailable) false else active.isLoadingRoot,
+                            rootError = if (rootAvailable) null else active.rootError,
+                        ),
+                    )
+                }
+                projected = readingViews.viewOf(sourceState.value)
+            }
+        }
+        _uiState.value = projected
     }
 
     private var loadJob: Job? = null
@@ -746,6 +773,7 @@ class PostDetailViewModel(
         originPage: Int,
         originFloor: String?,
     ) {
+        if (!isSamePostQuoteRef(ref, postId)) return
         val number = NodeSeekSite.parseFloorNumber(ref.floor) ?: return
         val targetPage = if (number == 0) 1 else NodeSeekSite.pageOfFloor(number)
         quotePeekJob?.cancel()
@@ -1109,7 +1137,24 @@ class PostDetailViewModel(
         updateState { it.copy(pendingReaction = PendingReaction(commentId, action), reactionFailure = null) }
         viewModelScope.launch {
             runCatchingExceptCancellation { repository.react(postId, commentId, action) }
-                .onSuccess { updateState { it.copy(pendingReaction = null) } }
+                .onSuccess { outcome ->
+                    updateState { state ->
+                        val updatedPeeked = state.peekedFloors.withReaction(commentId, action, outcome)
+                        val updatedPeek = state.quotePeek?.let { peek ->
+                            val content = peek.content
+                            if (content != null && content.commentId == commentId) {
+                                peek.copy(content = content.copy(reactions = content.reactions.applying(action, outcome)))
+                            } else {
+                                peek
+                            }
+                        }
+                        state.copy(
+                            pendingReaction = null,
+                            peekedFloors = updatedPeeked,
+                            quotePeek = updatedPeek,
+                        )
+                    }
+                }
                 .onFailure { throwable ->
                     updateState {
                         it.copy(
@@ -1546,8 +1591,31 @@ internal fun PostDetailUiState.commentKey(index: Int): Any {
 }
 
 /** Index the displayed order, not the order in the Room relation. */
-class ReadingIndex internal constructor(state: PostDetailUiState) {
-    internal val nestedGraph: NestedReplyGraph =
+class ReadingIndex internal constructor(
+    private val state: PostDetailUiState,
+    /**
+     * Unfiltered loaded floors carried forward in [PostDetailUiState.onlyAuthor] so Quote Peek and
+     * Conversation Sheet still resolve non-OP roots and linked replies without altering the OP-only
+     * main list.
+     */
+    extraConversationFloors: Map<Int, PeekedFloor> = emptyMap(),
+    internal val threadLoadedPageCount: Int = (state.lastLoadedPage - state.firstLoadedPage + 1).coerceAtLeast(1),
+    internal val threadTotalPages: Int = state.totalPages,
+) {
+    private val mergedExtraFloors: Map<Int, PeekedFloor> =
+        when {
+            extraConversationFloors.isEmpty() -> state.peekedFloors
+
+            state.peekedFloors.isEmpty() -> extraConversationFloors
+
+            else -> LinkedHashMap<Int, PeekedFloor>(state.peekedFloors.size + extraConversationFloors.size).apply {
+                // Live Room floors in [extraConversationFloors] supersede older out-of-band peek entries.
+                putAll(state.peekedFloors)
+                putAll(extraConversationFloors)
+            }
+        }
+
+    private fun computeNestedGraph(): NestedReplyGraph =
         buildNestedReplyGraph(
             comments = state.comments,
             commentSourcePages = state.comments.indices.map(state::sourcePage),
@@ -1555,9 +1623,24 @@ class ReadingIndex internal constructor(state: PostDetailUiState) {
             isCrossPageHotCopy = state::isCrossPageHotCopy,
             mode = state.nestedReplyMode,
             onlyAuthor = state.onlyAuthor,
-            peekedFloors = state.peekedFloors,
+            showBlockedContent = state.showBlockedContent,
+            postId = state.postId,
+            peekedFloors = mergedExtraFloors,
         )
-    internal val visibleIndices: List<Int> = nestedGraph.visibleCommentIndices
+
+    // Skip building the conversation graph during ordinary reading when nested display is OFF;
+    // compute on demand if the reader opens Quote Peek, a Conversation Sheet, or floor actions.
+    private val eagerNestedGraph: NestedReplyGraph? =
+        if (state.nestedReplyMode != NestedReplyMode.OFF || state.quotePeek != null || state.conversationSheet != null) {
+            computeNestedGraph()
+        } else {
+            null
+        }
+    private val lazyNestedGraph = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { eagerNestedGraph ?: computeNestedGraph() }
+    internal val nestedGraph: NestedReplyGraph get() = eagerNestedGraph ?: lazyNestedGraph.value
+
+    internal val visibleIndices: List<Int> =
+        eagerNestedGraph?.visibleCommentIndices ?: state.comments.indices.toList()
     internal val floors: List<Int?> = visibleIndices.map { NodeSeekSite.parseFloorNumber(state.comments[it].floor) }
     internal val floorPositions: Map<Int, Int> = buildMap {
         for (slot in visibleIndices.indices) {
@@ -1565,11 +1648,14 @@ class ReadingIndex internal constructor(state: PostDetailUiState) {
             val number = floors[slot] ?: continue
             if (!state.isCrossPageHotCopy(index)) getOrPut(number) { slot }
         }
-        for (foldedIndex in nestedGraph.foldedCommentIndices) {
-            val foldedFloor = NodeSeekSite.parseFloorNumber(state.comments[foldedIndex].floor) ?: continue
-            val rootFloor = nestedGraph.rootFloorByCommentIndex[foldedIndex] ?: continue
-            val rootSlot = this[rootFloor] ?: continue
-            getOrPut(foldedFloor) { rootSlot }
+        val graph = eagerNestedGraph
+        if (graph != null) {
+            for (foldedIndex in graph.foldedCommentIndices) {
+                val foldedFloor = NodeSeekSite.parseFloorNumber(state.comments[foldedIndex].floor) ?: continue
+                val rootFloor = graph.rootFloorByCommentIndex[foldedIndex] ?: continue
+                val rootSlot = this[rootFloor] ?: continue
+                getOrPut(foldedFloor) { rootSlot }
+            }
         }
     }
     internal val loadedFloor: Int =
@@ -1639,14 +1725,55 @@ internal class ReadingViewCache {
         val cached = view
         if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
         val ordered = source.readingView()
-        return ordered.copy(readingIndex = ReadingIndex(ordered)).also {
+        val extraConversationFloors =
+            if (source.onlyAuthor) source.loadedConversationFloors() else emptyMap()
+        val index =
+            ReadingIndex(
+                state = ordered,
+                extraConversationFloors = extraConversationFloors,
+                threadLoadedPageCount = (source.lastLoadedPage - source.firstLoadedPage + 1).coerceAtLeast(1),
+                threadTotalPages = source.totalPages,
+            )
+        return ordered.copy(readingIndex = index).also {
             inputs = key
             view = it
         }
     }
 }
 
+private fun PostDetailUiState.loadedConversationFloors(): Map<Int, PeekedFloor> {
+    if (comments.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<Int, PeekedFloor>(comments.size)
+    for (index in comments.indices) {
+        if (isCrossPageHotCopy(index)) continue
+        val floor = NodeSeekSite.parseFloorNumber(comments[index].floor) ?: continue
+        if (floor > 0 && floor !in result) {
+            result[floor] = PeekedFloor(comments[index], sourcePage(index))
+        }
+    }
+    return result
+}
+
+private fun Map<Int, PeekedFloor>.withReaction(
+    commentId: Long,
+    action: ReactionAction,
+    outcome: ReactionOutcome,
+): Map<Int, PeekedFloor> {
+    if (values.none { it.content.commentId == commentId }) return this
+    return LinkedHashMap<Int, PeekedFloor>(size).also { updated ->
+        for ((floor, entry) in this) {
+            updated[floor] =
+                if (entry.content.commentId == commentId) {
+                    entry.copy(content = entry.content.copy(reactions = entry.content.reactions.applying(action, outcome)))
+                } else {
+                    entry
+                }
+        }
+    }
+}
+
 private data class ReadingViewInputs(
+    val postId: Long,
     val comments: List<PostContent>,
     val commentPages: List<Int>,
     val commentSourcePages: List<Int>,
@@ -1663,6 +1790,7 @@ private data class ReadingViewInputs(
     val showBlockedContent: Boolean,
 ) {
     constructor(state: PostDetailUiState) : this(
+        postId = state.postId,
         comments = state.comments,
         commentPages = state.commentPages,
         commentSourcePages = state.commentSourcePages,
