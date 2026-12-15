@@ -175,11 +175,7 @@ class PostDetailViewModel(
     private var conversationRootJob: Job? = null
     private var conversationScanJob: Job? = null
     private var conversationScanGeneration = 0
-
-    // True once a conversation scan has extended Room past the pages the reader actually visited,
-    // preventing background/delayed Room emissions from advancing unread/tracked-thread baselines
-    // until the reader genuinely scrolls, jumps, or refreshes onto the thread's tail.
-    private var scannedBeyondUserRead = false
+    private var lastReportedTailFloor = 0
 
     /** Where the reader is *now*, reported by the screen as it scrolls. See [recordReadingPosition]. */
     private val readingPosition = MutableStateFlow<ReadingPosition?>(null)
@@ -244,7 +240,7 @@ class PostDetailViewModel(
                     authorScanJob?.cancel()
                     conversationScanGeneration++
                     conversationScanJob?.cancel()
-                    scannedBeyondUserRead = false
+                    lastReportedTailFloor = 0
                     conversationRootJob?.cancel()
                     quotePeekJob?.cancel()
                     replyCountJob?.cancel()
@@ -289,6 +285,7 @@ class PostDetailViewModel(
                             conversationSheet = null,
                             returnOrigin = null,
                             peekedFloors = emptyMap(),
+                            scannedConversationPages = emptySet(),
                         )
                     }
                     return@collect
@@ -306,14 +303,17 @@ class PostDetailViewModel(
                 // Marking read on *opening* instead looked equivalent and was not: opening an
                 // uncached post offline shows nothing but an error, and the thread still ended up
                 // dimmed in the list as though it had been read.
-                if (!sourceState.value.onlyAuthor && !scannedBeyondUserRead) {
+                if (!sourceState.value.onlyAuthor) {
                     repository.markThreadRead(postId, prepared.loadedFloor)
                 }
                 // Reading the last page is being told about every reply on it, so a followed thread
                 // must not announce those replies later. Only the last page: floor #10 on page 1 of
                 // forty says nothing about how many replies the thread has.
-                if (!sourceState.value.onlyAuthor && !scannedBeyondUserRead) {
-                    prepared.lastFloor?.let { trackedThreads?.advance(postId, it) }
+                if (!sourceState.value.onlyAuthor) {
+                    prepared.lastFloor?.let { floor ->
+                        lastReportedTailFloor = maxOf(lastReportedTailFloor, floor)
+                        trackedThreads?.advance(postId, floor)
+                    }
                 }
             }
         }
@@ -947,54 +947,54 @@ class PostDetailViewModel(
     }
 
     /**
-     * Loads any remaining thread pages into Room so cross-page replies referencing this root floor
-     * join the open conversation sheet. Reuses the same contiguous extension pattern as [scanAuthorPages].
+     * Scans remaining thread pages out-of-band via [PostRepository.peekThreadPage] so cross-page
+     * replies join the open conversation sheet without writing unread pages into Room or advancing
+     * read / tracked-thread baselines.
      */
     fun scanConversationPages() {
         val sheet = sourceState.value.conversationSheet ?: return
         if (sheet.isScanningAllPages) return
         val generation = ++conversationScanGeneration
         conversationScanJob?.cancel()
+        val initialState = sourceState.value
+        val loadedPages = (initialState.firstLoadedPage..initialState.lastLoadedPage).toSet()
+        val alreadyCovered = (loadedPages + initialState.scannedConversationPages).toMutableSet()
+        var total = maxOf(initialState.totalPages, alreadyCovered.maxOrNull() ?: 1)
         updateState { state ->
             state.copy(
-                conversationSheet = state.conversationSheet?.copy(isScanningAllPages = true, scanError = null),
+                conversationSheet = state.conversationSheet?.copy(
+                    isScanningAllPages = true,
+                    scanError = null,
+                    scanChecked = alreadyCovered.count { it in 1..total },
+                    scanTotal = total,
+                ),
             )
         }
         conversationScanJob = viewModelScope.launch {
             runCatchingExceptCancellation {
-                val cached = repository.cachedPages(postId) ?: (sourceState.value.firstLoadedPage..sourceState.value.lastLoadedPage)
-                val lastBeforeScan = cached.last
-                var first = cached.first
-                var last = cached.last
-                var total = sourceState.value.totalPages
-                updateState { state ->
-                    state.copy(
-                        conversationSheet = state.conversationSheet?.copy(
-                            scanChecked = last - first + 1,
-                            scanTotal = total,
-                        ),
-                    )
-                }
-                suspend fun fetch(page: Int) {
-                    if (page > lastBeforeScan) {
-                        // Flag before extendThread writes to Room so neither in-flight nor
-                        // post-scan Room emissions can advance tracked-thread / read baselines.
-                        scannedBeyondUserRead = true
+                var page = 1
+                while (page <= total) {
+                    if (page !in alreadyCovered) {
+                        val detail =
+                            withContext(dispatchers.default) {
+                                repository.peekThreadPage(postId, page)
+                            } ?: throw SiteException(SiteError.Unknown)
+                        total = maxOf(total, detail.totalPages)
+                        alreadyCovered += page
+                        updateState { state ->
+                            val merged = mergePeekedPage(state.peekedFloors, detail, page)
+                            state.copy(
+                                peekedFloors = merged,
+                                scannedConversationPages = state.scannedConversationPages + page,
+                                conversationSheet = state.conversationSheet?.copy(
+                                    scanChecked = alreadyCovered.count { it in 1..total },
+                                    scanTotal = total,
+                                ),
+                            )
+                        }
                     }
-                    total = repository.extendThread(postId, page)
-                    first = minOf(first, page)
-                    last = maxOf(last, page)
-                    updateState { state ->
-                        state.copy(
-                            conversationSheet = state.conversationSheet?.copy(
-                                scanChecked = last - first + 1,
-                                scanTotal = total,
-                            ),
-                        )
-                    }
+                    page++
                 }
-                while (first > 1) fetch(first - 1)
-                while (last < total) fetch(last + 1)
             }.onFailure { error ->
                 if (generation == conversationScanGeneration) {
                     updateState { state ->
@@ -1108,20 +1108,16 @@ class PostDetailViewModel(
         if (sourceState.value.onlyAuthor) return
         readingPosition.value = ReadingPosition(page, floor)
         val state = sourceState.value
-        if (scannedBeyondUserRead && page >= state.totalPages) {
-            scannedBeyondUserRead = false
-            advanceReadProgressForLoadedTail()
-        }
-    }
-
-    private fun advanceReadProgressForLoadedTail() {
-        val state = sourceState.value
-        if (state.onlyAuthor || !state.hasContent) return
-        val loadedFloor = lastFloorNumber(state.comments)
-        val lastFloor = loadedFloor.takeIf { state.lastLoadedPage >= state.totalPages && !state.hasNextPage }
-        viewModelScope.launch {
-            repository.markThreadRead(postId, loadedFloor)
-            if (lastFloor != null) trackedThreads?.advance(postId, lastFloor)
+        val reachedFloor = floor?.let(NodeSeekSite::parseFloorNumber) ?: 0
+        if (state.hasContent && page >= state.totalPages && state.lastLoadedPage >= state.totalPages && !state.hasNextPage) {
+            val loadedFloor = maxOf(lastFloorNumber(state.comments), reachedFloor)
+            if (loadedFloor > lastReportedTailFloor) {
+                lastReportedTailFloor = loadedFloor
+                viewModelScope.launch {
+                    repository.markThreadRead(postId, loadedFloor)
+                    trackedThreads?.advance(postId, loadedFloor)
+                }
+            }
         }
     }
 
@@ -1138,10 +1134,6 @@ class PostDetailViewModel(
         if (target > state.totalPages) return
         val scroll = PendingScroll(target, floor)
         if (target in state.firstLoadedPage..state.lastLoadedPage) {
-            if (scannedBeyondUserRead && target >= state.totalPages) {
-                scannedBeyondUserRead = false
-                advanceReadProgressForLoadedTail()
-            }
             updateState { it.copy(pendingScroll = scroll) }
             return
         }
@@ -1312,8 +1304,7 @@ class PostDetailViewModel(
                 store.untrack(postId)
                 return@launch
             }
-            val complete =
-                state.hasContent && !state.hasNextPage && state.lastLoadedPage >= state.totalPages && !scannedBeyondUserRead
+            val complete = state.hasContent && !state.hasNextPage && state.lastLoadedPage >= state.totalPages
             val known = if (complete) lastFloorNumber(state.comments) else null
             val added =
                 store.track(
@@ -1381,15 +1372,9 @@ class PostDetailViewModel(
                     } else {
                         repository.extendThread(postId, page)
                     }
-                    if (scrollTo != null || (replacesWindow && scannedBeyondUserRead)) awaitPublishedThread()
+                    if (scrollTo != null) awaitPublishedThread()
                 }.onSuccess {
                     if (page == 1) pinRefreshRequired = false
-                    if (scannedBeyondUserRead && (replacesWindow || tail || page >= sourceState.value.totalPages)) {
-                        scannedBeyondUserRead = false
-                        if (tail || page >= sourceState.value.totalPages) {
-                            advanceReadProgressForLoadedTail()
-                        }
-                    }
                     // Neither content nor the read mark is applied here: both follow from the Room
                     // observation above, so there is exactly one path by which either can happen.
                     updateState {
@@ -1399,6 +1384,7 @@ class PostDetailViewModel(
                             isPrepending = false,
                             isRefreshing = false,
                             isRefreshingTail = false,
+                            scannedConversationPages = if (replacesWindow) emptySet() else it.scannedConversationPages,
                             pendingScroll = scrollTo ?: it.pendingScroll,
                         )
                     }
@@ -1472,7 +1458,7 @@ class PostDetailViewModel(
         private const val POSITION_WRITE_DELAY_MILLIS = 500L
         private const val AUTHOR_RETRY_MILLIS = 60_000L
         private const val MAX_REPLY_AUTHORS = 256
-        private const val MAX_PEEKED_FLOORS = 200
+        private const val MAX_PEEKED_FLOORS = 2_000
     }
 }
 
@@ -1578,8 +1564,10 @@ data class PostDetailUiState(
     val conversationSheet: ConversationSheetState? = null,
     /** Where the reader jumped from via Quote Peek or a Conversation Sheet, for one-tap return. */
     val returnOrigin: ReturnOrigin? = null,
-    /** Out-of-band floors loaded via Quote Peek without mutating the Room reading window. */
+    /** Out-of-band floors loaded via Quote Peek or conversation scans without mutating Room. */
     internal val peekedFloors: Map<Int, PeekedFloor> = emptyMap(),
+    /** Thread pages covered out-of-band by conversation scanning during this visit. */
+    internal val scannedConversationPages: Set<Int> = emptySet(),
     /** Produced with the sorted projection, not on flag changes or during composition. */
     internal val readingIndex: ReadingIndex? = null,
     internal val reports: Map<RichNode.CodeBlock, List<QualityReportParser.Part>> = emptyMap(),
@@ -1783,14 +1771,23 @@ internal class ReadingViewCache {
             ReadingIndex(
                 state = ordered,
                 extraConversationFloors = extraConversationFloors,
-                threadLoadedPageCount = (source.lastLoadedPage - source.firstLoadedPage + 1).coerceAtLeast(1),
-                threadTotalPages = source.totalPages,
+                threadLoadedPageCount = source.coveredConversationPageCount(),
+                threadTotalPages = maxOf(source.totalPages, source.scannedConversationPages.maxOrNull() ?: 1),
             )
         return ordered.copy(readingIndex = index).also {
             inputs = key
             view = it
         }
     }
+}
+
+private fun PostDetailUiState.coveredConversationPageCount(): Int {
+    val loadedRange = firstLoadedPage..lastLoadedPage
+    val loadedCount = (lastLoadedPage - firstLoadedPage + 1).coerceAtLeast(1)
+    if (scannedConversationPages.isEmpty()) return loadedCount
+    val total = maxOf(totalPages, scannedConversationPages.maxOrNull() ?: 1)
+    val extra = scannedConversationPages.count { it in 1..total && it !in loadedRange }
+    return (loadedCount + extra).coerceAtMost(total)
 }
 
 private fun PostDetailUiState.loadedConversationFloors(): Map<Int, PeekedFloor> {
@@ -1838,6 +1835,7 @@ private data class ReadingViewInputs(
     val onlyAuthor: Boolean,
     val nestedReplyMode: NestedReplyMode,
     val peekedFloors: Map<Int, PeekedFloor>,
+    val scannedConversationPages: Set<Int>,
     val body: PostContent?,
     val showBlockedContent: Boolean,
 ) {
@@ -1855,6 +1853,7 @@ private data class ReadingViewInputs(
         onlyAuthor = state.onlyAuthor,
         nestedReplyMode = state.nestedReplyMode,
         peekedFloors = state.peekedFloors,
+        scannedConversationPages = state.scannedConversationPages,
         body = state.body,
         showBlockedContent = state.showBlockedContent,
     )

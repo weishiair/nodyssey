@@ -601,12 +601,36 @@ fun PostDetailScreen(
     LaunchedEffect(listState) {
         snapshotFlow {
             val current = latestState
+            val index = latestIndex
             val page = visiblePage
             // Opening at the top and immediately leaving must not overwrite a previous position.
             if (!current.hasContent || (page == 1 && !listState.canScrollBackward)) return@snapshotFlow null
-            val slot = listState.firstVisibleItemIndex - current.headerItemCount
-            val floor = latestIndex.visibleIndices.getOrNull(slot)?.let { current.comments.getOrNull(it)?.floor }
-            page to floor
+            val firstSlot = listState.firstVisibleItemIndex - current.headerItemCount
+            val firstFloor = index.visibleIndices.getOrNull(firstSlot)?.let { current.comments.getOrNull(it)?.floor }
+            val visibleSlots =
+                listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                    val slot = item.index - current.headerItemCount
+                    slot.takeIf { it in index.visibleIndices.indices }
+                }
+            val latestFloor = index.loadedFloor
+            val reachedEnd =
+                current.lastLoadedPage >= current.totalPages &&
+                    (!listState.canScrollForward || visibleSlots.lastOrNull() == index.visibleIndices.lastIndex)
+            if (reachedEnd && latestFloor > 0) {
+                val lastVisibleIndex =
+                    visibleSlots
+                        .asReversed()
+                        .map { index.visibleIndices[it] }
+                        .firstOrNull { !current.isCrossPageHotCopy(it) }
+                val lastVisiblePage = lastVisibleIndex?.let { current.commentPages.getOrNull(it) }
+                val foldedLatestVisible =
+                    latestFloor in index.foldedFloors &&
+                        index.floorPositions[latestFloor]?.let { it in visibleSlots } == true
+                if (foldedLatestVisible || (lastVisiblePage != null && lastVisiblePage > page)) {
+                    return@snapshotFlow current.totalPages.coerceAtLeast(1) to "#$latestFloor"
+                }
+            }
+            page to firstFloor
         }.collect { position ->
             if (position != null) latestOnReadingPositionChange(position.first, position.second)
         }
@@ -690,8 +714,9 @@ fun PostDetailScreen(
             val latestFloor = readingIndex.loadedFloor
             val latestIsFolded = latestFloor in readingIndex.foldedFloors
             scope.launch {
-                listState.animateScrollToItem(targetIndex)
                 if (latestIsFolded) highlightedFloor = FloorHighlight(latestFloor)
+                listState.animateScrollToItem(targetIndex)
+                latestOnReadingPositionChange(last, latestFloor.takeIf { it > 0 }?.let { "#$it" })
             }
         } else {
             pendingLatestPage = last
@@ -744,6 +769,7 @@ fun PostDetailScreen(
                 if (latestFloor in readingIndex.foldedFloors) {
                     highlightedFloor = FloorHighlight(latestFloor)
                 }
+                latestOnReadingPositionChange(requestedLatest, latestFloor.takeIf { it > 0 }?.let { "#$it" })
                 pendingLatestPage = null
                 if (pending != null && pending.floor == null && pending.page == requestedLatest) {
                     onScrollHandled()

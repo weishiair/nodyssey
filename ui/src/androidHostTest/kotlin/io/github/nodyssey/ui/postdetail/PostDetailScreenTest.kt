@@ -1730,6 +1730,79 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         composeRule.onNodeWithText("四十五楼最底部的隐藏回复", substring = true).assertIsDisplayed()
     }
 
+    @Test
+    fun `go to latest explicitly reports last page and folded newest floor when already cached`() {
+        val reported = mutableListOf<Pair<Int, String?>>()
+        val page1Replies = (1..7).map { floor ->
+            content("page one reply #$floor", author = "u$floor", floor = "#$floor")
+        }
+        val foldedLastPage = (8..10).map { floor ->
+            content("reply #$floor", author = "u$floor", floor = "#$floor").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef("u7", "#7", "/post-1-1#7"),
+                            InlineNode.Text(" folded reply #$floor"),
+                        ),
+                    ),
+                ),
+            )
+        }
+        setScreen(
+            PostDetailUiState(
+                postId = 1,
+                title = "cached folded latest",
+                body = content("opening post"),
+                comments = page1Replies + foldedLastPage,
+                commentPages = List(7) { 1 } + List(3) { 2 },
+                firstLoadedPage = 1,
+                lastLoadedPage = 2,
+                totalPages = 2,
+                hasNextPage = false,
+            ),
+            onReadingPositionChange = { page, floor -> reported += page to floor },
+        )
+
+        composeRule.onNodeWithContentDescription("点击跳楼", substring = true).performClick()
+        composeRule.onNodeWithText("到最新").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2 to "#10", reported.lastOrNull())
+    }
+
+    @Test
+    @Config(shadows = [NoopMagnifier::class])
+    fun `scrolling to the bottom of a cached multi-page thread reports the lone last-page floor`() {
+        val reported = mutableListOf<Pair<Int, String?>>()
+        val page1Replies = (1..10).map { floor ->
+            content("第一页第 $floor 楼，拉长一点让列表需要滚动到底部", author = "u$floor", floor = "#$floor")
+        }
+        val loneLastPageReply = content("第二页唯一一条最新回复", author = "u11", floor = "#11")
+        setScreen(
+            PostDetailUiState(
+                postId = 1,
+                title = "single reply on last page",
+                body = content("opening post"),
+                comments = page1Replies + loneLastPageReply,
+                commentPages = List(10) { 1 } + 2,
+                firstLoadedPage = 1,
+                lastLoadedPage = 2,
+                totalPages = 2,
+                hasNextPage = false,
+            ),
+            onReadingPositionChange = { page, floor -> reported += page to floor },
+        )
+
+        repeat(4) {
+            composeRule.onNode(hasScrollToIndexAction()).performTouchInput {
+                swipeUp(startY = bottom * 0.85f, endY = top + 40f)
+            }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("第二页唯一一条最新回复").assertIsDisplayed()
+        assertEquals(2 to "#11", reported.lastOrNull())
+    }
+
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
     private fun jumpedState(
         floors: List<Int> = (121..130).toList(),

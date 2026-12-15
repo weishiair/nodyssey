@@ -2354,7 +2354,7 @@ class PostDetailViewModelTest {
     }
 
     @Test
-    fun `scanning conversation pages does not advance tracked thread baseline until reader visits last page`() =
+    fun `scanning conversation pages leaves Room and tracked baseline untouched even after recreating ViewModel`() =
         runTest(dispatcher) {
             val tracked = TrackedThreadStore(database.trackedThreadDao(), clock)
             tracked.track(42, "thread 42", commentCount = 10)
@@ -2364,9 +2364,23 @@ class PostDetailViewModelTest {
                 detail.copy(
                     comments = detail.comments.mapIndexed { i, c ->
                         val floorNum = start + i
+                        val nodes =
+                            if (floorNum == 30) {
+                                listOf(
+                                    RichNode.Paragraph(
+                                        listOf(
+                                            InlineNode.QuoteRef("tester", "#1", "/post-$postId-1#1"),
+                                            InlineNode.Text(" 跨页尾楼回复"),
+                                        ),
+                                    ),
+                                )
+                            } else {
+                                c.nodes
+                            }
                         c.copy(
                             commentId = 1000L + floorNum,
                             floor = "#$floorNum",
+                            nodes = nodes,
                             reactions = PostReactions(upvoteCount = 1, upvoted = false),
                         )
                     },
@@ -2380,19 +2394,28 @@ class PostDetailViewModelTest {
             vm.openConversation(1)
             vm.scanConversationPages()
             advanceUntilIdle()
-            assertEquals(3, vm.uiState.value.lastLoadedPage)
+            val index = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(listOf(30), index.nestedGraph.conversationChildren(1).map { it.floorNumber })
+            assertEquals(3, index.threadLoadedPageCount)
+            assertEquals(1, vm.uiState.value.lastLoadedPage)
+            assertEquals(1..1, repository.cachedPages(42))
             assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
 
-            // Closing the sheet or triggering a subsequent Room emission on page 1 must still keep
-            // the tracked baseline untouched until the reader actually reaches page 3.
+            // Closing the sheet, reacting on page 1, and even exiting and re-entering the thread
+            // with a fresh ViewModel on the same Room database must still preserve baseline #10.
             vm.closeConversation()
             advanceUntilIdle()
             vm.react(1001L, ReactionAction.Upvote)
             advanceUntilIdle()
             assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
 
-            // Once the reader scrolls onto the last page, the tracked baseline advances to #30.
-            vm.recordReadingPosition(3, "#30")
+            val reentered = viewModel(trackedThreads = tracked)
+            advanceUntilIdle()
+            assertEquals(1, reentered.uiState.value.lastLoadedPage)
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Once the reader actually navigates to page 3, the tracked baseline advances to #30.
+            reentered.loadPage(3)
             advanceUntilIdle()
             assertEquals(listOf(30), tracked.all().map { it.lastKnownCount })
         }
