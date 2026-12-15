@@ -11,13 +11,19 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,7 +111,6 @@ import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
-import io.github.plaza.designsys.theme.nativeControls
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -143,13 +149,17 @@ internal fun ConversationThreadSheet(
     val eink = LocalEinkMode.current
     val listState = rememberLazyListState()
 
-    // Scroll straight to a requested child floor when opening from a specific nested preview row
-    // or when scanning re-roots the open conversation under an earlier ancestor.
+    // Scroll straight to a requested child floor once when opening from a specific nested preview
+    // row or when scanning re-roots the open conversation under an earlier ancestor, without
+    // yanking the reader back when later scanned pages append more children.
+    var scrolledToTarget by remember(sheet.rootFloor, sheet.highlightFloor) { mutableStateOf(false) }
     LaunchedEffect(sheet.rootFloor, sheet.highlightFloor, children.size) {
         val target = sheet.highlightFloor ?: return@LaunchedEffect
+        if (scrolledToTarget) return@LaunchedEffect
         val index = children.indexOfFirst { it.floorNumber == target }
         if (index >= 0) {
             listState.scrollToItem(index + 2)
+            scrolledToTarget = true
         }
     }
 
@@ -161,12 +171,28 @@ internal fun ConversationThreadSheet(
             stringResource(Res.string.post_conversation_subtitle, children.size)
         }
 
+    // Reserve top safe-area clearance outside ModalBottomSheet's draggable Surface and exclude Top
+    // from contentWindowInsets, paired with a fixed-height weighted LazyColumn below:
+    // 1. Material 3's internal SheetWindowInsets subtracts the sheet's drag offset from Top insets;
+    //    when a wrap-content sheet sits near full screen, shrinking Top mid-drag shrinks the sheet,
+    //    re-triggers DraggableAnchorsNode.updateAnchors -> trySnapTo(Expanded), and causes a
+    //    vertical jitter loop on downward drag.
+    // 2. If updateAnchors runs while AnchoredDraggableState.dragMutex is held (e.g. during a drag,
+    //    fling, or page-scan resize), trySnapTo fails and leaves dragTarget non-null; subsequent
+    //    1-arg anchoredDrag calls never clear dragTarget, leaving isAnimationRunning stuck true so
+    //    AnchoredDraggableNode consumes all drags in PointerEventPass.Initial and locks LazyColumn
+    //    upward scrolling at 0px. Keeping the sheet height constant prevents both failure modes.
     PlazaSheet(
         onDismiss = onDismiss,
+        modifier =
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .padding(top = Spacing.md),
         containerColor = layers.card,
         title = title,
         subtitle = subtitle,
         preferLargeNativeSheet = true,
+        contentWindowInsets = { WindowInsets.navigationBars },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -182,199 +208,197 @@ internal fun ConversationThreadSheet(
             }
         },
     ) {
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                item(key = "root") {
-                    when {
-                        sheet.isLoadingRoot -> {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            item(key = "root") {
+                when {
+                    sheet.isLoadingRoot -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            PlazaSpinner(size = 16.dp, strokeWidth = 1.8.dp)
+                            Text(
+                                text = stringResource(Res.string.post_conversation_root_loading, sheet.rootFloor),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    rootContent == null -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (eink) layers.card else layers.inset,
+                            border = if (eink) BorderStroke(1.dp, scheme.outlineVariant) else null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
+                                modifier = Modifier.fillMaxWidth().padding(Spacing.md),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                PlazaSpinner(size = 16.dp, strokeWidth = 1.8.dp)
                                 Text(
-                                    text = stringResource(Res.string.post_conversation_root_loading, sheet.rootFloor),
+                                    text = stringResource(Res.string.post_conversation_root_missing, sheet.rootFloor),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
                                 )
-                            }
-                        }
-
-                        rootContent == null -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (eink) layers.card else layers.inset,
-                                border = if (eink) BorderStroke(1.dp, scheme.outlineVariant) else null,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(Spacing.md),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = stringResource(Res.string.post_conversation_root_missing, sheet.rootFloor),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (sheet.rootError != null) {
-                                        TextButton(onClick = onRetryRoot) {
-                                            Text(stringResource(Res.string.action_retry))
-                                        }
+                                if (sheet.rootError != null) {
+                                    TextButton(onClick = onRetryRoot) {
+                                        Text(stringResource(Res.string.action_retry))
                                     }
                                 }
                             }
                         }
-
-                        else -> {
-                            ConversationRootCard(
-                                rootFloor = sheet.rootFloor,
-                                content = rootContent,
-                                showBlockedContent = showBlockedContent,
-                                pending = pendingReactionFor(rootContent),
-                                onJumpToRoot = { onJumpToFloor("#${sheet.rootFloor}") },
-                                onAuthorClick = onAuthorClick,
-                                onOpenBrowser = onOpenBrowser,
-                                onImageClick = onImageClick,
-                                onQuoteRefClick = { ref -> onQuoteRefClick(ref, rootSourcePage, "#${sheet.rootFloor}") },
-                                onReact = { onReact(rootContent, it) },
-                                onReply = if (rootContent.isMine) null else ({ onReplyToFloor(rootContent) }),
-                                onEdit = if (rootContent.isMine) ({ onEditFloor(rootContent, rootSourcePage) }) else null,
-                                onMore = { onOpenFloorActions(rootContent, rootSourcePage) },
-                                voteContent = voteContent,
-                                stardustContent = stardustContent,
-                            )
-                        }
                     }
-                }
 
-                if (children.isNotEmpty()) {
-                    item(key = "header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.post_conversation_list_header),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = scheme.onSurfaceVariant,
-                            )
-                            if (totalPages > 1) {
-                                ConversationHeaderScanControl(
-                                    loadedPageCount = loadedPageCount.coerceAtMost(totalPages),
-                                    totalPages = totalPages,
-                                    isScanning = sheet.isScanningAllPages,
-                                    scanChecked = sheet.scanChecked,
-                                    scanTotal = sheet.scanTotal,
-                                    hasError = sheet.scanError != null,
-                                    onScanAllPages = onScanAllPages,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                itemsIndexed(
-                    items = children,
-                    key = { _, entry -> "child-${entry.floorNumber}" },
-                ) { index, entry ->
-                    val highlighted = sheet.highlightFloor == entry.floorNumber
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        if (index > 0) {
-                            HorizontalDivider(color = layers.divider.copy(alpha = 0.55f))
-                        }
-                        ConversationChildItem(
+                    else -> {
+                        ConversationRootCard(
                             rootFloor = sheet.rootFloor,
-                            entry = entry,
+                            content = rootContent,
                             showBlockedContent = showBlockedContent,
-                            highlighted = highlighted,
-                            darkTheme = darkTheme,
-                            eink = eink,
-                            pending = pendingReactionFor(entry.comment),
-                            onJumpToFloor = { onJumpToFloor("#${entry.floorNumber}") },
+                            pending = pendingReactionFor(rootContent),
+                            onJumpToRoot = { onJumpToFloor("#${sheet.rootFloor}") },
                             onAuthorClick = onAuthorClick,
                             onOpenBrowser = onOpenBrowser,
                             onImageClick = onImageClick,
-                            onQuoteRefClick = { ref -> onQuoteRefClick(ref, entry.sourcePage, "#${entry.floorNumber}") },
-                            onReact = { onReact(entry.comment, it) },
-                            onReply = if (entry.comment.isMine) null else ({ onReplyToFloor(entry.comment) }),
-                            onEdit = if (entry.comment.isMine) ({ onEditFloor(entry.comment, entry.sourcePage) }) else null,
-                            onMore = { onOpenFloorActions(entry.comment, entry.sourcePage) },
+                            onQuoteRefClick = { ref -> onQuoteRefClick(ref, rootSourcePage, "#${sheet.rootFloor}") },
+                            onReact = { onReact(rootContent, it) },
+                            onReply = if (rootContent.isMine) null else ({ onReplyToFloor(rootContent) }),
+                            onEdit = if (rootContent.isMine) ({ onEditFloor(rootContent, rootSourcePage) }) else null,
+                            onMore = { onOpenFloorActions(rootContent, rootSourcePage) },
                             voteContent = voteContent,
                             stardustContent = stardustContent,
                         )
                     }
                 }
-
-                if (children.isEmpty() && totalPages > 1) {
-                    item(key = "scan-strip") {
-                        ConversationScanStrip(
-                            loadedPageCount = loadedPageCount.coerceAtMost(totalPages),
-                            totalPages = totalPages,
-                            isScanning = sheet.isScanningAllPages,
-                            scanChecked = sheet.scanChecked,
-                            scanTotal = sheet.scanTotal,
-                            hasError = sheet.scanError != null,
-                            onScanAllPages = onScanAllPages,
-                        )
-                    }
-                }
             }
 
-            if (rootContent != null && !rootContent.isMine) {
-                HorizontalDivider(color = layers.divider)
-                Row(
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .then(if (nativeControls) Modifier else Modifier.navigationBarsPadding())
-                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                ) {
-                    Surface(
-                        onClick = { onReplyToFloor(rootContent) },
-                        shape = CircleShape,
-                        color = if (eink) layers.card else layers.inset,
-                        border = if (eink) BorderStroke(1.dp, scheme.outlineVariant) else null,
-                        modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+            if (children.isNotEmpty()) {
+                item(key = "header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                text =
-                                stringResource(
-                                    Res.string.post_conversation_reply_placeholder,
-                                    rootContent.authorName,
-                                    sheet.rootFloor,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Text(
+                            text = stringResource(Res.string.post_conversation_list_header),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onSurfaceVariant,
+                        )
+                        if (totalPages > 1) {
+                            ConversationHeaderScanControl(
+                                loadedPageCount = loadedPageCount.coerceAtMost(totalPages),
+                                totalPages = totalPages,
+                                isScanning = sheet.isScanningAllPages,
+                                scanChecked = sheet.scanChecked,
+                                scanTotal = sheet.scanTotal,
+                                hasError = sheet.scanError != null,
+                                onScanAllPages = onScanAllPages,
                             )
                         }
                     }
-                    FilledTonalButton(
-                        onClick = { onReplyToFloor(rootContent) },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                }
+            }
+
+            itemsIndexed(
+                items = children,
+                key = { _, entry -> "child-${entry.floorNumber}" },
+            ) { index, entry ->
+                val highlighted = sheet.highlightFloor == entry.floorNumber
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    if (index > 0) {
+                        HorizontalDivider(color = layers.divider.copy(alpha = 0.55f))
+                    }
+                    ConversationChildItem(
+                        rootFloor = sheet.rootFloor,
+                        entry = entry,
+                        showBlockedContent = showBlockedContent,
+                        highlighted = highlighted,
+                        darkTheme = darkTheme,
+                        eink = eink,
+                        pending = pendingReactionFor(entry.comment),
+                        onJumpToFloor = { onJumpToFloor("#${entry.floorNumber}") },
+                        onAuthorClick = onAuthorClick,
+                        onOpenBrowser = onOpenBrowser,
+                        onImageClick = onImageClick,
+                        onQuoteRefClick = { ref -> onQuoteRefClick(ref, entry.sourcePage, "#${entry.floorNumber}") },
+                        onReact = { onReact(entry.comment, it) },
+                        onReply = if (entry.comment.isMine) null else ({ onReplyToFloor(entry.comment) }),
+                        onEdit = if (entry.comment.isMine) ({ onEditFloor(entry.comment, entry.sourcePage) }) else null,
+                        onMore = { onOpenFloorActions(entry.comment, entry.sourcePage) },
+                        voteContent = voteContent,
+                        stardustContent = stardustContent,
+                    )
+                }
+            }
+
+            if (children.isEmpty() && totalPages > 1) {
+                item(key = "scan-strip") {
+                    ConversationScanStrip(
+                        loadedPageCount = loadedPageCount.coerceAtMost(totalPages),
+                        totalPages = totalPages,
+                        isScanning = sheet.isScanningAllPages,
+                        scanChecked = sheet.scanChecked,
+                        scanTotal = sheet.scanTotal,
+                        hasError = sheet.scanError != null,
+                        onScanAllPages = onScanAllPages,
+                    )
+                }
+            }
+        }
+
+        if (rootContent != null && !rootContent.isMine) {
+            HorizontalDivider(color = layers.divider)
+            Row(
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                Surface(
+                    onClick = { onReplyToFloor(rootContent) },
+                    shape = CircleShape,
+                    color = if (eink) layers.card else layers.inset,
+                    border = if (eink) BorderStroke(1.dp, scheme.outlineVariant) else null,
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text(stringResource(Res.string.post_reply_action))
+                        Text(
+                            text =
+                            stringResource(
+                                Res.string.post_conversation_reply_placeholder,
+                                rootContent.authorName,
+                                sheet.rootFloor,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-            } else if (!nativeControls) {
-                Spacer(Modifier.navigationBarsPadding())
+                FilledTonalButton(
+                    onClick = { onReplyToFloor(rootContent) },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(stringResource(Res.string.post_reply_action))
+                }
             }
+        } else {
+            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }

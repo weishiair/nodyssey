@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.model.PostContent
@@ -1387,6 +1388,190 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(listOf(crossPageImage), state.imageGalleryFor(crossPageImage))
         assertEquals(listOf(mainImage), state.imageGalleryFor(mainImage))
         assertEquals(listOf("https://img.example/unlisted.png"), state.imageGalleryFor("https://img.example/unlisted.png"))
+    }
+
+    @Test
+    @Config(shadows = [NoopMagnifier::class])
+    fun `conversation sheet keeps constant height while scanning pages and scrolls to newly scanned replies`() {
+        val root = content("瓦工，一直有货", author = "余承东Official", floor = "#4")
+        fun reply(floor: Int, page: Int, targetAuthor: String, targetFloor: Int, text: String) =
+            content(text, author = "user$floor", floor = "#$floor").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef(targetAuthor, "#$targetFloor", "/post-42-$page#$targetFloor"),
+                            InlineNode.Text(" $text"),
+                        ),
+                    ),
+                ),
+            )
+
+        val initialReply = reply(10, 1, "余承东Official", 4, "大佬，瓦工太高档")
+        val moreReplies = listOf(
+            reply(16, 2, "user10", 10, "还有一个taxi和小秘书，taxi更平民一点，长一点的文字确保换两行显示"),
+            reply(29, 3, "余承东Official", 4, "瓦工这种价格谁会买？都是三网精品和大妈一比，黑的没边了。"),
+            reply(31, 4, "user10", 10, "第四页的一条长回复内容，用来撑开整个对话抽屉的高度，让列表超过屏幕"),
+            reply(35, 4, "余承东Official", 4, "第四页第二条回复内容，继续把对话抽屉撑到远超单屏可视区域"),
+            reply(41, 5, "user10", 10, "第五页第一条回复内容，用来确认跨页扫描后列表能正常向下滚动"),
+            reply(45, 5, "余承东Official", 4, "第五页的最后一条隐藏回复，向上滑动必须能滚出来看到它"),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 42,
+                title = "美西三网优化好鸡",
+                body = content("主楼正文"),
+                comments = listOf(root, initialReply),
+                commentPages = listOf(1, 1),
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 5,
+                hasNextPage = true,
+                conversationSheet = ConversationSheetState(rootFloor = 4),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-42-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onScanConversationPages = {
+                        state = state.copy(
+                            conversationSheet = state.conversationSheet?.copy(
+                                isScanningAllPages = true,
+                                scanChecked = 1,
+                                scanTotal = 5,
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val initialTitleTop = composeRule.onNodeWithText("4楼的对话").fetchSemanticsNode().boundsInRoot.top
+        val initialSheetBounds = composeRule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().last().boundsInRoot
+
+        composeRule.onNodeWithText("扫描全帖", substring = true).performClick()
+        composeRule.waitForIdle()
+
+        // Simulate incremental page-by-page arrival from Room as extendThread runs.
+        for (k in 1..moreReplies.size) {
+            val loaded = listOf(root, initialReply) + moreReplies.take(k)
+            val pages = listOf(1, 1) + moreReplies.take(k).map { 2 + (k - 1).coerceAtMost(3) }
+            state = state.copy(
+                comments = loaded,
+                commentPages = pages,
+                lastLoadedPage = pages.max(),
+                hasNextPage = k < moreReplies.size,
+                conversationSheet = state.conversationSheet?.copy(
+                    isScanningAllPages = k < moreReplies.size,
+                    scanChecked = pages.max(),
+                    scanTotal = 5,
+                ),
+            )
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText("共 7 条回复").assertIsDisplayed()
+        // Sheet top and list viewport remain invariant as replies stream in, avoiding
+        // DraggableAnchorsNode.updateAnchors recalculations mid-gesture or mid-scan.
+        assertEquals(initialTitleTop, composeRule.onNodeWithText("4楼的对话").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        val afterScanNodes = composeRule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes()
+        assertEquals(initialSheetBounds, afterScanNodes.last().boundsInRoot)
+
+        // The 7th reply starts off-screen, then scrolls cleanly into view on upward swipes.
+        composeRule.onAllNodesWithText("第五页的最后一条隐藏回复", substring = true).assertCountEquals(0)
+        repeat(3) {
+            composeRule.onAllNodes(hasScrollToIndexAction())[afterScanNodes.lastIndex].performTouchInput {
+                swipeUp(startY = bottom * 0.85f, endY = top + 40f)
+            }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("第五页的最后一条隐藏回复", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(shadows = [NoopMagnifier::class])
+    fun `conversation sheet does not yank scroll back to highlighted floor when scanned pages append`() {
+        val root = content("根楼内容", author = "op", floor = "#1")
+        fun reply(floor: Int, page: Int, text: String) =
+            content(text, author = "u$floor", floor = "#$floor").copy(
+                nodes = listOf(
+                    RichNode.Paragraph(
+                        listOf(
+                            InlineNode.QuoteRef("op", "#1", "/post-7-$page#1"),
+                            InlineNode.Text(" $text"),
+                        ),
+                    ),
+                ),
+            )
+
+        val initialReplies = listOf(
+            reply(2, 1, "二楼初始高亮回复"),
+            reply(3, 1, "三楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(4, 1, "四楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(5, 1, "五楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(6, 1, "六楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+            reply(7, 1, "七楼长一点的填充回复内容，用来把对话列表高度撑开方便测试滚动"),
+        )
+        val extraReply = reply(25, 2, "第二页扫出来的最新回复，不应把列表拉回二楼")
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 7,
+                title = "scroll stability",
+                body = content("正文"),
+                comments = listOf(root) + initialReplies,
+                commentPages = List(initialReplies.size + 1) { 1 },
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 2,
+                hasNextPage = true,
+                conversationSheet = ConversationSheetState(rootFloor = 1, highlightFloor = 2),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-7-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val highlightedBefore = composeRule.onAllNodesWithText("二楼初始高亮回复", substring = true).fetchSemanticsNodes()
+        assertEquals(2, highlightedBefore.size)
+
+        // Reader scrolls down to the bottom of the currently loaded conversation.
+        val sheetListIndex = composeRule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().lastIndex
+        repeat(3) {
+            composeRule.onAllNodes(hasScrollToIndexAction())[sheetListIndex].performTouchInput {
+                swipeUp(startY = bottom * 0.85f, endY = top + 40f)
+            }
+            composeRule.waitForIdle()
+        }
+        val seventhBefore = composeRule.onNodeWithText("七楼长一点的填充回复内容", substring = true).fetchSemanticsNode().boundsInRoot
+
+        // A later scanned page appends #25; scroll must stay near #7 rather than snapping back to #2.
+        state = state.copy(
+            comments = listOf(root) + initialReplies + extraReply,
+            commentPages = List(initialReplies.size + 1) { 1 } + 2,
+            lastLoadedPage = 2,
+            hasNextPage = false,
+        )
+        composeRule.waitForIdle()
+        val seventhAfter = composeRule.onNodeWithText("七楼长一点的填充回复内容", substring = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(seventhBefore.top, seventhAfter.top, 0.5f)
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
