@@ -2319,6 +2319,40 @@ class PostDetailViewModelTest {
         assertEquals(41, vm.uiState.value.readingIndex?.nestedGraph?.floorContentByNumber?.get(1)?.content?.reactions?.upvoteCount)
     }
 
+    @Test
+    fun `disabling nested replies keeps ReadingIndex nestedGraph uninitialized until explicitly opened`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟", authorUid = 11)
+        val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+            commentId = 2,
+            floor = "#2",
+            authorName = "homelab_er",
+            authorUid = 12,
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 同意")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                comments = listOf(floor1, floor2),
+            )
+        }
+        val settingsFlow = MutableStateFlow(UserSettings(nestedReplyMode = NestedReplyMode.OFF))
+        val vm = PostDetailViewModel(42, repository, session, settings = settingsFlow, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val index = requireNotNull(state.readingIndex)
+        assertEquals(NestedReplyMode.OFF, state.nestedReplyMode)
+        assertFalse(index.isNestedGraphInitialized)
+
+        val visibleUids = state.visibleReplyAuthorUids(setOf(1L), index)
+        assertEquals(setOf(11L), visibleUids)
+        assertFalse(index.isNestedGraphInitialized)
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        assertTrue(requireNotNull(vm.uiState.value.readingIndex).isNestedGraphInitialized)
+        assertEquals(listOf(2), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+    }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

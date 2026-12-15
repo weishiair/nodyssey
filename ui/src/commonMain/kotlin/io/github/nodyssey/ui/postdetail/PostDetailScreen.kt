@@ -672,41 +672,31 @@ fun PostDetailScreen(
         }
     }
 
-    /** Set while 到最新 is waiting for the last page it just asked for. */
-    var pendingBottom by remember { mutableStateOf(false) }
+    /** Target last page while 到最新 is waiting for an unloaded tail page to arrive. */
+    var pendingLatestPage by remember { mutableStateOf<Int?>(null) }
 
     /**
      * 到最新 — the newest floor, which is the foot of the last page rather than its head.
      *
      * Separate from 最后一页 because standing on that page and standing at the end of it are two
-     * different places, and on a thread being replied to it is the second one people mean. The flag
-     * outlives the fetch: the floors are not here yet when the last page has to be asked for, so the
-     * scroll waits for the emission that carries them.
+     * different places, and on a thread being replied to it is the second one people mean. The page
+     * request outlives the fetch: the floors are not here yet when the last page has to be asked for,
+     * so the unified scroll effect below lands directly on the newest floor once that page arrives.
      */
     fun goToLatest() {
         val last = state.totalPages.coerceAtLeast(1)
         if (last in state.firstLoadedPage..state.lastLoadedPage) {
             val targetIndex = state.latestFloorItemIndex(readingIndex)
             val latestFloor = readingIndex.loadedFloor
-            val latestIsFolded = latestFloor > 0 && targetIndex != state.lastItemIndex(readingIndex)
+            val latestIsFolded = latestFloor in readingIndex.foldedFloors
             scope.launch {
                 listState.animateScrollToItem(targetIndex)
                 if (latestIsFolded) highlightedFloor = FloorHighlight(latestFloor)
             }
         } else {
-            pendingBottom = true
+            pendingLatestPage = last
             onLoadPage(last)
         }
-    }
-    LaunchedEffect(pendingBottom, state.lastLoadedPage, state.comments.size) {
-        if (!pendingBottom) return@LaunchedEffect
-        if (state.lastLoadedPage < state.totalPages || state.comments.isEmpty()) return@LaunchedEffect
-        val targetIndex = state.latestFloorItemIndex(readingIndex)
-        val latestFloor = readingIndex.loadedFloor
-        val latestIsFolded = latestFloor > 0 && targetIndex != state.lastItemIndex(readingIndex)
-        listState.scrollToItem(targetIndex)
-        if (latestIsFolded) highlightedFloor = FloorHighlight(latestFloor)
-        pendingBottom = false
     }
 
     /**
@@ -719,14 +709,45 @@ fun PostDetailScreen(
     val openOriginalPost: (() -> Unit)? =
         if ((state.firstLoadedPage > 1 || state.onlyAuthor) && state.hasContent) ({ onJumpToFloor("#0") }) else null
 
-    // Keyed on the pages themselves rather than on how many comments there are: a jump swaps one page
-    // of ten floors for another page of ten floors, so a count would not change and the effect would
-    // never re-run against the content it was waiting for.
-    LaunchedEffect(state.pendingScroll, state.commentPages, state.isLoading, state.body != null) {
-        val target = state.pendingScroll ?: return@LaunchedEffect
-        // A notification can name a new reply on an already cached page. The cached rows are
-        // readable while refreshing, but must not consume the jump before the new snapshot lands.
+    // One unified scroll effect for both 到最新 (`pendingLatestPage`) and explicit jumps
+    // (`pendingScroll`): a last-page fetch whose ViewModel also emits `PendingScroll(last, null)`
+    // lands once on the newest floor and consumes that companion scroll instead of letting a second
+    // effect snap back to the top of the last page.
+    LaunchedEffect(
+        pendingLatestPage,
+        state.pendingScroll,
+        state.commentPages,
+        state.lastLoadedPage,
+        state.isLoading,
+        state.error,
+        state.body != null,
+    ) {
         if (state.isLoading) return@LaunchedEffect
+
+        val requestedLatest = pendingLatestPage
+        if (requestedLatest != null) {
+            val pending = state.pendingScroll
+            val supersededByExplicitJump =
+                pending != null && (pending.floor != null || pending.page != requestedLatest)
+            if (supersededByExplicitJump || state.error != null) {
+                pendingLatestPage = null
+            } else {
+                if (state.lastLoadedPage < requestedLatest || state.comments.isEmpty()) return@LaunchedEffect
+                val targetIndex = state.latestFloorItemIndex(readingIndex)
+                val latestFloor = readingIndex.loadedFloor
+                listState.scrollToItem(targetIndex)
+                if (latestFloor in readingIndex.foldedFloors) {
+                    highlightedFloor = FloorHighlight(latestFloor)
+                }
+                pendingLatestPage = null
+                if (pending != null && pending.floor == null && pending.page == requestedLatest) {
+                    onScrollHandled()
+                }
+                return@LaunchedEffect
+            }
+        }
+
+        val target = state.pendingScroll ?: return@LaunchedEffect
         // The fetch has finished but the new comments may not have flowed out of Room yet; wait for
         // the emission that carries them rather than scrolling to a stale end-of-list.
         if (target.page !in state.firstLoadedPage..state.lastLoadedPage) return@LaunchedEffect
@@ -806,7 +827,7 @@ fun PostDetailScreen(
                 currentFloor = currentFloor,
                 loading = readerLoading,
                 positionReady = state.hasContent && readingLayoutReady &&
-                    state.pendingScroll == null && prependAnchor == null && !pendingBottom,
+                    state.pendingScroll == null && prependAnchor == null && pendingLatestPage == null,
             )
         if (state.hasContent && state.comments.isNotEmpty()) {
             LoadedReadingScrollbar(
@@ -4017,7 +4038,7 @@ internal fun PostDetailUiState.visibleReplyAuthorUids(
     val comment = comments[commentIndex]
     val floorNumber = NodeSeekSite.parseFloorNumber(comment.floor)
     val nested =
-        if (floorNumber != null && !isCrossPageHotCopy(commentIndex)) {
+        if (nestedReplyMode != NestedReplyMode.OFF && !onlyAuthor && floorNumber != null && !isCrossPageHotCopy(commentIndex)) {
             index.nestedGraph.inlinePodChildren(floorNumber).take(2).map(NestedReplyEntry::comment)
         } else {
             emptyList()

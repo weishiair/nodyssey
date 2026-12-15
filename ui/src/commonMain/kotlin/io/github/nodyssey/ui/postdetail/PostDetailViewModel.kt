@@ -129,26 +129,30 @@ class PostDetailViewModel(
         var projected = readingViews.viewOf(sourceState.value)
         // Re-resolve an open conversation drawer whenever newly loaded pages uncover an earlier
         // ancestor (e.g. page 2 opened on #11 -> #12, then page 1 loads #1 so #1 becomes the root).
+        // Guard on [openSheet] before touching [ReadingIndex.nestedGraph] so NestedReplyMode.OFF
+        // never triggers lazy graph construction during ordinary reading.
         val openSheet = sourceState.value.conversationSheet
-        val graph = projected.readingIndex?.nestedGraph
-        if (openSheet != null && graph != null) {
-            val resolvedRoot = graph.rootOf(openSheet.rootFloor)
-            if (resolvedRoot != openSheet.rootFloor) {
-                val preservedHighlight = openSheet.highlightFloor ?: openSheet.rootFloor
-                val rootAvailable = graph.floorContentByNumber[resolvedRoot] != null
-                sourceState.update { current ->
-                    val active = current.conversationSheet ?: return@update current
-                    if (active.rootFloor != openSheet.rootFloor) return@update current
-                    current.copy(
-                        conversationSheet = active.copy(
-                            rootFloor = resolvedRoot,
-                            highlightFloor = preservedHighlight,
-                            isLoadingRoot = if (rootAvailable) false else active.isLoadingRoot,
-                            rootError = if (rootAvailable) null else active.rootError,
-                        ),
-                    )
+        if (openSheet != null) {
+            val graph = projected.readingIndex?.nestedGraph
+            if (graph != null) {
+                val resolvedRoot = graph.rootOf(openSheet.rootFloor)
+                if (resolvedRoot != openSheet.rootFloor) {
+                    val preservedHighlight = openSheet.highlightFloor ?: openSheet.rootFloor
+                    val rootAvailable = graph.floorContentByNumber[resolvedRoot] != null
+                    sourceState.update { current ->
+                        val active = current.conversationSheet ?: return@update current
+                        if (active.rootFloor != openSheet.rootFloor) return@update current
+                        current.copy(
+                            conversationSheet = active.copy(
+                                rootFloor = resolvedRoot,
+                                highlightFloor = preservedHighlight,
+                                isLoadingRoot = if (rootAvailable) false else active.isLoadingRoot,
+                                rootError = if (rootAvailable) null else active.rootError,
+                            ),
+                        )
+                    }
+                    projected = readingViews.viewOf(sourceState.value)
                 }
-                projected = readingViews.viewOf(sourceState.value)
             }
         }
         _uiState.value = projected
@@ -1638,10 +1642,15 @@ class ReadingIndex internal constructor(
         }
     private val lazyNestedGraph = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { eagerNestedGraph ?: computeNestedGraph() }
     internal val nestedGraph: NestedReplyGraph get() = eagerNestedGraph ?: lazyNestedGraph.value
+    internal val isNestedGraphInitialized: Boolean get() = eagerNestedGraph != null || lazyNestedGraph.isInitialized()
 
     internal val visibleIndices: List<Int> =
         eagerNestedGraph?.visibleCommentIndices ?: state.comments.indices.toList()
     internal val floors: List<Int?> = visibleIndices.map { NodeSeekSite.parseFloorNumber(state.comments[it].floor) }
+    internal val foldedFloors: Set<Int> =
+        eagerNestedGraph?.foldedCommentIndices?.mapNotNullTo(HashSet()) { foldedIndex ->
+            NodeSeekSite.parseFloorNumber(state.comments[foldedIndex].floor)
+        } ?: emptySet()
     internal val floorPositions: Map<Int, Int> = buildMap {
         for (slot in visibleIndices.indices) {
             val index = visibleIndices[slot]
