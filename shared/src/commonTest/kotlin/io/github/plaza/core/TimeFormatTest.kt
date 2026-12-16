@@ -61,5 +61,25 @@ class TimeFormatTest {
         assertEquals("7月18日 09:41", TimeFormat.messageDivider(at("2026-07-18 09:41:00"), now, zone))
     }
 
+    @Test
+    fun `site stamps read to their largest unit`() {
+        assertEquals(TimeFormat.Age(3, TimeFormat.AgeUnit.HOUR), TimeFormat.siteAge("3h 27min ago"))
+        assertEquals(TimeFormat.Age(48, TimeFormat.AgeUnit.MINUTE), TimeFormat.siteAge("48min ago"))
+        assertEquals(TimeFormat.Age(24, TimeFormat.AgeUnit.SECOND), TimeFormat.siteAge("24s ago"))
+        assertEquals(TimeFormat.Age(2, TimeFormat.AgeUnit.DAY), TimeFormat.siteAge("2days ago"))
+        assertEquals(TimeFormat.Age(1, TimeFormat.AgeUnit.DAY), TimeFormat.siteAge("1day ago"))
+        assertEquals(TimeFormat.Age(5, TimeFormat.AgeUnit.MINUTE), TimeFormat.siteAge("5min"))
+        assertEquals(TimeFormat.Age(4, TimeFormat.AgeUnit.MONTH), TimeFormat.siteAge(" 4mo ago "))
+    }
+
+    @Test
+    fun `anything else is not a site stamp`() {
+        assertNull(TimeFormat.siteAge("2026-04-28 13:30:38"))
+        assertNull(TimeFormat.siteAge("edited"))
+        assertNull(TimeFormat.siteAge("5分钟前"))
+        assertNull(TimeFormat.siteAge("3 apples ago"))
+        assertNull(TimeFormat.siteAge(""))
+    }
+
     private fun at(value: String): Long = TimeFormat.parseTimestamp(value, zone)!!
 }

@@ -80,6 +80,7 @@ import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.rememberTabPagerState
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
@@ -836,7 +837,7 @@ internal fun timestampLabel(
     nowMillis: Long,
 ): String? =
     when {
-        millis == null -> fallback
+        millis == null -> fallback?.let { siteTimeLabel(it) }
 
         else ->
             stringResource(

@@ -121,6 +121,13 @@
     <string name="composer_publish_unknown">請稍後重試</string>
     <string name="composer_preview_empty">內文預覽會顯示在這裡</string>
     <string name="composer_just_now">剛剛</string>
+    <string name="site_time_just_now">剛剛</string>
+    <string name="site_time_minutes">%1$d 分鐘前</string>
+    <string name="site_time_hours">%1$d 小時前</string>
+    <string name="site_time_days">%1$d 天前</string>
+    <string name="site_time_weeks">%1$d 週前</string>
+    <string name="site_time_months">%1$d 個月前</string>
+    <string name="site_time_years">%1$d 年前</string>
     <string name="composer_view_content">內容</string>
     <string name="composer_view_preview">預覽</string>
     <string name="composer_view_compare">對照</string>

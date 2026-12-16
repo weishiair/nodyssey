@@ -31,13 +31,36 @@ import kotlin.time.Instant
 object TimeFormat {
 
     /**
-     * The site's own relative stamp without its trailing ` ago` — `5min ago` → `5min`. Beside a
-     * clock glyph or under a floor's author the word adds width and says nothing; anything else
-     * (an absolute date, `edited` with no time) passes through unchanged.
+     * How long ago the site's own relative stamp says, read to its largest part — `3h 27min ago` is
+     * 3 [AgeUnit.HOUR], the precision a list row has room for. Null for anything that is not such a
+     * stamp (an absolute date, `edited` with no time), which callers show as the site wrote it.
      */
-    fun withoutAgo(text: String): String = text.replace(TRAILING_AGO, "").ifBlank { text }
+    fun siteAge(text: String): Age? {
+        val match = SITE_AGE.matchEntire(text.trim()) ?: return null
+        val unit = SITE_AGE_UNITS[match.groupValues[2].lowercase()] ?: return null
+        return match.groupValues[1].toIntOrNull()?.let { Age(it, unit) }
+    }
 
-    private val TRAILING_AGO = Regex("""\s+ago$""", RegexOption.IGNORE_CASE)
+    /** A [siteAge] reading: [amount] of [unit]. */
+    data class Age(
+        val amount: Int,
+        val unit: AgeUnit,
+    )
+
+    enum class AgeUnit { SECOND, MINUTE, HOUR, DAY, WEEK, MONTH, YEAR }
+
+    private val SITE_AGE = Regex("""(\d+)\s*([a-z]+)(?:\s+\d+\s*[a-z]+)*(?:\s+ago)?""", RegexOption.IGNORE_CASE)
+
+    private val SITE_AGE_UNITS =
+        buildMap {
+            listOf("s", "sec", "secs", "second", "seconds").forEach { put(it, AgeUnit.SECOND) }
+            listOf("min", "mins", "minute", "minutes").forEach { put(it, AgeUnit.MINUTE) }
+            listOf("h", "hr", "hrs", "hour", "hours").forEach { put(it, AgeUnit.HOUR) }
+            listOf("d", "day", "days").forEach { put(it, AgeUnit.DAY) }
+            listOf("w", "wk", "wks", "week", "weeks").forEach { put(it, AgeUnit.WEEK) }
+            listOf("mo", "mos", "month", "months").forEach { put(it, AgeUnit.MONTH) }
+            listOf("y", "yr", "yrs", "year", "years").forEach { put(it, AgeUnit.YEAR) }
+        }
 
     /** Boards 7d/7e/7f pair a relative label with a full timestamp, so both live here. */
     fun parseTimestamp(

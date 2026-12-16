@@ -153,6 +153,7 @@ import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
@@ -177,7 +178,6 @@ import io.github.nodyssey.ui.resources.site_switch_signed_in_as
 import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.rememberSiteSwitch
 import io.github.nodyssey.ui.settings.siteSwitchRestartsApp
-import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
@@ -1836,10 +1836,7 @@ private fun LastReply(
     summary: PostSummary,
     modifier: Modifier = Modifier,
 ) {
-    // Drawn without its "ago", which beside a clock glyph says nothing; spoken with it, since
-    // TalkBack has no glyph to read "5min" against.
-    val time = summary.lastActiveText ?: return
-    val shown = TimeFormat.withoutAgo(time)
+    val time = siteTimeLabel(summary.lastActiveText ?: return)
     val name = summary.lastCommenterName
     val spoken = if (name != null) stringResource(Res.string.post_last_reply_by, name, time) else time
     // Each half wears its own glyph, the way the counts beside them do; the name gives way first
@@ -1857,7 +1854,7 @@ private fun LastReply(
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
-        MetaStat(icon = PlazaIcons.Schedule, value = shown, contentDescription = time)
+        MetaStat(icon = PlazaIcons.Schedule, value = time, contentDescription = time)
     }
 }
 
@@ -1948,11 +1945,7 @@ private fun CompactPostRow(
             PostBadges(summary, showAward = showAwardBadge)
             PostReplyStat(post)
             summary.lastActiveText?.let { time ->
-                MetaText(
-                    text = TimeFormat.withoutAgo(time),
-                    singleLine = true,
-                    modifier = Modifier.semantics { contentDescription = time },
-                )
+                MetaText(text = siteTimeLabel(time), singleLine = true)
             }
         }
     }

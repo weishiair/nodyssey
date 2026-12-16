@@ -152,6 +152,7 @@ import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.common.withoutTop
 import io.github.nodyssey.ui.compare.LocalReportOrigin
@@ -245,7 +246,6 @@ import io.github.nodyssey.ui.sticker.ImageActionsFrom
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
 import io.github.nodyssey.ui.sticker.LocalImageActions
 import io.github.nodyssey.ui.sticker.rememberImageActionsState
-import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
@@ -4097,10 +4097,7 @@ private fun FloorTimeLine(
         itemVerticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End),
     ) {
-        // Drawn without its "ago", spoken with it: read aloud, a bare "5min" is not a time.
-        content.createdAtText?.let {
-            MetaText(TimeFormat.withoutAgo(it), Modifier.semantics { contentDescription = it })
-        }
+        content.createdAtText?.let { MetaText(siteTimeLabel(it)) }
         if (content.isEdited) {
             if (content.createdAtText != null) MetaText("·")
             EditedMarker(content)
@@ -4117,13 +4114,11 @@ private fun FloorTimeLine(
 @Composable
 private fun EditedMarker(content: PostContent) {
     val plain = stringResource(Res.string.post_edited)
-    val label = content.editedAtText?.let { stringResource(Res.string.post_edited_at, TimeFormat.withoutAgo(it)) } ?: plain
+    val label = content.editedAtText?.let { stringResource(Res.string.post_edited_at, siteTimeLabel(it)) } ?: plain
     // The absolute stamp is the accessible name where the page gave one — a relative label read
     // aloud out of context ("5min ago", from a screen opened ten minutes back) dates itself.
-    // Without one, the relative label is spoken whole — "ago" and all, which only the drawn one drops.
-    val spoken =
-        (content.editedAtTitle ?: content.editedAtText)?.let { stringResource(Res.string.post_edited_at, it) }
-            ?: plain
+    // Without one, the drawn label is spoken.
+    val spoken = content.editedAtTitle?.let { stringResource(Res.string.post_edited_at, it) } ?: label
     val underline = MaterialTheme.colorScheme.outlineVariant
     Text(
         text = label,
