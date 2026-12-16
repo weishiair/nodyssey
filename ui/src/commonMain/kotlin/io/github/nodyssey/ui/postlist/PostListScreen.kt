@@ -125,9 +125,7 @@ import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
 import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
-import io.github.nodyssey.ui.common.SelectableMenuItem
 import io.github.nodyssey.ui.common.SiteErrorState
-import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
@@ -184,6 +182,7 @@ import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
@@ -196,6 +195,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PrefetchAvatars
+import io.github.plaza.designsys.component.SelectableMenuItem
 import io.github.plaza.designsys.component.SkeletonBar
 import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
@@ -1464,12 +1464,13 @@ private fun SortButton(
     val shape = MaterialTheme.shapes.medium
     val sortLabel = stringResource(Res.string.action_sort)
     val sortLabels = FeedSortOrder.associateWith { stringResource(it.labelRes()) }
+    val sortMenu = sortMenuActions(sort, sortLabels::getValue, onSortChange)
     AdaptiveGlassButton(
         action = GlassAction(
             label = sortLabel,
             onClick = {},
             symbol = "arrow.up.arrow.down",
-            menu = sortMenuActions(sort, sortLabels::getValue, onSortChange),
+            menu = sortMenu,
         ),
         modifier = Modifier.size(HeaderControlHeight),
     ) {
@@ -1497,14 +1498,7 @@ private fun SortButton(
                     modifier = Modifier.size(HeaderIconSize),
                 )
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                FeedSortOrder.forEach { order ->
-                    SortMenuItem(order, sort) {
-                        onSortChange(it)
-                        menuOpen = false
-                    }
-                }
-            }
+            GlassDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, actions = sortMenu)
         }
     }
 }
