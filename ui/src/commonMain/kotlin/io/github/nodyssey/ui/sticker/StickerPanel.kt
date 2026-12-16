@@ -53,6 +53,7 @@ import io.github.nodyssey.ui.resources.sticker_mine_empty
 import io.github.nodyssey.ui.resources.sticker_name_label
 import io.github.nodyssey.ui.resources.sticker_rename_title
 import io.github.nodyssey.ui.resources.sticker_undo
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbar
@@ -291,6 +292,8 @@ internal fun RenameStickerDialog(
                 onValueChange = { name = it.take(MAX_NAME_LENGTH) },
                 singleLine = true,
                 label = { Text(stringResource(Res.string.sticker_name_label)) },
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
             )
         },
         confirmButton = {

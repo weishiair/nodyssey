@@ -40,6 +40,7 @@ import io.github.nodyssey.ui.resources.sign_in_submit
 import io.github.nodyssey.ui.resources.sign_in_use_email
 import io.github.nodyssey.ui.resources.sign_in_use_web
 import io.github.plaza.designsys.component.InlineBanner
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
@@ -93,6 +94,8 @@ internal fun EmailSignInScreen(
                 label = { Text(stringResource(Res.string.sign_in_email_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             VerificationBlock(state.verification, turnstile)
@@ -112,6 +115,8 @@ internal fun EmailSignInScreen(
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                 isError = state.refusal?.reason == SignInRefusal.EmailCode,
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             if (state.refusal?.reason == SignInRefusal.EmailCode) {

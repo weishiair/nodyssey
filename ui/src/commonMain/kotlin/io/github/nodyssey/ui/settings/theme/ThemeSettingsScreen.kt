@@ -24,10 +24,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +88,7 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceSegments
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.groupedRowTitleStyle
@@ -611,11 +612,13 @@ private fun RenameThemeDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.action_rename)) },
         text = {
-            TextField(
+            OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(SAVED_THEME_NAME_LIMIT) },
                 singleLine = true,
                 label = { Text(stringResource(Res.string.settings_seed_name)) },
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
             )
         },
         confirmButton = {

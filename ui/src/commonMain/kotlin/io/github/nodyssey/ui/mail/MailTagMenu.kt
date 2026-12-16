@@ -277,7 +277,7 @@ private fun MailCreateTagSheet(
                     singleLine = true,
                     enabled = !state.creatingTag,
                     shape = PlazaFieldDefaults.shape,
-                    colors = PlazaFieldDefaults.colors(inCard = true),
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 state.tagsError?.let {

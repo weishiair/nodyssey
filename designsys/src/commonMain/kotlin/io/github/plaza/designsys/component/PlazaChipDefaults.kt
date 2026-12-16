@@ -22,8 +22,7 @@ import io.github.plaza.designsys.theme.cardBorderStroke
  * Selected is the inverse surface, the darkest thing on the page, so a picked chip reads as "you are
  * here" rather than as one more tinted control. Unselected is a control's tone one step off whatever
  * the chip sits on: the raised tone on the page, the inset tone inside a card ([inCard]), where the
- * raised tone is the card's own colour and a chip would be a word floating on it — the same rule as
- * [PlazaFieldDefaults.colors].
+ * raised tone is the card's own colour and a chip would be a word floating on it.
  */
 object PlazaChipDefaults {
     /**

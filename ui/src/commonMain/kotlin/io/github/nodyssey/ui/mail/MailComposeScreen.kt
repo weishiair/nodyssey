@@ -372,7 +372,7 @@ internal fun MailComposeScreen(
                                 singleLine = true,
                                 enabled = !locked,
                                 shape = PlazaFieldDefaults.shape,
-                                colors = PlazaFieldDefaults.colors(inCard = true),
+                                colors = PlazaFieldDefaults.colors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
@@ -382,7 +382,7 @@ internal fun MailComposeScreen(
                                 enabled = !locked,
                                 minLines = 8,
                                 shape = PlazaFieldDefaults.shape,
-                                colors = PlazaFieldDefaults.colors(inCard = true),
+                                colors = PlazaFieldDefaults.colors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -429,7 +429,7 @@ private fun MailRecipientField(
         singleLine = true,
         enabled = enabled,
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }

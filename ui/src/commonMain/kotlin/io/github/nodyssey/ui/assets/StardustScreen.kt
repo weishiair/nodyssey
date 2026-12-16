@@ -110,6 +110,7 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaExtendedFab
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.TonalTag
@@ -585,6 +586,8 @@ private fun NumberField(
         lineLimits = TextFieldLineLimits.SingleLine,
         inputTransformation = digitsOnly(StardustViewModel.MAX_FIELD_LENGTH),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }
