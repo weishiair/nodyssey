@@ -113,28 +113,23 @@ class ProxySettingsViewModel(
     }
 
     fun test() {
+        if (!_uiState.value.enabled || _uiState.value.testing) return
         val config = validated() ?: return
+        _uiState.update { it.copy(testing = true, testFailure = null, message = null) }
         viewModelScope.launch {
-            settings.save(config)
-            _uiState.update { it.copy(testing = true, testFailure = null) }
-            tester.test()
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(
-                            testing = false,
-                            testFailure = null,
-                            message = AccountMessage.Info(Res.string.proxy_test_success),
-                        )
-                    }
-                }.onFailure { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            testing = false,
-                            testFailure = tester.classify(throwable),
-                            message = throwable.toAccountMessage(),
-                        )
-                    }
+            try {
+                val result = tester.test(config)
+                _uiState.update { state ->
+                    if (state.toConfig() != config) return@update state
+                    val failure = result.exceptionOrNull()
+                    state.copy(
+                        testFailure = failure?.let(tester::classify),
+                        message = failure?.toAccountMessage() ?: AccountMessage.Info(Res.string.proxy_test_success),
+                    )
                 }
+            } finally {
+                _uiState.update { it.copy(testing = false) }
+            }
         }
     }
 

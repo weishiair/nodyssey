@@ -14,8 +14,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.URI
 import java.util.Base64
 import java.util.Collections
@@ -27,7 +29,14 @@ import java.util.concurrent.Semaphore
  * (net/docs/proxy.md). Remove this adapter if WebView gains authenticated SOCKS5 proxy support.
  * Destination DNS is performed by the upstream proxy, never by the phone.
  */
-internal class WebViewProxyTunnel(private val config: ProxyConfig) : Closeable {
+internal class WebViewProxyTunnel(
+    private val config: ProxyConfig,
+    private val onlyHost: String? = null,
+) : Closeable {
+    @Volatile
+    var connectionFailure: IOException? = null
+        private set
+
     private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
 
     // Each CONNECT needs two blocking copies plus the accept loop. Use IO's elastic view so idle
@@ -76,20 +85,27 @@ internal class WebViewProxyTunnel(private val config: ProxyConfig) : Closeable {
         val request = readHeaders(input).lineSequence().first().split(' ')
         val target = request.getOrNull(1)?.let { runCatching { URI("https://$it") }.getOrNull() }
         if (request.firstOrNull() != "CONNECT" || target?.host == null || target.port != 443 ||
+            (onlyHost != null && target.host != onlyHost) ||
             target.rawUserInfo != null || !target.rawPath.isNullOrEmpty() || target.rawQuery != null || target.rawFragment != null
         ) {
             client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
             return
         }
-        val upstream = Socket()
+        val upstream = Socket(Proxy.NO_PROXY)
         if (!track(upstream)) return
         try {
             upstream.use {
                 upstream.soTimeout = TIMEOUT_MILLIS
-                upstream.connect(InetSocketAddress(config.host, config.port), TIMEOUT_MILLIS)
-                when (config.type) {
-                    ProxyType.SOCKS -> connectSocks(upstream, target.host, target.port)
-                    ProxyType.HTTP -> connectHttp(upstream, request[1])
+                try {
+                    upstream.connect(InetSocketAddress(config.host, config.port), TIMEOUT_MILLIS)
+                    when (config.type) {
+                        ProxyType.SOCKS -> connectSocks(upstream, target.host, target.port)
+                        ProxyType.HTTP -> connectHttp(upstream, request[1])
+                    }
+                } catch (failure: IOException) {
+                    // The local CONNECT client would otherwise see only an unexpected EOF.
+                    connectionFailure = failure
+                    return
                 }
                 client.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                 // Idle sockets remain bounded; close/cancellation interrupts both blocking copies.
@@ -126,7 +142,7 @@ internal class WebViewProxyTunnel(private val config: ProxyConfig) : Closeable {
             val password = config.password.toByteArray(Charsets.UTF_8)
             if (user.size !in 1..255 || password.size !in 1..255) throw IOException("Invalid SOCKS credentials length")
             output.write(byteArrayOf(1, user.size.toByte()) + user + byteArrayOf(password.size.toByte()) + password)
-            if (input.byte() != 1 || input.byte() != 0) throw IOException("SOCKS authentication refused")
+            if (input.byte() != 1 || input.byte() != 0) throw SocketException("SOCKS authentication refused")
         }
         val name = host.toByteArray(Charsets.US_ASCII)
         if (name.size !in 1..255) throw IOException("Invalid SOCKS destination")
