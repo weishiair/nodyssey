@@ -153,6 +153,7 @@ import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.ImageFallback
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaLoadingIndicator
@@ -339,6 +340,8 @@ private fun ColumnScope.LinkTab(
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
         minLines = 3,
         maxLines = 6,
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
     if (previews.isNotEmpty()) {
@@ -808,6 +811,8 @@ private fun ColumnScope.GitHubTab(
                 Text(stringResource(Res.string.sticker_github_load))
             }
         },
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
     when (val current = repo) {

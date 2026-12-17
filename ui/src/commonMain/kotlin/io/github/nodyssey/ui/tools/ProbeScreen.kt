@@ -751,7 +751,7 @@ private fun ProbeSearchBar(
         },
         singleLine = true,
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = false),
+        colors = PlazaFieldDefaults.colors(),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
     )
 }
@@ -1547,7 +1547,7 @@ internal fun ProbeEditorSheet(
                 placeholder = { Text(stringResource(Res.string.probe_address_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = PlazaFieldDefaults.shape,
-                colors = PlazaFieldDefaults.colors(inCard = false),
+                colors = PlazaFieldDefaults.colors(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     autoCorrectEnabled = false,
@@ -1565,7 +1565,7 @@ internal fun ProbeEditorSheet(
                 placeholder = { Text(stringResource(Res.string.probe_name_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = PlazaFieldDefaults.shape,
-                colors = PlazaFieldDefaults.colors(inCard = false),
+                colors = PlazaFieldDefaults.colors(),
                 keyboardOptions = KeyboardOptions(
                     imeAction = if (kind == ProbeKind.LITE && authMode != ProbeAuthMode.PUBLIC && !keepingExistingCredential) {
                         ImeAction.Next
@@ -1651,7 +1651,7 @@ internal fun ProbeEditorSheet(
                                         .fillMaxWidth()
                                         .semantics { contentType = ContentType.Username },
                                     shape = PlazaFieldDefaults.shape,
-                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    colors = PlazaFieldDefaults.colors(),
                                     keyboardOptions = KeyboardOptions(
                                         autoCorrectEnabled = false,
                                         imeAction = ImeAction.Next,
@@ -1665,7 +1665,7 @@ internal fun ProbeEditorSheet(
                                     label = { Text(stringResource(Res.string.probe_auth_password_label)) },
                                     textObfuscationMode = TextObfuscationMode.RevealLastTyped,
                                     shape = PlazaFieldDefaults.shape,
-                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    colors = PlazaFieldDefaults.colors(),
                                     enabled = !editor.busy,
                                     isError = editor.error == ProbeError.CREDENTIALS,
                                     modifier = Modifier
@@ -1678,7 +1678,7 @@ internal fun ProbeEditorSheet(
                                     label = { Text(stringResource(Res.string.probe_auth_two_factor)) },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = PlazaFieldDefaults.shape,
-                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    colors = PlazaFieldDefaults.colors(),
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Number,
                                         autoCorrectEnabled = false,
@@ -1731,7 +1731,7 @@ internal fun ProbeEditorSheet(
                                     label = { Text(stringResource(Res.string.probe_auth_api_key_label)) },
                                     textObfuscationMode = TextObfuscationMode.RevealLastTyped,
                                     shape = PlazaFieldDefaults.shape,
-                                    colors = PlazaFieldDefaults.colors(inCard = false),
+                                    colors = PlazaFieldDefaults.colors(),
                                     enabled = !editor.busy,
                                     isError = editor.error == ProbeError.CREDENTIALS,
                                     modifier = Modifier

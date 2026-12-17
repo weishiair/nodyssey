@@ -438,7 +438,7 @@ private fun DecimalField(
         keyboardActions = KeyboardActions(onDone = { dismissFocus() }),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = color, fontFeatureSettings = TABULAR_FIGURES),
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
     )
 }
 

@@ -17,19 +17,25 @@ object PlazaFieldDefaults {
     val shape: Shape = ControlShape
 
     /**
-     * On the page ([inCard] false) a field wears the card's white; inside a card it is a well in the
-     * inset tone with a lighter outline, so it does not read as a second card.
+     * A field that takes typing wears the control tone — [PlazaLayers.raised], the card's white by day
+     * and a step above the cards by night — with an outline, on the page and inside a card alike. One
+     * that does not is sunk into the inset tone behind a lighter outline: a disabled field, and a
+     * [readOnly] one that shows a value set elsewhere or opens a picker. What can be typed into and
+     * what cannot are told apart before anyone taps.
      */
     @Composable
-    fun colors(inCard: Boolean = false): TextFieldColors {
-        val fill = if (inCard) LocalPlazaLayers.current.inset else LocalPlazaLayers.current.card
+    fun colors(readOnly: Boolean = false): TextFieldColors {
+        val layers = LocalPlazaLayers.current
+        val scheme = MaterialTheme.colorScheme
+        val fill = if (readOnly) layers.inset else layers.raised
         return OutlinedTextFieldDefaults.colors(
             focusedContainerColor = fill,
             unfocusedContainerColor = fill,
-            disabledContainerColor = fill,
+            disabledContainerColor = layers.inset,
             errorContainerColor = fill,
-            unfocusedBorderColor =
-            if (inCard) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outline,
+            focusedBorderColor = if (readOnly) scheme.outlineVariant else scheme.primary,
+            unfocusedBorderColor = if (readOnly) scheme.outlineVariant else scheme.outline,
+            disabledBorderColor = scheme.outlineVariant,
         )
     }
 }

@@ -144,6 +144,7 @@ import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbar
@@ -799,6 +800,8 @@ private fun CustomCdnDialog(
                     )
                 },
                 isError = !valid && value.isNotBlank(),
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
             )
         },
         confirmButton = { TextButton(onClick = { onSave(value) }, enabled = valid) { Text(stringResource(Res.string.action_save)) } },
@@ -913,6 +916,8 @@ private fun ImportDialog(
                             null
                         },
                         maxLines = 6,
+                        shape = PlazaFieldDefaults.shape,
+                        colors = PlazaFieldDefaults.colors(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
                     )
                     Text(
