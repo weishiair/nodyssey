@@ -36,6 +36,7 @@ import io.github.nodyssey.ui.resources.keywords_block_footer
 import io.github.nodyssey.ui.resources.keywords_block_title
 import io.github.nodyssey.ui.resources.keywords_empty
 import io.github.nodyssey.ui.resources.keywords_remove
+import io.github.nodyssey.ui.resources.notify_rules_local_only
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerPageGutter
@@ -136,7 +137,13 @@ fun TitleKeywordsScreen(
                 }
             }
             Text(
-                stringResource(if (alerts) Res.string.keywords_alert_footer else Res.string.keywords_block_footer),
+                stringResource(
+                    when {
+                        !alerts -> Res.string.keywords_block_footer
+                        platformHasBackgroundNotificationPolling -> Res.string.keywords_alert_footer
+                        else -> Res.string.notify_rules_local_only
+                    },
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = Spacing.xs),
