@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nodyssey.model.PostContent
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_retry
@@ -42,7 +43,6 @@ import io.github.nodyssey.ui.resources.post_quote_peek_loading
 import io.github.nodyssey.ui.resources.post_quote_peek_missing
 import io.github.nodyssey.ui.resources.post_quote_peek_title
 import io.github.nodyssey.ui.resources.post_quote_peek_title_op
-import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.MetaText
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -218,7 +218,7 @@ internal fun QuotePeekOverlay(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (content.isOriginalPoster) MiniOpTag()
-                            content.createdAtText?.let { MetaText("· " + TimeFormat.withoutAgo(it)) }
+                            content.createdAtText?.let { MetaText("· " + siteTimeLabel(it)) }
                         }
 
                         val previewText =

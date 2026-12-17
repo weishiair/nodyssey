@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_retry
@@ -344,7 +345,7 @@ internal fun MyCommentRow(
         Text(text = excerpt, style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             floor?.let { MetaText(it) }
-            createdAtText?.let { MetaText(it) }
+            createdAtText?.let { MetaText(siteTimeLabel(it)) }
         }
     }
 }
