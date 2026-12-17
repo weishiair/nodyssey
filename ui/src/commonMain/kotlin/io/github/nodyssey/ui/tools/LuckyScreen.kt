@@ -19,7 +19,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -309,15 +308,32 @@ private fun DrawTimeRow(
     onPickDate: () -> Unit,
     onPickTime: () -> Unit,
 ) {
-    OutlinedTextField(
-        value = LuckyDraw.formatDrawTime(millis),
-        onValueChange = {},
-        readOnly = true,
-        singleLine = true,
-        label = { Text(stringResource(Res.string.lucky_draw_time)) },
-        textStyle = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES),
-        trailingIcon = {
+    Surface(
+        color = LocalPlazaLayers.current.card,
+        border = LocalPlazaLayers.current.cardBorderStroke,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            Text(
+                stringResource(Res.string.lucky_draw_time),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = LuckyDraw.formatDrawTime(millis),
+                    style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = TABULAR_FIGURES,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
                 IconButton(onClick = onPickDate) {
                     PlazaIcon(
                         Icons.Default.DateRange,
@@ -330,11 +346,8 @@ private fun DrawTimeRow(
                     Text(stringResource(Res.string.lucky_pick_time))
                 }
             }
-        },
-        shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(readOnly = true),
-        modifier = Modifier.fillMaxWidth(),
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
