@@ -1,6 +1,10 @@
 package io.github.plaza.designsys.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ChipColors
 import androidx.compose.material3.FilterChipDefaults
@@ -8,6 +12,7 @@ import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SelectableChipColors
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
@@ -73,6 +78,16 @@ object PlazaChipDefaults {
             selectedLeadingIconColor = scheme.inverseOnSurface,
             selectedTrailingIconColor = scheme.inverseOnSurface,
         )
+    }
+
+    /** Reserve the check's width so changing a value cannot reflow its neighbours. */
+    fun selectedCheck(selected: Boolean): @Composable () -> Unit = {
+        val size = Modifier.size(FilterChipDefaults.IconSize)
+        if (selected) {
+            PlazaIcon(Icons.Default.Check, contentDescription = null, modifier = size)
+        } else {
+            Spacer(size)
+        }
     }
 
     /** An assist chip is never selected; it opens something, like a menu, and wears the unselected look. */
