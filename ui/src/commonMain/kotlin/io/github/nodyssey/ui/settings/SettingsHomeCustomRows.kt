@@ -47,6 +47,7 @@ internal fun <T> settingsChoice(
     onSelect: (T) -> Unit,
     presentation: SettingsChoicePresentation,
     description: String? = null,
+    stackValue: Boolean = false,
     icon: ImageVector? = null,
     enabled: Boolean = true,
     isChoiceEnabled: (T) -> Boolean = { true },
@@ -59,6 +60,7 @@ internal fun <T> settingsChoice(
         onSelect = { onSelect(choices[it].first) },
         presentation = presentation,
         description = description,
+        stackValue = stackValue,
         icon = icon,
         enabled = enabled,
     )

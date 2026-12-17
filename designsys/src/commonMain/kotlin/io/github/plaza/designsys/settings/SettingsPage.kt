@@ -74,12 +74,35 @@ class SettingsRowPosition(
     val last: Boolean,
 )
 
-/** Text drawn at the size a [SettingsItem.Slider] is choosing, so the reader sees the answer. */
+/** Live preview drawn under a [SettingsItem.Slider] while the thumb moves, so the reader sees the answer. */
 @Immutable
-class SettingsSample(
-    val text: String,
-    val fontSizeSp: Float,
-)
+sealed interface SettingsSample {
+    /** Text drawn at the size the slider is choosing — 阅读字号. */
+    @Immutable
+    data class Text(
+        val text: String,
+        val fontSizeSp: Float,
+    ) : SettingsSample
+
+    /** A miniature list row whose leading avatar circle resizes with the slider — 头像大小. */
+    @Immutable
+    data class AvatarRow(
+        val title: String,
+        val meta: String?,
+        val avatarSizeDp: Float,
+        val monogram: String,
+    ) : SettingsSample
+
+    /** An inline glyph beside body text plus a following line, showing line-height impact — 表情大小. */
+    @Immutable
+    data class InlineGlyph(
+        val caption: String,
+        val followLine: String,
+        val glyphSizeSp: Float,
+        val bodyFontSizeSp: Float,
+        val glyph: String = "🙂",
+    ) : SettingsSample
+}
 
 /** The system keyboard a [SettingsItem.Text] field opens. */
 enum class SettingsKeyboard {
@@ -147,6 +170,8 @@ sealed interface SettingsItem {
         val presentation: SettingsChoicePresentation = SettingsChoicePresentation.Sheet,
         /** A line under the title explaining the question; a [SettingsChoicePresentation.Sheet] row shows the answer there instead. */
         val description: String? = null,
+        /** Put the chosen answer on its own line under the title when options carry long suffixes. */
+        val stackValue: Boolean = false,
         override val icon: ImageVector? = null,
         override val enabled: Boolean = true,
         override val testTag: String? = null,
@@ -270,12 +295,24 @@ internal data class SettingsSectionShape(
 internal fun SettingsItem.rowKind(): String =
     when (val item = nativeItem) {
         is SettingsItem.Toggle -> "toggle"
-        is SettingsItem.Choice -> if (item.presentation == SettingsChoicePresentation.Segmented) "choice-segmented" else "choice"
+
+        is SettingsItem.Choice ->
+            when {
+                item.presentation == SettingsChoicePresentation.Segmented -> "choice-segmented"
+                item.stackValue -> "choice-stacked"
+                else -> "choice"
+            }
+
         is SettingsItem.Slider -> "slider"
+
         is SettingsItem.Link -> if (item.external) "link-external" else "link"
+
         is SettingsItem.Text -> "text"
+
         is SettingsItem.Action -> "action"
+
         is SettingsItem.Info -> "info"
+
         is SettingsItem.Custom -> error("unreachable")
     }
 
