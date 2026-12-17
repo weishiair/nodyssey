@@ -433,20 +433,29 @@ private fun ComposerTopBar(
     onPublish: () -> Unit,
 ) {
     ReadableTopBar { barInsets ->
+        val title = stringResource(if (isEditing) Res.string.composer_title_edit else Res.string.composer_title_new)
         val materialBar: @Composable () -> Unit = {
             TopAppBar(
                 windowInsets = barInsets,
                 title = {
-                    draftStatus?.let {
+                    Column {
                         Text(
-                            text = it,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
-                            // The slot is what the two view toggles and 发布 leave, which in English or at a
-                            // large text size is less than the sentence; cut, it should say so.
                             overflow = TextOverflow.Ellipsis,
                         )
+                        draftStatus?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                // The slot is what the two view toggles and 发布 leave, which in English or at a
+                                // large text size is less than the sentence; cut, it should say so.
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -485,10 +494,7 @@ private fun ComposerTopBar(
                     },
                 )
             AdaptiveGlassTopBar(
-                title =
-                stringResource(
-                    if (isEditing) Res.string.composer_title_edit else Res.string.composer_title_new,
-                ),
+                title = title,
                 titleAction = null,
                 back =
                 GlassAction(
