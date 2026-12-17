@@ -35,11 +35,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -129,8 +127,10 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
+import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.TopBarAction
+import io.github.plaza.designsys.component.UnderlineTabRow
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
@@ -290,18 +290,12 @@ fun LotteryRoute(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            PrimaryTabRow(selectedTabIndex = if (finished) 1 else 0, containerColor = MaterialTheme.colorScheme.surface) {
-                Tab(
-                    selected = !finished,
-                    onClick = { finished = false },
-                    text = { LotteryTabLabel(stringResource(Res.string.lottery_active), activeCount) },
+            val lotteryTabs =
+                listOf(
+                    TabLabel(stringResource(Res.string.lottery_active), activeCount.takeIf { it > 0 }?.toString()),
+                    TabLabel(stringResource(Res.string.lottery_finished), unreadCount.takeIf { it > 0 }?.toString()),
                 )
-                Tab(
-                    selected = finished,
-                    onClick = { finished = true },
-                    text = { LotteryTabLabel(stringResource(Res.string.lottery_finished), unreadCount) },
-                )
-            }
+            UnderlineTabRow(selectedTabIndex = if (finished) 1 else 0, tabs = lotteryTabs, onSelect = { finished = it == 1 })
             if (finished) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = LayerPageGutter),
@@ -400,14 +394,6 @@ fun LotteryRoute(
             confirmLabel = stringResource(Res.string.lottery_ok),
             onConfirm = { helpOpen = false },
         )
-    }
-}
-
-@Composable
-private fun LotteryTabLabel(label: String, count: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-        Text(label)
-        if (count > 0) Badge { Text(count.toString()) }
     }
 }
 
