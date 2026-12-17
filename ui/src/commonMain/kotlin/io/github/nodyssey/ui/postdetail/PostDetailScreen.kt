@@ -236,7 +236,6 @@ import io.github.nodyssey.ui.resources.post_tracked
 import io.github.nodyssey.ui.resources.post_unpin_action
 import io.github.nodyssey.ui.resources.post_unpin_body
 import io.github.nodyssey.ui.resources.post_unpin_success
-import io.github.nodyssey.ui.resources.post_untrack_thread
 import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.user_note_action
 import io.github.nodyssey.ui.richtext.LocalPreparedReports
@@ -1586,7 +1585,7 @@ private fun DetailTopBar(
         tracked?.let { on ->
             add(
                 GlassMenuAction(
-                    label = stringResource(if (on) Res.string.post_untrack_thread else Res.string.post_track_thread),
+                    label = stringResource(Res.string.post_track_thread),
                     onClick = onToggleTrack,
                     symbol = "bell",
                     icon = Icons.Outlined.Notifications,

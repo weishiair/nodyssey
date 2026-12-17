@@ -1764,7 +1764,6 @@
     <string name="tracked_threads_empty">還沒有追蹤的帖子。在帖子右上角的選單裡點「追蹤新回覆」。</string>
     <string name="tracked_threads_untrack">取消追蹤 %1$s</string>
     <string name="post_track_thread">追蹤新回覆</string>
-    <string name="post_untrack_thread">取消追蹤</string>
     <string name="post_tracked">已追蹤，有新回覆會通知你</string>
     <string name="post_track_full">最多追蹤 50 個帖子，先取消幾個</string>
     <string name="notifications_one_hand_tip">這塊空白不是 bug，是單手模式，讓標題落在拇指搆得著的地方。</string>

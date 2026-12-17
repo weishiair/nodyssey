@@ -2061,7 +2061,6 @@
     <string name="tracked_threads_untrack">取消追踪 %1$s</string>
     <!-- 帖子详情溢出菜单 -->
     <string name="post_track_thread">追踪新回复</string>
-    <string name="post_untrack_thread">取消追踪</string>
     <string name="post_tracked">已追踪，有新回复会通知你</string>
     <string name="post_track_full">最多追踪 50 个帖子，先取消几个</string>
     <!-- 通知页单手空白区里的一次性说明气泡，关掉就不再出现 -->
