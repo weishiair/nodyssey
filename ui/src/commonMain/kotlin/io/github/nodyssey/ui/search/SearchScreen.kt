@@ -987,8 +987,10 @@ private fun ColumnScope.SearchHistory(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClearHistory) {
-                    Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                if (searches.isNotEmpty()) {
+                    TextButton(onClick = onClearHistory) {
+                        Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
