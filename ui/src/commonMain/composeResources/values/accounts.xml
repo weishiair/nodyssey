@@ -9,8 +9,13 @@
     <string name="accounts_expired">需要重新登录</string>
     <string name="accounts_hint">保存多个账号，点击即可切换。每次只使用一个账号，站内消息通知跟随当前账号。</string>
     <string name="accounts_uid">UID %1$d</string>
+    <!-- 账号设置里退出当前账号的确认框；实际清理范围与移除当前账号相同。 -->
+    <string name="account_sign_out_title">退出当前账号？</string>
+    <string name="account_sign_out_body">将从此设备移除当前账号的登录信息，并清除发帖与回复草稿以及已下载的离线帖子。重新使用时需要登录。</string>
     <string name="accounts_switch">切换</string>
     <string name="accounts_remove">移除账号</string>
+    <string name="accounts_remove_current_title">移除当前账号？</string>
+    <string name="accounts_remove_current_body">将退出并从此设备移除“%1$s”的登录信息，同时清除发帖与回复草稿以及已下载的离线帖子。重新使用时需要登录。</string>
     <string name="accounts_remove_body">将从此设备移除“%1$s”的登录态和已保存草稿。重新使用时需要登录。</string>
     <string name="accounts_offline_warning">切换后将清除当前账号的离线下载。草稿和浏览记录会保留，切回此账号后可继续使用。</string>
     <string name="accounts_failure_expired">无法确认该账号的登录状态，请重新登录。</string>
@@ -19,7 +24,6 @@
     <string name="accounts_failure_storage">无法保存或读取账号，请重试。</string>
     <string name="accounts_failure_unknown">账号操作未完成，请重试。</string>
     <string name="accounts_failure_webview">当前系统 WebView 不支持保存完整登录态，请更新 Android System WebView 后重试。</string>
-    <string name="accounts_remove_offline_warning">当前账号的离线下载也会清除。</string>
     <string name="accounts_add_hint">登录另一个账号，完成后会保存到本机。取消添加可返回原账号。</string>
     <string name="accounts_save_failed">登录会话已就绪，但账号尚未保存。请重试保存，无需重新输入密码。</string>
     <string name="accounts_retry_save">重试保存账号</string>

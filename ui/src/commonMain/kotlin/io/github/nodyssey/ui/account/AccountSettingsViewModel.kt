@@ -33,6 +33,7 @@ class AccountSettingsViewModel(
     private val accountSignOut: AccountSignOut,
 ) : ViewModel() {
     private val remote = MutableStateFlow(RemoteAccountState())
+    private val signingOut = MutableStateFlow(false)
     private val signedOut = MutableStateFlow(false)
     private var loadJob: Job? = null
     private var signOutJob: Job? = null
@@ -40,10 +41,12 @@ class AccountSettingsViewModel(
     val uiState: StateFlow<AccountSettingsUiState> =
         combine(
             remote,
+            signingOut,
             signedOut,
-        ) { site, isSignedOut ->
+        ) { site, isSigningOut, isSignedOut ->
             AccountSettingsUiState(
                 blockedCount = site.blockedCount,
+                signingOut = isSigningOut,
                 signedOut = isSignedOut,
             )
         }.stateIn(
@@ -73,13 +76,18 @@ class AccountSettingsViewModel(
      * has already replaced, leaving the user on the account settings of an account nobody is in.
      */
     fun signOut() {
-        if (signOutJob?.isActive == true) return
+        if (signingOut.value || signedOut.value || signOutJob?.isActive == true) return
+        signingOut.value = true
         signOutJob =
             viewModelScope.launch {
                 // The one sign-out list, shared with 我的 — see [AccountSignOut] for what goes and in
                 // which order.
-                accountSignOut.signOut()
-                signedOut.value = true
+                try {
+                    runCatchingExceptCancellation { accountSignOut.signOut() }
+                        .onSuccess { signedOut.value = true }
+                } finally {
+                    signingOut.value = false
+                }
             }
     }
 
@@ -105,6 +113,7 @@ private data class RemoteAccountState(
 
 data class AccountSettingsUiState(
     val blockedCount: Int? = null,
+    val signingOut: Boolean = false,
     /** Set once sign-out has committed; the screen pops itself on it. See `signOut`. */
     val signedOut: Boolean = false,
 )

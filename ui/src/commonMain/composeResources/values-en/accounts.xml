@@ -8,8 +8,12 @@
     <string name="accounts_expired">Sign in again</string>
     <string name="accounts_hint">Save multiple accounts and tap to switch. Only one account is active at a time; forum message notifications follow the active account.</string>
     <string name="accounts_uid">UID %1$d</string>
+    <string name="account_sign_out_title">Sign out of current account?</string>
+    <string name="account_sign_out_body">This removes the current account’s login from this device and clears post and reply drafts as well as downloaded offline posts. You will need to sign in again.</string>
     <string name="accounts_switch">Switch</string>
     <string name="accounts_remove">Remove account</string>
+    <string name="accounts_remove_current_title">Remove current account?</string>
+    <string name="accounts_remove_current_body">This signs out %1$s, removes its login from this device, and clears post and reply drafts as well as downloaded offline posts. You will need to sign in again.</string>
     <string name="accounts_remove_body">Remove the saved session and drafts for %1$s from this device? Signing in will be required to use it again.</string>
     <string name="accounts_offline_warning">Switching clears offline downloads for the current account. Drafts and reading history are kept for when you switch back.</string>
     <string name="accounts_failure_expired">That session could not be verified. Please sign in again.</string>
@@ -18,7 +22,6 @@
     <string name="accounts_failure_storage">Saved accounts could not be read or written. Please try again.</string>
     <string name="accounts_failure_unknown">The account operation did not finish. Please try again.</string>
     <string name="accounts_failure_webview">Update Android System WebView to save complete account sessions on this device.</string>
-    <string name="accounts_remove_offline_warning">Offline downloads for the current account will also be cleared.</string>
     <string name="accounts_add_hint">Sign in to another account to save it on this device. Cancel to return to your original account.</string>
     <string name="accounts_save_failed">Your login session is ready, but the account has not been saved. Retry saving without entering your password again.</string>
     <string name="accounts_retry_save">Retry saving account</string>

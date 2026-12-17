@@ -8,8 +8,12 @@
     <string name="accounts_expired">需要重新登入</string>
     <string name="accounts_hint">儲存多個帳號，點選即可切換。每次只使用一個帳號，站內訊息通知跟隨目前帳號。</string>
     <string name="accounts_uid">UID %1$d</string>
+    <string name="account_sign_out_title">登出目前帳號？</string>
+    <string name="account_sign_out_body">將從此裝置移除目前帳號的登入資訊，並清除發文與回覆草稿以及已下載的離線文章。再次使用時需要登入。</string>
     <string name="accounts_switch">切換</string>
     <string name="accounts_remove">移除帳號</string>
+    <string name="accounts_remove_current_title">移除目前帳號？</string>
+    <string name="accounts_remove_current_body">將登出並從此裝置移除「%1$s」的登入資訊，同時清除發文與回覆草稿以及已下載的離線文章。再次使用時需要登入。</string>
     <string name="accounts_remove_body">將從此裝置移除「%1$s」的登入狀態和已儲存草稿。再次使用時需要登入。</string>
     <string name="accounts_offline_warning">切換後將清除目前帳號的離線下載。草稿和瀏覽記錄會保留，切回此帳號後可繼續使用。</string>
     <string name="accounts_failure_expired">無法確認該帳號的登入狀態，請重新登入。</string>
@@ -18,7 +22,6 @@
     <string name="accounts_failure_storage">無法儲存或讀取帳號，請重試。</string>
     <string name="accounts_failure_unknown">帳號操作未完成，請重試。</string>
     <string name="accounts_failure_webview">目前系統 WebView 不支援儲存完整登入狀態，請更新 Android System WebView 後重試。</string>
-    <string name="accounts_remove_offline_warning">目前帳號的離線下載也會清除。</string>
     <string name="accounts_add_hint">登入另一個帳號，完成後會儲存到本機。取消新增可返回原帳號。</string>
     <string name="accounts_save_failed">登入狀態已就緒，但帳號尚未儲存。請重試儲存，無需重新輸入密碼。</string>
     <string name="accounts_retry_save">重試儲存帳號</string>

@@ -9,6 +9,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,10 +26,14 @@ import io.github.nodyssey.ui.resources.account_profile_summary
 import io.github.nodyssey.ui.resources.account_profile_title
 import io.github.nodyssey.ui.resources.account_security_summary
 import io.github.nodyssey.ui.resources.account_security_title
+import io.github.nodyssey.ui.resources.account_sign_out_body
+import io.github.nodyssey.ui.resources.account_sign_out_title
 import io.github.nodyssey.ui.resources.account_title
+import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_sign_out
 import io.github.nodyssey.ui.settings.SettingsPageLayout
 import io.github.nodyssey.ui.settings.SettingsPageScreen
+import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.settings.SettingsItem
 import io.github.plaza.designsys.settings.SettingsPage
@@ -84,6 +91,8 @@ fun AccountSettingsScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var confirmSignOut by remember { mutableStateOf(false) }
+    val canSignOut = !state.signingOut && !state.signedOut
     val destinations =
         listOf(
             SettingsItem.Link(
@@ -126,8 +135,10 @@ fun AccountSettingsScreen(
         SettingsItem.Action(
             key = "sign-out",
             title = stringResource(Res.string.action_sign_out),
-            onClick = onSignOut,
+            onClick = { if (canSignOut) confirmSignOut = true },
             destructive = true,
+            loading = state.signingOut,
+            enabled = canSignOut,
             icon = Icons.AutoMirrored.Filled.ExitToApp,
         )
     val page =
@@ -145,6 +156,22 @@ fun AccountSettingsScreen(
         modifier = modifier,
         layout = SettingsPageLayout.Account,
     )
+    if (confirmSignOut && canSignOut) {
+        AdaptiveAlertDialog(
+            title = stringResource(Res.string.account_sign_out_title),
+            message = stringResource(Res.string.account_sign_out_body),
+            confirmLabel = stringResource(Res.string.action_sign_out),
+            onConfirm = {
+                if (confirmSignOut && canSignOut) {
+                    confirmSignOut = false
+                    onSignOut()
+                }
+            },
+            onDismiss = { confirmSignOut = false },
+            dismissLabel = stringResource(Res.string.action_cancel),
+            destructive = true,
+        )
+    }
 }
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 800)

@@ -578,6 +578,55 @@ class AccountRepositoryTest {
         assertEquals(1L, fixture.accounts.state.value.activeUid)
     }
 
+    // Bug: removing the current account fails to clear all local drafts and offline downloads, or removes other saved accounts.
+    @Test
+    fun `removing the current account clears login, post and reply drafts, and offline downloads`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.draft("keep-1")
+        fixture.replyDraft("reply-1")
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        fixture.draft("drop-2")
+        fixture.replyDraft("reply-2")
+        fixture.offline.hasCopy = true
+
+        fixture.complete { fixture.accounts.remove(2) }
+
+        assertNull(fixture.accounts.state.value.activeUid)
+        assertFalse(fixture.session.peek().isSignedIn)
+        assertEquals("", fixture.cookies.capture())
+        assertTrue(fixture.postDrafts.data.first().asMap().isEmpty())
+        assertTrue(fixture.commentDrafts.data.first().asMap().isEmpty())
+        assertFalse(fixture.offline.hasCopy)
+        assertEquals(listOf(1L), fixture.vault.read().accounts.map { it.account.uid })
+    }
+
+    // Bug: removing a non-current account expands cleanup to the active account's drafts or offline downloads.
+    @Test
+    fun `removing a non-current account keeps the active session, drafts, and offline downloads`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.draft("drop-1")
+        fixture.replyDraft("reply-1")
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        fixture.draft("keep-2")
+        fixture.replyDraft("reply-2")
+        fixture.offline.hasCopy = true
+
+        fixture.accounts.remove(1)
+        fixture.accounts.state.first { it.accounts.map { account -> account.uid } == listOf(2L) }
+
+        assertEquals(2L, fixture.accounts.state.value.activeUid)
+        assertTrue(fixture.session.peek().isSignedIn)
+        assertEquals("session=2", fixture.cookies.capture())
+        assertEquals("keep-2", fixture.postDrafts.data.first()[draftKey])
+        assertEquals("reply-2", fixture.commentDrafts.data.first()[draftKey])
+        assertTrue(fixture.offline.hasCopy)
+        assertEquals(listOf(2L), fixture.vault.read().accounts.map { it.account.uid })
+    }
+
     // Bug: a failing keystore discards the only live session before it has been saved.
     @Test
     fun `failed secret persistence never replaces the active cookies`() = runTest {
@@ -875,7 +924,7 @@ class AccountRepositoryTest {
         val cipher = TestCipher()
         val vault = SavedAccountStore(testPreferenceStore(test.backgroundScope, "accounts"), cipher, "test-site")
         val postDrafts = testPreferenceStore(test.backgroundScope, "posts")
-        private val commentDrafts = testPreferenceStore(test.backgroundScope, "comments")
+        val commentDrafts = testPreferenceStore(test.backgroundScope, "comments")
         val settings = SettingsRepository(testPreferenceStore(test.backgroundScope, "settings"))
         var now = 1_783_814_400_000L
         val attendanceFailures = mutableMapOf<Long, SiteError>()
@@ -990,6 +1039,10 @@ class AccountRepositoryTest {
 
         suspend fun draft(text: String) {
             postDrafts.edit { it[draftKey] = text }
+        }
+
+        suspend fun replyDraft(text: String) {
+            commentDrafts.edit { it[draftKey] = text }
         }
     }
 
