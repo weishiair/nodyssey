@@ -321,12 +321,15 @@ private fun VpsTopBarTheme(content: @Composable () -> Unit) {
 @Composable
 private fun BillingCycleField(selected: VpsBillingCycle, setCycle: (VpsBillingCycle) -> Unit, dismissFocus: () -> Unit) {
     Text(stringResource(Res.string.vps_cycle), style = MaterialTheme.typography.titleSmall)
+    val options = VpsBillingCycle.entries.associateWith { stringResource(it.label) }
+    // Longer labels can wrap a weighted FlowRow into uneven rows of two, three and one.
+    val compactLabels = options.values.all { it.length <= 2 } && LocalDensity.current.fontScale <= 1.2f
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.2f) 2 else 3,
+        maxItemsInEachRow = if (compactLabels) 3 else 2,
     ) {
-        VpsBillingCycle.entries.forEach { cycle ->
+        options.forEach { (cycle, label) ->
             FilterChip(
                 selected = cycle == selected,
                 modifier = Modifier.weight(1f),
@@ -334,7 +337,7 @@ private fun BillingCycleField(selected: VpsBillingCycle, setCycle: (VpsBillingCy
                     dismissFocus()
                     setCycle(cycle)
                 },
-                label = { Text(stringResource(cycle.label)) },
+                label = { Text(label) },
                 leadingIcon = PlazaChipDefaults.selectedCheck(cycle == selected),
             )
         }
