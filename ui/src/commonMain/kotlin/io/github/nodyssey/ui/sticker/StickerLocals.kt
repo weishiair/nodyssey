@@ -2,11 +2,13 @@ package io.github.nodyssey.ui.sticker
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.nodyssey.data.sticker.StickerLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,10 +67,15 @@ class StickerNotices {
 @Composable
 internal fun CollectStickerNotices(show: (StickerNotice) -> Unit) {
     val notices = LocalStickerNavigation.current?.notices ?: return
-    val pending by notices.notice.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val current by rememberUpdatedState(show)
-    LaunchedEffect(pending) {
-        pending?.let { if (notices.take(it)) current(it) }
+    // UIKit keeps covered pages composed. Only the page we return to should take the result.
+    LaunchedEffect(notices, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            notices.notice.collect { pending ->
+                if (pending != null && notices.take(pending)) current(pending)
+            }
+        }
     }
 }
 

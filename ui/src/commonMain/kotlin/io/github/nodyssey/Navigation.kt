@@ -736,19 +736,7 @@ fun MainNavigation(
                     val eink = LocalEinkMode.current
                     val openNetworkCheck = remember(backStack) { { backStack.add(NetworkCheckKey) } }
                     val openReportCompare = remember(backStack) { { backStack.add(ReportCompareKey) } }
-                    val stickerNavigation = remember(backStack) {
-                        val notices = StickerNotices()
-                        StickerNavigation(
-                            openManager = { backStack.add(StickerManageKey) },
-                            openSources = { backStack.add(StickerSourcesKey) },
-                            openImageHost = { backStack.add(ImageHostKey) },
-                            openAdd = { tab, source ->
-                                notices.clear()
-                                backStack.add(StickerAddKey(tab, source))
-                            },
-                            notices = notices,
-                        )
-                    }
+                    val stickerNavigation = remember(backStack) { backStack.stickerNavigation() }
                     CompositionLocalProvider(
                         // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                         LocalOpenNetworkCheck provides { openNetworkCheck() },
@@ -814,6 +802,21 @@ fun MainNavigation(
             }
         }
     }
+}
+
+/** One notice slot per tab, shared by the page that opens 添加表情 and the page that pops back to it. */
+internal fun NavBackStack<NavKey>.stickerNavigation(): StickerNavigation {
+    val notices = StickerNotices()
+    return StickerNavigation(
+        openManager = { add(StickerManageKey) },
+        openSources = { add(StickerSourcesKey) },
+        openImageHost = { add(ImageHostKey) },
+        openAdd = { tab, source ->
+            notices.clear()
+            add(StickerAddKey(tab, source))
+        },
+        notices = notices,
+    )
 }
 
 @Composable
