@@ -1439,6 +1439,7 @@
     <string name="history_section_earlier">Earlier</string>
     <string name="history_removed">One entry removed</string>
     <string name="history_undo">Undo</string>
+    <string name="history_limit_done">Done</string>
     <string name="history_limit_title">How many to keep</string>
     <string name="history_limit_body">These rows are what decides read, N new replies, and the last-read position inside a post. The fewer are kept, the sooner an old post you have read turns unread again and the sooner the app forgets which floor you got to. One row is a handful of fields; a thousand of them is nowhere near 1 MB.</string>
     <string name="history_limit_count">%1$d entries</string>

@@ -1693,6 +1693,7 @@
     <string name="history_removed">已移除一条记录</string>
     <string name="history_undo">撤销</string>
     <!-- 保留条数 — the same rows are the unread baseline, so the picker has to say what a small number costs -->
+    <string name="history_limit_done">完成</string>
     <string name="history_limit_title">保留条数</string>
     <string name="history_limit_body">浏览记录同时是「已读」「N 条新回复」和帖子里「上次阅读」的判断依据。留得越少，读过的旧帖越早重新显示为未读，App 也越早忘掉你在那些帖子里读到了哪一楼。一条记录只是几个字段，一千条也远不到 1 MB。</string>
     <string name="history_limit_count">%1$d 条</string>
