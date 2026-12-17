@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.tools
 
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +16,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.TimeZone
+import kotlin.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
 class CommunityToolsScreenTest {
@@ -53,5 +57,36 @@ class CommunityToolsScreenTest {
         rows[1].assertTextContains(calculator).performScrollTo().performClick()
         rows[2].assertTextContains(about)
         assertEquals(1, opened)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1100dp")
+    fun `confirming an early morning draw keeps the local day rather than the previous UTC day`() {
+        val originalZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
+        try {
+            val drawAt = Instant.parse("2027-01-15T01:20:00+08:00").toEpochMilliseconds()
+            val changes = mutableListOf<Long>()
+            composeRule.setContent {
+                PlazaTheme {
+                    LuckyScreen(
+                        state = LuckyUiState(drawAtMillis = drawAt),
+                        postIdState = rememberTextFieldState(),
+                        prizeCountState = rememberTextFieldState("1"),
+                        startFloorState = rememberTextFieldState("1"),
+                        onBack = {},
+                        onDrawAtChange = { changes.add(it) },
+                        onDedupeChange = {},
+                        onGenerate = {},
+                        onOpenBrowser = {},
+                    )
+                }
+            }
+            composeRule.onNodeWithText("选择开奖日期").performScrollTo().performClick()
+            composeRule.onNodeWithText("确定").performClick()
+            composeRule.runOnIdle { assertEquals(listOf(drawAt), changes) }
+        } finally {
+            TimeZone.setDefault(originalZone)
+        }
     }
 }
