@@ -1525,6 +1525,7 @@ internal fun ProbeEditorSheet(
                             selected = selected,
                             onClick = { kindName = option.name },
                             label = { Text(probeKindName(option)) },
+                            leadingIcon = PlazaChipDefaults.selectedCheck(selected),
                             enabled = !editor.busy,
                             shape = PlazaChipDefaults.shape,
                             colors = PlazaChipDefaults.filterChipColors(inCard = false),
@@ -1605,6 +1606,7 @@ internal fun ProbeEditorSheet(
                                     replaceCredential = panel?.refreshError == ProbeError.ACCESS && panel.authMode == option
                                 },
                                 label = { Text(label) },
+                                leadingIcon = PlazaChipDefaults.selectedCheck(selected),
                                 enabled = !editor.busy,
                                 shape = PlazaChipDefaults.shape,
                                 colors = PlazaChipDefaults.filterChipColors(inCard = false),

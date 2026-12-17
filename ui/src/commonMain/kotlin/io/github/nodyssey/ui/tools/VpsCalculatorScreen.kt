@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.LinkAnnotation
@@ -133,6 +134,7 @@ import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaChipDefaults
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -319,15 +321,24 @@ private fun VpsTopBarTheme(content: @Composable () -> Unit) {
 @Composable
 private fun BillingCycleField(selected: VpsBillingCycle, setCycle: (VpsBillingCycle) -> Unit, dismissFocus: () -> Unit) {
     Text(stringResource(Res.string.vps_cycle), style = MaterialTheme.typography.titleSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        VpsBillingCycle.entries.forEach { cycle ->
+    val options = VpsBillingCycle.entries.associateWith { stringResource(it.label) }
+    // Longer labels can wrap a weighted FlowRow into uneven rows of two, three and one.
+    val compactLabels = options.values.all { it.length <= 2 } && LocalDensity.current.fontScale <= 1.2f
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        maxItemsInEachRow = if (compactLabels) 3 else 2,
+    ) {
+        options.forEach { (cycle, label) ->
             FilterChip(
                 selected = cycle == selected,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     dismissFocus()
                     setCycle(cycle)
                 },
-                label = { Text(stringResource(cycle.label)) },
+                label = { Text(label) },
+                leadingIcon = PlazaChipDefaults.selectedCheck(cycle == selected),
             )
         }
     }
