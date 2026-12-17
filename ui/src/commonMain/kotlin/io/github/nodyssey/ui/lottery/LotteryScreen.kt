@@ -121,6 +121,7 @@ import io.github.nodyssey.ui.settings.rememberNotificationPermissionRequest
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaIcon
@@ -210,6 +211,7 @@ fun LotteryRoute(
     Scaffold(
         modifier = Modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
+            val lotteryMenu = lotteryMenuAction(onCreate = onCreate, onHelp = { helpOpen = true })
             AdaptiveTopBar(
                 title = stringResource(Res.string.lottery_title),
                 state = appBarState,
@@ -246,30 +248,13 @@ fun LotteryRoute(
                         },
                     ),
                     TopBarAction(
-                        glass = lotteryMenuAction(onCreate = onCreate, onHelp = { helpOpen = true }),
+                        glass = lotteryMenu,
                         compose = {
                             Box {
                                 IconButton(onClick = { menuOpen = true }) {
                                     PlazaIcon(Icons.Default.MoreVert, stringResource(Res.string.lottery_menu))
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(Res.string.lottery_create)) },
-                                        leadingIcon = { PlazaIcon(Icons.Default.Add, null) },
-                                        onClick = {
-                                            menuOpen = false
-                                            onCreate()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(Res.string.lottery_help)) },
-                                        leadingIcon = { PlazaIcon(Icons.Default.Info, null) },
-                                        onClick = {
-                                            menuOpen = false
-                                            helpOpen = true
-                                        },
-                                    )
-                                }
+                                GlassDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, actions = lotteryMenu.menu)
                             }
                         },
                     ),
@@ -623,11 +608,13 @@ internal fun lotteryMenuAction(
                 label = stringResource(Res.string.lottery_create),
                 onClick = onCreate,
                 symbol = "plus",
+                icon = Icons.Default.Add,
             ),
             GlassMenuAction(
                 label = stringResource(Res.string.lottery_help),
                 onClick = onHelp,
                 symbol = "info.circle",
+                icon = Icons.Default.Info,
             ),
         ),
     )

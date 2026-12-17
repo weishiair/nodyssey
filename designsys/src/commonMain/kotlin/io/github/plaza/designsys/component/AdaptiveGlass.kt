@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 
 /** The native control's content and current action; the fallback keeps its existing Compose API. */
 data class GlassAction(
@@ -28,7 +29,9 @@ data class GlassMenuAction(
     val label: String,
     val onClick: () -> Unit,
     val symbol: String? = null,
-    /** A second, smaller line under the label, for what the fallback menu shows beneath an entry. */
+    /** The entry's glyph in the Compose fallback ([GlassDropdownMenu]); the native menu draws [symbol]. */
+    val icon: ImageVector? = null,
+    /** A second, smaller line under the label in the native menu; the fallback trails an action with it as its current value. */
     val subtitle: String? = null,
     val enabled: Boolean = true,
     val selected: Boolean = false,

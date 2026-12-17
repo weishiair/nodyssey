@@ -16,8 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.IconButton
@@ -87,6 +85,7 @@ import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceRow
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
@@ -289,83 +288,46 @@ internal fun historyMenuAction(
     canClear: Boolean,
     onPickLimit: () -> Unit,
     onClearAll: () -> Unit,
-): TopBarAction = TopBarAction(
-    glass = GlassAction(
-        label = stringResource(Res.string.action_more),
-        onClick = {},
-        symbol = "ellipsis",
-        menu = listOfNotNull(
-            GlassMenuAction(
-                label = stringResource(Res.string.history_limit_title),
-                onClick = onPickLimit,
-                symbol = "clock.arrow.circlepath",
-                subtitle = limitLabel(limit),
-            ),
-            if (canClear) {
-                GlassMenuAction(
-                    label = stringResource(Res.string.history_clear_all),
-                    onClick = onClearAll,
-                    symbol = "trash",
-                    destructive = true,
-                )
-            } else {
-                null
-            },
+): TopBarAction {
+    val menu = listOfNotNull(
+        GlassMenuAction(
+            label = stringResource(Res.string.history_limit_title),
+            onClick = onPickLimit,
+            symbol = "clock.arrow.circlepath",
+            icon = PlazaIcons.History,
+            subtitle = limitLabel(limit),
         ),
-    ),
-    compose = { HistoryMenu(limit, canClear, onPickLimit, onClearAll) },
-)
+        if (canClear) {
+            GlassMenuAction(
+                label = stringResource(Res.string.history_clear_all),
+                onClick = onClearAll,
+                symbol = "trash",
+                icon = Icons.Default.Delete,
+                destructive = true,
+            )
+        } else {
+            null
+        },
+    )
+    return TopBarAction(
+        glass = GlassAction(
+            label = stringResource(Res.string.action_more),
+            onClick = {},
+            symbol = "ellipsis",
+            menu = menu,
+        ),
+        compose = { HistoryMenu(menu) },
+    )
+}
 
 @Composable
-private fun HistoryMenu(
-    limit: Int,
-    canClear: Boolean,
-    onPickLimit: () -> Unit,
-    onClearAll: () -> Unit,
-) {
+private fun HistoryMenu(menu: List<GlassMenuAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.history_limit_title)) },
-                leadingIcon = { PlazaIcon(PlazaIcons.History, contentDescription = null) },
-                trailingIcon = {
-                    Text(
-                        text = limitLabel(limit),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                onClick = {
-                    expanded = false
-                    onPickLimit()
-                },
-            )
-            if (canClear) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(Res.string.history_clear_all),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    leadingIcon = {
-                        PlazaIcon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onClearAll()
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = menu)
     }
 }
 

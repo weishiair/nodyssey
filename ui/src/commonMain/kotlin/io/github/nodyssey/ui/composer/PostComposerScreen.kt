@@ -30,8 +30,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -123,6 +121,7 @@ import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.AdaptiveGlassTopBar
 import io.github.plaza.designsys.component.EditorTextField
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaIcon
@@ -912,6 +911,13 @@ private fun ComposerOptions(
             val boardLabel =
                 state.boardTitle?.let { stringResource(Res.string.composer_board_target, it) }
                     ?: stringResource(Res.string.composer_select_board)
+            val boardMenu = state.boards.map { board ->
+                GlassMenuAction(
+                    label = board.title,
+                    onClick = { onBoardSelect(board) },
+                    selected = board.slug == state.boardSlug,
+                )
+            }
             val boardChipBox: @Composable () -> Unit = {
                 Box {
                     ComposerChip(
@@ -920,17 +926,7 @@ private fun ComposerOptions(
                         error = boardMissing,
                         onClick = { boardMenuOpen = true },
                     )
-                    DropdownMenu(expanded = boardMenuOpen, onDismissRequest = { boardMenuOpen = false }) {
-                        state.boards.forEach { board ->
-                            DropdownMenuItem(
-                                text = { Text(board.title) },
-                                onClick = {
-                                    onBoardSelect(board)
-                                    boardMenuOpen = false
-                                },
-                            )
-                        }
-                    }
+                    GlassDropdownMenu(expanded = boardMenuOpen, onDismissRequest = { boardMenuOpen = false }, actions = boardMenu)
                 }
             }
             if (nativeChrome) {
@@ -941,14 +937,7 @@ private fun ComposerOptions(
                         title = boardLabel,
                         onClick = {},
                         symbol = "square.grid.2x2",
-                        menu =
-                        state.boards.map { board ->
-                            GlassMenuAction(
-                                label = board.title,
-                                onClick = { onBoardSelect(board) },
-                                selected = board.slug == state.boardSlug,
-                            )
-                        },
+                        menu = boardMenu,
                     ),
                 ) {
                     boardChipBox()
@@ -958,6 +947,13 @@ private fun ComposerOptions(
             }
         }
         val permLabel = permissionLabel(state.permission)
+        val permissionMenu = state.permissionOptions.map { permission ->
+            GlassMenuAction(
+                label = permissionLabel(permission),
+                onClick = { onPermissionSelect(permission) },
+                selected = permission == state.permission,
+            )
+        }
         val permChipBox: @Composable () -> Unit = {
             Box {
                 ComposerChip(
@@ -967,17 +963,7 @@ private fun ComposerOptions(
                     leading = if (state.permission == PostPermission.PUBLIC) PlazaIcons.Public else Icons.Default.Lock,
                     onClick = { permissionMenuOpen = true },
                 )
-                DropdownMenu(expanded = permissionMenuOpen, onDismissRequest = { permissionMenuOpen = false }) {
-                    state.permissionOptions.forEach { permission ->
-                        DropdownMenuItem(
-                            text = { Text(permissionLabel(permission)) },
-                            onClick = {
-                                onPermissionSelect(permission)
-                                permissionMenuOpen = false
-                            },
-                        )
-                    }
-                }
+                GlassDropdownMenu(expanded = permissionMenuOpen, onDismissRequest = { permissionMenuOpen = false }, actions = permissionMenu)
             }
         }
         if (nativeChrome) {
@@ -988,14 +974,7 @@ private fun ComposerOptions(
                     title = permLabel,
                     onClick = {},
                     symbol = if (state.permission == PostPermission.PUBLIC) "globe" else "lock",
-                    menu =
-                    state.permissionOptions.map { permission ->
-                        GlassMenuAction(
-                            label = permissionLabel(permission),
-                            onClick = { onPermissionSelect(permission) },
-                            selected = permission == state.permission,
-                        )
-                    },
+                    menu = permissionMenu,
                 ),
             ) {
                 permChipBox()

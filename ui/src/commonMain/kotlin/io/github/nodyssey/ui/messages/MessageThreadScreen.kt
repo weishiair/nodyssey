@@ -183,6 +183,7 @@ import io.github.plaza.designsys.component.BadgeTone
 import io.github.plaza.designsys.component.EditorTextField
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
+import io.github.plaza.designsys.component.GlassMenuItems
 import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
@@ -1564,7 +1565,8 @@ private fun ToolTile(
 private fun ThreadMenu(onOpenBrowser: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val layers = LocalPlazaLayers.current
-    AdaptiveGlassButton(action = threadMenuAction(onOpenBrowser), modifier = Modifier.size(40.dp)) {
+    val action = threadMenuAction(onOpenBrowser)
+    AdaptiveGlassButton(action = action, modifier = Modifier.size(40.dp)) {
         Box {
             IconButton(onClick = { expanded = true }) {
                 PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
@@ -1577,13 +1579,7 @@ private fun ThreadMenu(onOpenBrowser: () -> Unit) {
                 shadowElevation = if (layers.shadows) 8.dp else 0.dp,
                 border = layers.cardBorderStroke,
             ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.action_open_in_browser)) },
-                    onClick = {
-                        expanded = false
-                        onOpenBrowser()
-                    },
-                )
+                GlassMenuItems(action.menu, onDismissRequest = { expanded = false })
             }
         }
     }
@@ -1601,6 +1597,7 @@ internal fun threadMenuAction(onOpenBrowser: () -> Unit): GlassAction =
                 label = stringResource(Res.string.action_open_in_browser),
                 onClick = onOpenBrowser,
                 symbol = "safari",
+                icon = PlazaIcons.OpenInNew,
             ),
         ),
     )

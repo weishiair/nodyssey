@@ -40,12 +40,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -235,7 +236,6 @@ import io.github.nodyssey.ui.resources.post_tracked
 import io.github.nodyssey.ui.resources.post_unpin_action
 import io.github.nodyssey.ui.resources.post_unpin_body
 import io.github.nodyssey.ui.resources.post_unpin_success
-import io.github.nodyssey.ui.resources.post_untrack_thread
 import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.user_note_action
 import io.github.nodyssey.ui.richtext.LocalPreparedReports
@@ -258,6 +258,7 @@ import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.BadgeChip
 import io.github.plaza.designsys.component.BadgeTone
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
@@ -1546,26 +1547,48 @@ private fun DetailTopBar(
     val backdrop = LocalLiquidGlassBackdrop.current
 
     val nativeMenu = buildList {
-        onOriginal?.let { add(GlassMenuAction(openOriginalPostLabel, it, symbol = "arrow.up.to.line")) }
+        onOriginal?.let {
+            add(GlassMenuAction(openOriginalPostLabel, it, symbol = "arrow.up.to.line", icon = PlazaIcons.VerticalAlignTop))
+        }
         collected?.let { saved ->
             add(
                 GlassMenuAction(
                     label = stringResource(if (saved) Res.string.post_collected_action else Res.string.post_collect_action),
                     onClick = onCollect,
                     symbol = if (saved) "bookmark.fill" else "bookmark",
+                    icon = if (saved) PlazaIcons.Bookmark else PlazaIcons.BookmarkBorder,
                     enabled = !collectPending,
                 ),
             )
         }
-        add(GlassMenuAction(stringResource(Res.string.action_refresh), onRefresh, symbol = "arrow.clockwise"))
-        add(GlassMenuAction(stringResource(Res.string.action_copy_link), { copy("post", postUrl, linkCopied) }, symbol = "link"))
-        add(GlassMenuAction(shareLabel, { shareText("$title\n$postUrl", shareLabel) }, symbol = "square.and.arrow.up"))
+        // The menu twin of pull-to-refresh, for the reader who is thirty floors down and
+        // not about to scroll back up to pull.
+        add(
+            GlassMenuAction(stringResource(Res.string.action_refresh), onRefresh, symbol = "arrow.clockwise", icon = Icons.Default.Refresh),
+        )
+        add(
+            GlassMenuAction(
+                stringResource(Res.string.action_copy_link),
+                { copy("post", postUrl, linkCopied) },
+                symbol = "link",
+                icon = PlazaIcons.Link,
+            ),
+        )
+        add(
+            GlassMenuAction(
+                shareLabel,
+                { shareText("$title\n$postUrl", shareLabel) },
+                symbol = "square.and.arrow.up",
+                icon = Icons.Default.Share,
+            ),
+        )
         tracked?.let { on ->
             add(
                 GlassMenuAction(
-                    label = stringResource(if (on) Res.string.post_untrack_thread else Res.string.post_track_thread),
+                    label = stringResource(Res.string.post_track_thread),
                     onClick = onToggleTrack,
                     symbol = "bell",
+                    icon = Icons.Outlined.Notifications,
                     selected = on,
                 ),
             )
@@ -1708,61 +1731,11 @@ private fun DetailTopBar(
                                             modifier = Modifier.size(TopBarIconSize),
                                         )
                                     }
-                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        onOriginal?.let { jump ->
-                                            DropdownMenuItem(
-                                                text = { Text(openOriginalPostLabel) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    jump()
-                                                },
-                                            )
-                                        }
-                                        collected?.let { saved ->
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(if (saved) Res.string.post_collected_action else Res.string.post_collect_action)) },
-                                                enabled = !collectPending,
-                                                onClick = {
-                                                    menuOpen = false
-                                                    onCollect()
-                                                },
-                                            )
-                                        }
-                                        // The menu twin of pull-to-refresh, for the reader who is thirty floors down and
-                                        // not about to scroll back up to pull.
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(Res.string.action_refresh)) },
-                                            onClick = {
-                                                menuOpen = false
-                                                onRefresh()
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(Res.string.action_copy_link)) },
-                                            onClick = {
-                                                copy("post", postUrl, linkCopied)
-                                                menuOpen = false
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(shareLabel) },
-                                            onClick = {
-                                                menuOpen = false
-                                                shareText("$title\n$postUrl", shareLabel)
-                                            },
-                                        )
-                                        tracked?.let { on ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(stringResource(if (on) Res.string.post_untrack_thread else Res.string.post_track_thread))
-                                                },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    onToggleTrack()
-                                                },
-                                            )
-                                        }
-                                    }
+                                    GlassDropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                        actions = nativeMenu,
+                                    )
                                 }
                             }
                         }
