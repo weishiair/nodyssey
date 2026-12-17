@@ -1441,6 +1441,7 @@
     <string name="history_section_earlier">更早</string>
     <string name="history_removed">已移除一則紀錄</string>
     <string name="history_undo">復原</string>
+    <string name="history_limit_done">完成</string>
     <string name="history_limit_title">保留則數</string>
     <string name="history_limit_body">瀏覽紀錄同時是「已讀」「N 則新回覆」和文章裡「上次閱讀」的判斷依據。留得越少，讀過的舊文越早重新顯示為未讀，App 也越早忘掉你在那些文章裡讀到了哪一樓。一則紀錄只是幾個欄位，一千則也遠不到 1 MB。</string>
     <string name="history_limit_count">%1$d 則</string>
