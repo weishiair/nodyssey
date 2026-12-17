@@ -103,7 +103,6 @@ import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyClientKind
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxySettings
-import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.proxy.routes
 import io.github.nodyssey.data.security.LegacySecretMigration
 import io.github.nodyssey.data.security.PlaintextSecretCipher
@@ -141,7 +140,6 @@ import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.NSUrlSessionTransport
 import io.github.plaza.core.net.ProxiedUrlSession
 import io.github.plaza.core.net.ProxyRoute
-import io.github.plaza.core.net.ProxyRouteType
 import io.github.plaza.core.net.RetryingTransport
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
@@ -235,22 +233,8 @@ class IosAppContainer(
      */
     private fun proxyRoute(kind: ProxyClientKind): Flow<ProxyRoute?> =
         proxySettings.config
-            .map { config ->
-                if (!config.routes(kind)) {
-                    null
-                } else {
-                    ProxyRoute(
-                        type = when (config.type) {
-                            ProxyType.HTTP -> ProxyRouteType.HTTP
-                            ProxyType.SOCKS -> ProxyRouteType.SOCKS
-                        },
-                        host = config.host,
-                        port = config.port,
-                        username = config.username,
-                        password = config.password,
-                    )
-                }
-            }.distinctUntilChanged()
+            .map { config -> config.takeIf { it.routes(kind) }?.toProxyRoute() }
+            .distinctUntilChanged()
 
     /**
      * The session the forum, its JSON and its pictures all go through.
@@ -419,7 +403,9 @@ class IosAppContainer(
         DataStoreProxySettings(secretStore("proxy"), secretCipher)
     }
 
-    override val proxyConnectionTester: ProxyConnectionTester by lazy { IosProxyConnectionTester(jsonClient) }
+    override val proxyConnectionTester: ProxyConnectionTester by lazy {
+        IosProxyConnectionTester(userAgent.value, acceptLanguage, dispatchers)
+    }
 
     private val dohSettings: DohSettings by lazy { DataStoreDohSettings(createPreferenceDataStore("dns")) }
 

@@ -1,25 +1,38 @@
 package io.github.nodyssey.ui.settings
 
+import androidx.datastore.core.okio.OkioStorage
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.PreferencesSerializer
+import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyConfig
 import io.github.nodyssey.data.proxy.ProxyConfigProblem
 import io.github.nodyssey.data.proxy.ProxyConnectionFailure
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxyScope
 import io.github.nodyssey.data.proxy.ProxySettings
+import io.github.nodyssey.data.proxy.ProxyType
+import io.github.nodyssey.data.security.PlaintextSecretCipher
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.net.UnknownHostException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -119,20 +132,81 @@ class ProxySettingsViewModelTest {
         assertEquals(0, tester.calls)
     }
 
-    /** 测试连接 goes through the client the forum uses, so it has to save before it can mean anything. */
+    @get:Rule
+    val directory = TemporaryFolder()
+
     @Test
-    fun `测试连接 saves first, then reports what the round trip said`() = runTest(dispatcher) {
-        val viewModel = ProxySettingsViewModel(settings, tester)
-        advanceUntilIdle()
-
-        viewModel.setEnabled(true)
-        viewModel.updateHost("127.0.0.1")
-        viewModel.updatePort("7890")
+    fun `testing B leaves A active and reopening reads A until explicit save`() = runTest(dispatcher) {
+        val store = PreferenceDataStoreFactory.create(
+            storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) {
+                directory.root.resolve("proxy.preferences_pb").toOkioPath()
+            },
+            scope = backgroundScope,
+        )
+        val persisted = DataStoreProxySettings(store, PlaintextSecretCipher())
+        val original = ProxyConfig(enabled = true, host = "a.invalid", port = 8080)
+        persisted.save(original)
+        val viewModel = ProxySettingsViewModel(persisted, tester)
+        runCurrent()
+        viewModel.updateHost(" b.invalid ")
+        viewModel.updatePort("1080")
+        viewModel.setType(ProxyType.SOCKS)
+        viewModel.setForumOnly(true)
+        viewModel.updateUsername("draft")
+        viewModel.updatePassword("sample")
+        val draft = ProxyConfig(true, ProxyType.SOCKS, "b.invalid", 1080, "draft", "sample", ProxyScope.FORUM_ONLY)
+        val pending = CompletableDeferred<Unit>()
+        tester.pending = pending
         viewModel.test()
-        advanceUntilIdle()
+        runCurrent()
+        assertEquals(draft, tester.tested)
+        assertEquals(original, persisted.config.first())
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals(false, viewModel.uiState.value.testing)
+        val reopened = ProxySettingsViewModel(persisted, tester)
+        runCurrent()
+        assertEquals(original, reopened.uiState.value.toConfig())
+        viewModel.save()
+        runCurrent()
+        assertEquals(draft, persisted.config.first())
+    }
 
-        assertEquals("127.0.0.1", settings.saved.value.host)
-        assertEquals(1, tester.calls)
+    @Test
+    fun `cancelling a probe leaves the saved proxy available for the next visit`() = runTest(dispatcher) {
+        val original = ProxyConfig(enabled = true, host = "a.invalid", port = 8080)
+        settings.saved.value = original
+        val pending = CompletableDeferred<Unit>()
+        tester.pending = pending
+        val viewModel = ProxySettingsViewModel(settings, tester)
+        runCurrent()
+        viewModel.updateHost("b.invalid")
+        viewModel.test()
+        runCurrent()
+        assertEquals(true, viewModel.uiState.value.testing)
+        pending.cancel()
+        runCurrent()
+        assertEquals(false, viewModel.uiState.value.testing)
+        assertNull(viewModel.uiState.value.message)
+        assertEquals(original, settings.saved.value)
+    }
+
+    @Test
+    fun `a late failure is not attributed to the next draft`() = runTest(dispatcher) {
+        settings.saved.value = ProxyConfig(enabled = true, host = "a.invalid", port = 8080)
+        val pending = CompletableDeferred<Unit>()
+        tester.pending = pending
+        tester.result = Result.failure(UnknownHostException())
+        val viewModel = ProxySettingsViewModel(settings, tester)
+        runCurrent()
+        viewModel.updateHost("b.invalid")
+        viewModel.test()
+        runCurrent()
+        viewModel.updateHost("c.invalid")
+        pending.complete(Unit)
+        runCurrent()
+        assertNull(viewModel.uiState.value.testFailure)
+        assertNull(viewModel.uiState.value.message)
         assertEquals(false, viewModel.uiState.value.testing)
     }
 
@@ -148,6 +222,7 @@ class ProxySettingsViewModelTest {
         viewModel.test()
         advanceUntilIdle()
 
+        assertEquals(ProxyConfig(enabled = true), settings.saved.value)
         assertEquals(
             ProxyConnectionFailure(ProxyConnectionFailure.Kind.DNS, "UnknownHostException"),
             viewModel.uiState.value.testFailure,
@@ -177,8 +252,13 @@ private class FakeProxyConnectionTester : ProxyConnectionTester {
         private set
     var result: Result<Unit> = Result.success(Unit)
 
-    override suspend fun test(): Result<Unit> {
+    var tested: ProxyConfig? = null
+    var pending: CompletableDeferred<Unit>? = null
+
+    override suspend fun test(config: ProxyConfig): Result<Unit> {
         calls++
+        tested = config
+        pending?.await()
         return result
     }
 

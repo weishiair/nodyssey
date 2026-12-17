@@ -722,7 +722,7 @@ class DefaultAppContainer(
     }
 
     override val proxyConnectionTester: ProxyConnectionTester by lazy {
-        NetworkProxyConnectionTester(jsonClient)
+        NetworkProxyConnectionTester(userAgent.value, acceptLanguage, dispatchers)
     }
 
     /** The offline-first SSOT. Everything below reads from it; only the data sources write to it. */

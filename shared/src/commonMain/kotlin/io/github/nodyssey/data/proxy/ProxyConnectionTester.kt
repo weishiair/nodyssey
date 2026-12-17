@@ -1,16 +1,8 @@
 package io.github.nodyssey.data.proxy
 
-/**
- * "测试连接" — one round trip through whatever client the app is currently routed through, so a saved
- * proxy is verified against the exact client the forum uses, not a client built specially for the
- * test.
- *
- * The interface and the failure vocabulary are here; the implementation is not. Dialling the request
- * means naming an HTTP client and reading *why* it failed means naming `java.net`'s exception types,
- * so both stay in the module that has them — see `NetworkProxyConnectionTester` in `:app`.
- */
+/** Tests the validated draft in isolation, without changing saved settings or the live route. */
 interface ProxyConnectionTester {
-    suspend fun test(): Result<Unit>
+    suspend fun test(config: ProxyConfig): Result<Unit>
 
     /**
      * What the failure [test] returned actually was, in the vocabulary below.
