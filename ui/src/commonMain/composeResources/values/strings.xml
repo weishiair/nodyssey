@@ -501,6 +501,8 @@
     <string name="settings_sticker_size">表情大小</string>
     <!-- The sample line the 表情大小 slider redraws live, next to two real stickers -->
     <string name="settings_sticker_preview_caption">表情就这么大</string>
+    <!-- 表情大小预览的第二行，用来对比行内表情对下行间距的影响 -->
+    <string name="settings_sticker_preview_follow">再看下一行的间距。</string>
     <!-- 设置 › 外观 › 搜索结果显示头像：结果卡片左侧的楼主头像，可关、可调大小 -->
     <string name="settings_search_avatar">搜索结果显示头像</string>
     <string name="settings_search_avatar_hint">结果卡片左侧显示楼主头像，找人更快；关掉后标题能多几个字</string>

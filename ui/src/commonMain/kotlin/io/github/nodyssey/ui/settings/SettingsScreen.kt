@@ -130,6 +130,7 @@ import io.github.nodyssey.ui.resources.settings_scroll_damping_standard
 import io.github.nodyssey.ui.resources.settings_scroll_damping_strong
 import io.github.nodyssey.ui.resources.settings_search_avatar
 import io.github.nodyssey.ui.resources.settings_search_avatar_hint
+import io.github.nodyssey.ui.resources.settings_search_avatar_preview
 import io.github.nodyssey.ui.resources.settings_search_avatar_size
 import io.github.nodyssey.ui.resources.settings_search_history_limit
 import io.github.nodyssey.ui.resources.settings_search_history_limit_count
@@ -145,6 +146,8 @@ import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts_hint
+import io.github.nodyssey.ui.resources.settings_sticker_preview_caption
+import io.github.nodyssey.ui.resources.settings_sticker_preview_follow
 import io.github.nodyssey.ui.resources.settings_sticker_size
 import io.github.nodyssey.ui.resources.settings_sticker_uniform
 import io.github.nodyssey.ui.resources.settings_sticker_uniform_hint
@@ -372,6 +375,7 @@ fun SettingsScreen(
                 onSelect = onReadMarkStyleChange,
                 presentation = SettingsChoicePresentation.Menu,
                 description = stringResource(Res.string.settings_read_mark_hint),
+                stackValue = true,
                 icon = PlazaIcons.DoneAll,
             ),
         )
@@ -440,6 +444,12 @@ fun SettingsScreen(
                     steps = SEARCH_AVATAR_SIZE_STEPS,
                     onValueChange = { searchAvatarSize = it },
                     onValueChangeFinished = { onSearchAvatarSizeChange(searchAvatarSize.roundToInt()) },
+                    sample = SettingsSample.AvatarRow(
+                        title = stringResource(Res.string.settings_search_avatar_preview),
+                        meta = "nodyssey",
+                        avatarSizeDp = searchAvatarSize,
+                        monogram = "N",
+                    ),
                     testTag = SEARCH_AVATAR_SLIDER_TAG,
                 ).withPreview { SearchAvatarPreview(searchAvatarSize.roundToInt()) },
             )
@@ -458,7 +468,7 @@ fun SettingsScreen(
                 steps = BODY_FONT_SIZE_STEPS,
                 onValueChange = { bodyFontSize = it },
                 onValueChangeFinished = { onFontScaleChange(bodySizeToFontScale(bodyFontSize)) },
-                sample = SettingsSample(stringResource(Res.string.settings_text_preview), bodyFontSize),
+                sample = SettingsSample.Text(stringResource(Res.string.settings_text_preview), bodyFontSize),
                 testTag = BODY_FONT_SIZE_SLIDER_TAG,
             ),
         )
@@ -516,6 +526,12 @@ fun SettingsScreen(
                     steps = STICKER_SIZE_STEPS,
                     onValueChange = { stickerSize = it },
                     onValueChangeFinished = { onStickerSizeChange(stickerSize.roundToInt()) },
+                    sample = SettingsSample.InlineGlyph(
+                        caption = stringResource(Res.string.settings_sticker_preview_caption),
+                        followLine = stringResource(Res.string.settings_sticker_preview_follow),
+                        glyphSizeSp = stickerSize,
+                        bodyFontSizeSp = bodyFontSize,
+                    ),
                     testTag = STICKER_SIZE_SLIDER_TAG,
                 ).withPreview { StickerSizePreview(stickerSize.roundToInt()) },
             )
