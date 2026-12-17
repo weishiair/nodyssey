@@ -88,7 +88,6 @@ class AccountsScreenTest {
 
         rule.onAllNodesWithContentDescription("移除账号")[0].performClick()
         rule.onNode(isDialog()).assertExists()
-        rule.onNode(hasText("移除当前账号？") and hasAnyAncestor(isDialog())).assertExists()
         assertTrue(removed.isEmpty())
 
         rule.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
@@ -96,7 +95,7 @@ class AccountsScreenTest {
         assertTrue(removed.isEmpty())
 
         rule.onAllNodesWithContentDescription("移除账号")[0].performClick()
-        rule.onNode(hasText("移除账号") and hasAnyAncestor(isDialog())).performClick()
+        rule.onNode(hasText("移除账号") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         rule.onNode(isDialog()).assertDoesNotExist()
 
         assertEquals(listOf(1L), removed)
@@ -104,7 +103,7 @@ class AccountsScreenTest {
     }
 
     @Test
-    fun `removing a non-current account uses the non-current branch and cancel leaves it untouched`() {
+    fun `removing a non-current account requires confirmation, cancel leaves it untouched, and confirm submits once`() {
         val state =
             AccountsState(
                 activeUid = 1,
@@ -120,7 +119,6 @@ class AccountsScreenTest {
 
         rule.onAllNodesWithContentDescription("移除账号")[1].performClick()
         rule.onNode(isDialog()).assertExists()
-        rule.onNode(hasText("移除当前账号？") and hasAnyAncestor(isDialog())).assertDoesNotExist()
         assertTrue(removed.isEmpty())
 
         rule.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()

@@ -67,14 +67,14 @@ class AccountSettingsViewModelTest {
     }
 
     @Test
-    fun `a failed sign out clears signingOut so the user can retry`() = runTest(dispatcher) {
+    fun `a failed sign out reports failure and clears signingOut so the user can retry`() = runTest(dispatcher) {
         var attempts = 0
         val viewModel =
             AccountSettingsViewModel(
                 account = FakeAccountSettingsRepository(),
                 accountSignOut = AccountSignOut {
                     attempts++
-                    if (attempts == 1) throw IllegalStateException("storage failed")
+                    if (attempts <= 2) throw IllegalStateException("storage failed")
                 },
             )
         val collector = backgroundScope.launch { viewModel.uiState.collect() }
@@ -84,12 +84,24 @@ class AccountSettingsViewModelTest {
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.signingOut)
         assertFalse(viewModel.uiState.value.signedOut)
+        assertTrue(viewModel.uiState.value.signOutFailed)
+
+        viewModel.dismissSignOutFailure()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.signOutFailed)
+
+        viewModel.signOut()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.signingOut)
+        assertFalse(viewModel.uiState.value.signedOut)
+        assertTrue(viewModel.uiState.value.signOutFailed)
 
         viewModel.signOut()
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.signingOut)
         assertTrue(viewModel.uiState.value.signedOut)
-        assertEquals(2, attempts)
+        assertFalse(viewModel.uiState.value.signOutFailed)
+        assertEquals(3, attempts)
         collector.cancel()
     }
 }

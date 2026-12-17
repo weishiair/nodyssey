@@ -35,6 +35,7 @@ class AccountSettingsViewModel(
     private val remote = MutableStateFlow(RemoteAccountState())
     private val signingOut = MutableStateFlow(false)
     private val signedOut = MutableStateFlow(false)
+    private val signOutFailed = MutableStateFlow(false)
     private var loadJob: Job? = null
     private var signOutJob: Job? = null
 
@@ -43,11 +44,13 @@ class AccountSettingsViewModel(
             remote,
             signingOut,
             signedOut,
-        ) { site, isSigningOut, isSignedOut ->
+            signOutFailed,
+        ) { site, isSigningOut, isSignedOut, failed ->
             AccountSettingsUiState(
                 blockedCount = site.blockedCount,
                 signingOut = isSigningOut,
                 signedOut = isSignedOut,
+                signOutFailed = failed,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -77,6 +80,7 @@ class AccountSettingsViewModel(
      */
     fun signOut() {
         if (signingOut.value || signedOut.value || signOutJob?.isActive == true) return
+        signOutFailed.value = false
         signingOut.value = true
         signOutJob =
             viewModelScope.launch {
@@ -85,10 +89,15 @@ class AccountSettingsViewModel(
                 try {
                     runCatchingExceptCancellation { accountSignOut.signOut() }
                         .onSuccess { signedOut.value = true }
+                        .onFailure { signOutFailed.value = true }
                 } finally {
                     signingOut.value = false
                 }
             }
+    }
+
+    fun dismissSignOutFailure() {
+        signOutFailed.value = false
     }
 
     companion object {
@@ -116,4 +125,5 @@ data class AccountSettingsUiState(
     val signingOut: Boolean = false,
     /** Set once sign-out has committed; the screen pops itself on it. See `signOut`. */
     val signedOut: Boolean = false,
+    val signOutFailed: Boolean = false,
 )

@@ -94,4 +94,36 @@ class AccountSettingsScreenTest {
         composeRule.onNode(isDialog()).assertDoesNotExist()
         assertEquals(0, signOutCount)
     }
+
+    @Test
+    fun `failed sign out offers retry and notifies dismissal`() {
+        var state by mutableStateOf(AccountSettingsUiState(signOutFailed = true))
+        var retryCount = 0
+        var dismissedCount = 0
+        composeRule.setContent {
+            PlazaTheme {
+                AccountSettingsScreen(
+                    state = state,
+                    onBack = {},
+                    onOpenProfileFields = {},
+                    onOpenSecurity = {},
+                    onOpenContact = {},
+                    onOpenBlockList = {},
+                    onOpenPreferences = {},
+                    onSignOut = { retryCount++ },
+                    onSignOutFailureShown = {
+                        dismissedCount++
+                        state = state.copy(signOutFailed = false)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("重试").performClick()
+
+        composeRule.runOnIdle {
+            assertEquals(1, dismissedCount)
+            assertEquals(1, retryCount)
+        }
+    }
 }

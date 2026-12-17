@@ -9,11 +9,12 @@
     <string name="accounts_hint">儲存多個帳號，點選即可切換。每次只使用一個帳號，站內訊息通知跟隨目前帳號。</string>
     <string name="accounts_uid">UID %1$d</string>
     <string name="account_sign_out_title">登出目前帳號？</string>
-    <string name="account_sign_out_body">將從此裝置移除目前帳號的登入資訊，並清除發文與回覆草稿以及已下載的離線文章。再次使用時需要登入。</string>
+    <string name="account_sign_out_body">將從此裝置移除目前帳號的登入資訊，中斷本機信箱連線，並清除發文、回覆與私訊草稿以及已下載的離線文章。再次使用時需要登入。</string>
+    <string name="account_sign_out_failed">登出未完成，請重試。</string>
     <string name="accounts_switch">切換</string>
     <string name="accounts_remove">移除帳號</string>
     <string name="accounts_remove_current_title">移除目前帳號？</string>
-    <string name="accounts_remove_current_body">將登出並從此裝置移除「%1$s」的登入資訊，同時清除發文與回覆草稿以及已下載的離線文章。再次使用時需要登入。</string>
+    <string name="accounts_remove_current_body">將登出並從此裝置移除「%1$s」的登入資訊，中斷本機信箱連線，同時清除發文、回覆與私訊草稿以及已下載的離線文章。再次使用時需要登入。</string>
     <string name="accounts_remove_body">將從此裝置移除「%1$s」的登入狀態和已儲存草稿。再次使用時需要登入。</string>
     <string name="accounts_offline_warning">切換後將清除目前帳號的離線下載。草稿和瀏覽記錄會保留，切回此帳號後可繼續使用。</string>
     <string name="accounts_failure_expired">無法確認該帳號的登入狀態，請重新登入。</string>

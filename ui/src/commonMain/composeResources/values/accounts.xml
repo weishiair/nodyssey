@@ -11,11 +11,12 @@
     <string name="accounts_uid">UID %1$d</string>
     <!-- 账号设置里退出当前账号的确认框；实际清理范围与移除当前账号相同。 -->
     <string name="account_sign_out_title">退出当前账号？</string>
-    <string name="account_sign_out_body">将从此设备移除当前账号的登录信息，并清除发帖与回复草稿以及已下载的离线帖子。重新使用时需要登录。</string>
+    <string name="account_sign_out_body">将从此设备移除当前账号的登录信息，断开本机邮箱连接，并清除发帖、回复与私信草稿以及已下载的离线帖子。重新使用时需要登录。</string>
+    <string name="account_sign_out_failed">退出登录未完成，请重试。</string>
     <string name="accounts_switch">切换</string>
     <string name="accounts_remove">移除账号</string>
     <string name="accounts_remove_current_title">移除当前账号？</string>
-    <string name="accounts_remove_current_body">将退出并从此设备移除“%1$s”的登录信息，同时清除发帖与回复草稿以及已下载的离线帖子。重新使用时需要登录。</string>
+    <string name="accounts_remove_current_body">将退出并从此设备移除“%1$s”的登录信息，断开本机邮箱连接，同时清除发帖、回复与私信草稿以及已下载的离线帖子。重新使用时需要登录。</string>
     <string name="accounts_remove_body">将从此设备移除“%1$s”的登录态和已保存草稿。重新使用时需要登录。</string>
     <string name="accounts_offline_warning">切换后将清除当前账号的离线下载。草稿和浏览记录会保留，切回此账号后可继续使用。</string>
     <string name="accounts_failure_expired">无法确认该账号的登录状态，请重新登录。</string>
