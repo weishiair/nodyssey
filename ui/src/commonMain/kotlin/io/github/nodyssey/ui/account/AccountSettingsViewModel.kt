@@ -33,18 +33,24 @@ class AccountSettingsViewModel(
     private val accountSignOut: AccountSignOut,
 ) : ViewModel() {
     private val remote = MutableStateFlow(RemoteAccountState())
+    private val signingOut = MutableStateFlow(false)
     private val signedOut = MutableStateFlow(false)
+    private val signOutFailed = MutableStateFlow(false)
     private var loadJob: Job? = null
     private var signOutJob: Job? = null
 
     val uiState: StateFlow<AccountSettingsUiState> =
         combine(
             remote,
+            signingOut,
             signedOut,
-        ) { site, isSignedOut ->
+            signOutFailed,
+        ) { site, isSigningOut, isSignedOut, failed ->
             AccountSettingsUiState(
                 blockedCount = site.blockedCount,
+                signingOut = isSigningOut,
                 signedOut = isSignedOut,
+                signOutFailed = failed,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -73,14 +79,25 @@ class AccountSettingsViewModel(
      * has already replaced, leaving the user on the account settings of an account nobody is in.
      */
     fun signOut() {
-        if (signOutJob?.isActive == true) return
+        if (signingOut.value || signedOut.value || signOutJob?.isActive == true) return
+        signOutFailed.value = false
+        signingOut.value = true
         signOutJob =
             viewModelScope.launch {
                 // The one sign-out list, shared with 我的 — see [AccountSignOut] for what goes and in
                 // which order.
-                accountSignOut.signOut()
-                signedOut.value = true
+                try {
+                    runCatchingExceptCancellation { accountSignOut.signOut() }
+                        .onSuccess { signedOut.value = true }
+                        .onFailure { signOutFailed.value = true }
+                } finally {
+                    signingOut.value = false
+                }
             }
+    }
+
+    fun dismissSignOutFailure() {
+        signOutFailed.value = false
     }
 
     companion object {
@@ -105,6 +122,8 @@ private data class RemoteAccountState(
 
 data class AccountSettingsUiState(
     val blockedCount: Int? = null,
+    val signingOut: Boolean = false,
     /** Set once sign-out has committed; the screen pops itself on it. See `signOut`. */
     val signedOut: Boolean = false,
+    val signOutFailed: Boolean = false,
 )

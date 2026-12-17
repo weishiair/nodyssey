@@ -55,7 +55,8 @@ import io.github.nodyssey.ui.resources.accounts_hint
 import io.github.nodyssey.ui.resources.accounts_offline_warning
 import io.github.nodyssey.ui.resources.accounts_remove
 import io.github.nodyssey.ui.resources.accounts_remove_body
-import io.github.nodyssey.ui.resources.accounts_remove_offline_warning
+import io.github.nodyssey.ui.resources.accounts_remove_current_body
+import io.github.nodyssey.ui.resources.accounts_remove_current_title
 import io.github.nodyssey.ui.resources.accounts_retry_save
 import io.github.nodyssey.ui.resources.accounts_switch
 import io.github.nodyssey.ui.resources.accounts_title
@@ -257,23 +258,33 @@ fun AccountsScreen(
     }
     confirmation?.let { action ->
         val removesCurrent = action.remove && action.account?.uid == state.activeUid
-        val title = stringResource(if (action.remove) Res.string.accounts_remove else Res.string.accounts_switch)
-        val removal = if (action.remove) stringResource(Res.string.accounts_remove_body, action.account?.name.orEmpty()) else null
-        val warning = if (hasOfflineDownloads && (!action.remove || removesCurrent)) {
-            stringResource(if (action.remove) Res.string.accounts_remove_offline_warning else Res.string.accounts_offline_warning)
-        } else {
-            null
+        val title = stringResource(
+            when {
+                removesCurrent -> Res.string.accounts_remove_current_title
+                action.remove -> Res.string.accounts_remove
+                else -> Res.string.accounts_switch
+            },
+        )
+        val confirmLabel = stringResource(if (action.remove) Res.string.accounts_remove else Res.string.accounts_switch)
+        val message = when {
+            removesCurrent -> stringResource(Res.string.accounts_remove_current_body, action.account?.name.orEmpty())
+            action.remove -> stringResource(Res.string.accounts_remove_body, action.account?.name.orEmpty())
+            hasOfflineDownloads -> stringResource(Res.string.accounts_offline_warning)
+            else -> null
         }
         AdaptiveAlertDialog(
             title = title,
-            message = listOfNotNull(removal, warning).joinToString("\n\n").ifEmpty { null },
-            confirmLabel = title,
+            message = message,
+            confirmLabel = confirmLabel,
             onConfirm = {
-                confirmation = null
-                if (actionsEnabled) perform(action)
+                if (confirmation == action) {
+                    confirmation = null
+                    if (actionsEnabled) perform(action)
+                }
             },
             onDismiss = { confirmation = null },
             dismissLabel = stringResource(Res.string.action_cancel),
+            destructive = action.remove,
         )
     }
 }
