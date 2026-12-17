@@ -264,6 +264,7 @@ fun ReadHistoryScreen(
                 onClearAll()
             },
             dismissLabel = stringResource(Res.string.action_cancel),
+            destructive = true,
         )
     }
 
