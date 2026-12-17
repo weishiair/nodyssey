@@ -22,11 +22,7 @@ import kotlin.time.Instant
  * On kotlinx-datetime rather than `java.time`, which is what made this file common in step A7 — five
  * repositories call [parseTimestamp] and all five are now in `commonMain`.
  *
- * The wording is Chinese and hardcoded, which is the one place this app lets a data-shaped class
- * decide copy. It holds only for a Chinese-language forum with no localised build;
- * adding a second language means moving these strings to resources and the formatting to the UI.
- * This module is also copied into https://github.com/5151561/plaza, as a copy rather than a
- * dependency — so that app inherits this wording as of the copy and nothing here reaches it since.
+ * Relative stamps carry a quantity or a calendar date. The UI chooses the reader's language.
  */
 object TimeFormat {
 
@@ -41,11 +37,19 @@ object TimeFormat {
         return match.groupValues[1].toIntOrNull()?.let { Age(it, unit) }
     }
 
+    sealed interface RelativeStamp
+
+    data class CalendarStamp(
+        val year: Int?,
+        val month: Int,
+        val day: Int,
+    ) : RelativeStamp
+
     /** A [siteAge] reading: [amount] of [unit]. */
     data class Age(
         val amount: Int,
         val unit: AgeUnit,
-    )
+    ) : RelativeStamp
 
     enum class AgeUnit { SECOND, MINUTE, HOUR, DAY, WEEK, MONTH, YEAR }
 
@@ -85,25 +89,23 @@ object TimeFormat {
         return runCatching { LocalDateTime.parse(normalized).toInstant(zone).toEpochMilliseconds() }.getOrNull()
     }
 
-    /** `26 分钟前` / `昨天` / `3 天前` / `7月15日` — the leading half of a 7d timestamp row. */
+    /** A future timestamp has no age: callers display the absolute time alone. */
     fun relative(
         millis: Long,
         nowMillis: Long,
         zone: TimeZone = TimeZone.currentSystemDefault(),
-    ): String {
+    ): RelativeStamp? {
+        if (millis > nowMillis) return null
         val elapsed = nowMillis - millis
-        if (elapsed < 0) return absolute(millis, zone)
+        if (elapsed < MINUTE) return Age(0, AgeUnit.SECOND)
+        if (elapsed < HOUR) return Age((elapsed / MINUTE).toInt(), AgeUnit.MINUTE)
         val day = millis.toLocalDate(zone)
         val today = nowMillis.toLocalDate(zone)
         val daysApart = day.daysUntil(today)
         return when {
-            elapsed < MINUTE -> "刚刚"
-            elapsed < HOUR -> "${elapsed / MINUTE} 分钟前"
-            daysApart == 0 -> "${elapsed / HOUR} 小时前"
-            daysApart == 1 -> "昨天"
-            daysApart < WEEK_DAYS -> "$daysApart 天前"
-            day.year == today.year -> "${day.monthNumber}月${day.dayOfMonth}日"
-            else -> "${day.year}年${day.monthNumber}月${day.dayOfMonth}日"
+            daysApart == 0 -> Age((elapsed / HOUR).toInt(), AgeUnit.HOUR)
+            daysApart < WEEK_DAYS -> Age(daysApart, AgeUnit.DAY)
+            else -> CalendarStamp(day.year.takeUnless { it == today.year }, day.monthNumber, day.dayOfMonth)
         }
     }
 

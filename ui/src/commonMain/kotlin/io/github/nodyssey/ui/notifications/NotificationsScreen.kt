@@ -79,6 +79,7 @@ import io.github.nodyssey.ui.common.SignedOutState
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
+import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.webViewUrl
@@ -835,17 +836,12 @@ internal fun timestampLabel(
     millis: Long?,
     fallback: String?,
     nowMillis: Long,
-): String? =
-    when {
-        millis == null -> fallback?.let { siteTimeLabel(it) }
-
-        else ->
-            stringResource(
-                Res.string.notification_time_pair,
-                TimeFormat.relative(millis, nowMillis),
-                TimeFormat.absolute(millis),
-            )
-    }
+): String? {
+    if (millis == null) return fallback?.let { siteTimeLabel(it) }
+    val absolute = TimeFormat.absolute(millis)
+    val relative = relativeTimeLabel(millis, nowMillis) ?: return absolute
+    return stringResource(Res.string.notification_time_pair, relative, absolute)
+}
 
 @Composable
 private fun NotificationTab.label(): String =

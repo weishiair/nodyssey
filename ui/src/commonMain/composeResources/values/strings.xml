@@ -137,6 +137,8 @@
     <string name="composer_preview_empty">正文预览会显示在这里</string>
     <string name="composer_just_now">刚刚</string>
     <!-- 站点相对时间（`3h 27min ago`）按读者语言重写，只保留最大的单位 -->
+    <string name="site_time_date">%1$d月%2$d日</string>
+    <string name="site_time_full_date">%1$d年%2$d月%3$d日</string>
     <string name="site_time_just_now">刚刚</string>
     <string name="site_time_minutes">%1$d 分钟前</string>
     <string name="site_time_hours">%1$d 小时前</string>

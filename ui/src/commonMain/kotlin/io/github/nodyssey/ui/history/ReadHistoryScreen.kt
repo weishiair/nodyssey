@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.ReadHistoryEntry
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.ui.common.BoardTag
+import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_delete
@@ -584,6 +585,7 @@ private fun limitChoiceLabel(limit: Int): String =
  * the line to repeat the header. The day is the heading's job; inside today and yesterday the row
  * adds the clock, and further back — where the heading is only a range — it adds the distance.
  */
+@Composable
 private fun historyStamp(
     entry: ReadHistoryEntry,
     bucket: HistoryBucket,
@@ -591,7 +593,9 @@ private fun historyStamp(
 ): String =
     when (bucket) {
         HistoryBucket.Today, HistoryBucket.Yesterday -> TimeFormat.clock(entry.lastReadAtMillis)
-        HistoryBucket.Week, HistoryBucket.Earlier -> TimeFormat.relative(entry.lastReadAtMillis, nowMillis)
+
+        HistoryBucket.Week, HistoryBucket.Earlier ->
+            relativeTimeLabel(entry.lastReadAtMillis, nowMillis) ?: TimeFormat.absolute(entry.lastReadAtMillis)
     }
 
 /** The day headings, newest first. */

@@ -32,18 +32,25 @@ class TimeFormatTest {
 
     @Test
     fun `relative label matches board 7d`() {
-        assertEquals("26 分钟前", TimeFormat.relative(at("2026-07-26 09:56:03"), now, zone))
-        assertEquals("2 小时前", TimeFormat.relative(at("2026-07-26 08:02:45"), now, zone))
-        assertEquals("昨天", TimeFormat.relative(at("2026-07-25 18:09:50"), now, zone))
-        assertEquals("3 天前", TimeFormat.relative(at("2026-07-23 21:14:36"), now, zone))
-        assertEquals("7月15日", TimeFormat.relative(at("2026-07-15 20:33:28"), now, zone))
-        assertEquals("2025年7月15日", TimeFormat.relative(at("2025-07-15 20:33:28"), now, zone))
+        assertEquals(TimeFormat.Age(26, TimeFormat.AgeUnit.MINUTE), TimeFormat.relative(at("2026-07-26 09:56:03"), now, zone))
+        assertEquals(TimeFormat.Age(2, TimeFormat.AgeUnit.HOUR), TimeFormat.relative(at("2026-07-26 08:02:45"), now, zone))
+        assertEquals(TimeFormat.Age(1, TimeFormat.AgeUnit.DAY), TimeFormat.relative(at("2026-07-25 18:09:50"), now, zone))
+        assertEquals(TimeFormat.Age(3, TimeFormat.AgeUnit.DAY), TimeFormat.relative(at("2026-07-23 21:14:36"), now, zone))
+        assertEquals(TimeFormat.CalendarStamp(null, 7, 15), TimeFormat.relative(at("2026-07-15 20:33:28"), now, zone))
+        assertEquals(TimeFormat.CalendarStamp(2025, 7, 15), TimeFormat.relative(at("2025-07-15 20:33:28"), now, zone))
+    }
+
+    @Test
+    fun `the first minute has no completed minutes and future stamps have no age`() {
+        assertEquals(TimeFormat.Age(0, TimeFormat.AgeUnit.SECOND), TimeFormat.relative(now - 59_999, now, zone))
+        assertEquals(TimeFormat.Age(1, TimeFormat.AgeUnit.MINUTE), TimeFormat.relative(now - 60_000, now, zone))
+        assertNull(TimeFormat.relative(now + 1, now, zone))
     }
 
     /** An hours-old message from yesterday reads as 昨天, never as "20 小时前". */
     @Test
     fun `relative label crosses midnight by calendar day`() {
-        assertEquals("昨天", TimeFormat.relative(at("2026-07-25 23:30:00"), now, zone))
+        assertEquals(TimeFormat.Age(1, TimeFormat.AgeUnit.DAY), TimeFormat.relative(at("2026-07-25 23:30:00"), now, zone))
     }
 
     @Test

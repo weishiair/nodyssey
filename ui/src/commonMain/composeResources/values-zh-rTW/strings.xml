@@ -121,6 +121,8 @@
     <string name="composer_publish_unknown">請稍後重試</string>
     <string name="composer_preview_empty">內文預覽會顯示在這裡</string>
     <string name="composer_just_now">剛剛</string>
+    <string name="site_time_date">%1$d月%2$d日</string>
+    <string name="site_time_full_date">%1$d年%2$d月%3$d日</string>
     <string name="site_time_just_now">剛剛</string>
     <string name="site_time_minutes">%1$d 分鐘前</string>
     <string name="site_time_hours">%1$d 小時前</string>
