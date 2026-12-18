@@ -61,17 +61,7 @@ actual fun AdaptiveAlertDialog(
             alert.addAction(action)
             if (button.preferred) alert.preferredAction = action
         }
-        // Presenting a second alert while the previous one is still animating away is refused
-        // silently by UIKit, so wait for any in-flight transition on the topmost controller.
-        var presenter = topmostPresented(host)
-        while (
-            presenter.isBeingPresented() ||
-            presenter.isBeingDismissed() ||
-            presenter.transitionCoordinator != null
-        ) {
-            delay(16)
-            presenter = topmostPresented(host)
-        }
+        val presenter = awaitIdlePresenter(host)
         presenter.presentViewController(alert, animated = true, completion = null)
         try {
             awaitCancellation()
@@ -85,6 +75,21 @@ actual fun AdaptiveAlertDialog(
 
 private class Handled {
     var value = false
+}
+
+// UIKit can drop a presentation made during dismissal. Resolve the stack again after each
+// wait: the outgoing sheet is no longer the controller that should present its replacement.
+internal suspend fun awaitIdlePresenter(host: UIViewController): UIViewController {
+    var presenter = topmostPresented(host)
+    while (
+        presenter.isBeingPresented() ||
+        presenter.isBeingDismissed() ||
+        presenter.transitionCoordinator != null
+    ) {
+        delay(16)
+        presenter = topmostPresented(host)
+    }
+    return presenter
 }
 
 private fun topmostPresented(host: UIViewController): UIViewController {
