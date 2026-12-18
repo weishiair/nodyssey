@@ -2,7 +2,7 @@ package io.github.plaza.designsys.component
 
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.byValue
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
 
 /**
  * Accepts digits only, up to [maxLength] of them.
@@ -19,5 +19,5 @@ import androidx.compose.foundation.text.input.maxLength
  */
 fun digitsOnly(maxLength: Int): InputTransformation =
     InputTransformation
-        .maxLength(maxLength)
+        .maxLengthReject(maxLength)
         .byValue { _, proposed -> proposed.filter(Char::isDigit) }

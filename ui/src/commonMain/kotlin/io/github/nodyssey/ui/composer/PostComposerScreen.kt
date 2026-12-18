@@ -21,7 +21,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -832,7 +832,7 @@ private fun TitleField(
         // cut composing text out from under the IME, which made the field stutter mid-word.
         // Wrapping is the only reason this is MultiLine; a title is still one line to the site, so a
         // pasted or typed line break is dropped rather than published.
-        inputTransformation = NoLineBreaks.maxLength(PostComposerViewModel.MAX_TITLE_LENGTH),
+        inputTransformation = NoLineBreaks.maxLengthReject(PostComposerViewModel.MAX_TITLE_LENGTH),
         // Multi-line fields get a return key by default, and here it would only ever be dropped.
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         onKeyboardAction = { onNext() },
