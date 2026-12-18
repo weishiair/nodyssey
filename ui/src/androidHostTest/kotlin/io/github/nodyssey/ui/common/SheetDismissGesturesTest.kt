@@ -221,6 +221,42 @@ class SheetDismissGesturesTest {
     }
 
     @Test
+    fun `system cancellation after crossing the threshold does not dismiss`() {
+        setSheet()
+
+        composeRule.onNodeWithTag(SHEET).performTouchInput {
+            down(Offset(60f, 400f))
+            moveTo(Offset(220f, 400f), delayMillis = 100)
+            cancel()
+        }
+
+        assertEquals(0, dismissCount)
+        assertEquals(1, toggleHapticsCount)
+    }
+
+    @Test
+    fun `diagonal swipe over a horizontal code block yields to horizontal scrolling`() {
+        val scroll = ScrollState(initial = 400)
+        setSheet {
+            HorizontalScrollerRow(scroll)
+        }
+
+        composeRule.onNodeWithTag(SHEET).performTouchInput {
+            val slop = viewConfiguration.touchSlop
+            // Step 1 crosses Euclidean touchSlop (~1.03x) while staying under horizontal touchSlop (0.88x).
+            down(Offset(80f, 50f))
+            moveTo(Offset(80f + slop * 0.88f, 50f + slop * 0.52f), delayMillis = 20)
+            // Step 2 crosses horizontal touchSlop so the code block starts scrolling instead of dismissing.
+            moveTo(Offset(80f + slop * 1.4f, 50f + slop * 0.65f), delayMillis = 20)
+            moveTo(Offset(260f, 50f + slop * 0.8f), delayMillis = 180)
+            up()
+        }
+
+        assertEquals(0, dismissCount)
+        assertTrue("diagonal start should scroll horizontal content back", scroll.value < 400)
+    }
+
+    @Test
     fun `horizontal code block with room to scroll keeps both right and right-edge left swipes`() {
         val scroll = ScrollState(initial = 400)
         setSheet {

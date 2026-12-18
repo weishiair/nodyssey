@@ -13,6 +13,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -107,8 +108,10 @@ private suspend fun PointerInputScope.detectSheetDismissGesture(
             return@awaitEachGesture
         }
 
-        val distance = travelled.getDistance()
-        if (distance < viewConfiguration.touchSlop) continue
+        // Match Compose scrollers' per-axis touchSlop so diagonal starts cannot claim the drag
+        // before horizontalScroll / LazyColumn have crossed touchSlop on their own axis.
+        val axisTravel = maxOf(abs(travelled.x), abs(travelled.y))
+        if (axisTravel < viewConfiguration.touchSlop) continue
 
         val candidate =
             resolveDismissDirection(
@@ -128,7 +131,7 @@ private suspend fun PointerInputScope.detectSheetDismissGesture(
                     SheetDismissDirection.PULL_DOWN -> witness.verticalDownLeftover
                 }
             if (!matchingLeftover) {
-                if (distance > viewConfiguration.touchSlop * NON_SCROLL_CONSUMED_ABORT_FACTOR) {
+                if (axisTravel > viewConfiguration.touchSlop * NON_SCROLL_CONSUMED_ABORT_FACTOR) {
                     return@awaitEachGesture
                 }
                 continue
@@ -141,7 +144,7 @@ private suspend fun PointerInputScope.detectSheetDismissGesture(
         break
     }
 
-    val direction = locked ?: return@awaitEachGesture
+    val direction = locked
     val start = down.position
     val widthDp = size.width / density
     val armedDistanceDp =
@@ -195,6 +198,9 @@ private suspend fun PointerInputScope.detectSheetDismissGesture(
             return@awaitEachGesture
         }
         val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+        // Distinguish a normal finger lift from a system cancellation (pressed == false && isConsumed == true)
+        // before consuming the event for downstream children.
+        val releasedNormally = change.changedToUp()
         event.changes.forEach { it.consume() }
         velocity.addPosition(change.uptimeMillis, change.position)
 
@@ -207,6 +213,7 @@ private suspend fun PointerInputScope.detectSheetDismissGesture(
         }
 
         if (!change.pressed) {
+            if (!releasedNormally) return@awaitEachGesture
             val rawVelocity = velocity.calculateVelocity()
             val speedPxPerSec =
                 when (direction) {
