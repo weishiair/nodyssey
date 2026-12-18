@@ -163,6 +163,7 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.ImageFallback
 import io.github.plaza.designsys.component.LayerCard
+import io.github.plaza.designsys.component.PlazaChipDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
@@ -430,12 +431,7 @@ private fun ProviderCard(
                     selected = isSelected,
                     onClick = { onSelect(provider) },
                     label = { Text(stringResource(provider.nameRes())) },
-                    leadingIcon =
-                    if (isSelected) {
-                        { PlazaIcon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                    } else {
-                        null
-                    },
+                    leadingIcon = PlazaChipDefaults.selectedCheck(isSelected),
                     shape = MaterialTheme.shapes.medium,
                     colors =
                     FilterChipDefaults.filterChipColors(

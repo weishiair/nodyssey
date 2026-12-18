@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -44,16 +47,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.ReadHistoryEntry
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.ui.common.BoardTag
+import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_delete
@@ -67,6 +73,7 @@ import io.github.nodyssey.ui.resources.history_empty_title
 import io.github.nodyssey.ui.resources.history_limit_body
 import io.github.nodyssey.ui.resources.history_limit_count
 import io.github.nodyssey.ui.resources.history_limit_default
+import io.github.nodyssey.ui.resources.history_limit_done
 import io.github.nodyssey.ui.resources.history_limit_title
 import io.github.nodyssey.ui.resources.history_limit_unlimited
 import io.github.nodyssey.ui.resources.history_remove
@@ -82,6 +89,7 @@ import io.github.nodyssey.ui.resources.history_untitled
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
+import io.github.plaza.designsys.component.AdaptiveModalSheet
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceRow
 import io.github.plaza.designsys.component.GlassAction
@@ -490,6 +498,58 @@ private fun HistoryLimitDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    AdaptiveModalSheet(
+        onDismiss = onDismiss,
+        fitContent = true,
+        fallback = { MaterialHistoryLimitDialog(current, onSelect, onDismiss) },
+    ) {
+        var pending by remember(current) { mutableStateOf(current) }
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
+                Text(
+                    text = stringResource(Res.string.history_limit_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+                TextButton(
+                    onClick = {
+                        if (pending != current) onSelect(pending)
+                        onDismiss()
+                    },
+                ) { Text(stringResource(Res.string.history_limit_done)) }
+            }
+            Text(
+                text = stringResource(Res.string.history_limit_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Spacing.md),
+            )
+            Column(Modifier.selectableGroup()) {
+                SettingsRepository.READ_HISTORY_LIMIT_CHOICES.forEach { choice ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = pending == choice, role = Role.RadioButton) { pending = choice }
+                            .padding(Spacing.lg),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(limitChoiceLabel(choice), Modifier.weight(1f))
+                        if (pending == choice) PlazaIcon(Icons.Default.Check, contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialHistoryLimitDialog(
+    current: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.history_limit_title)) },
@@ -547,6 +607,7 @@ private fun limitChoiceLabel(limit: Int): String =
  * the line to repeat the header. The day is the heading's job; inside today and yesterday the row
  * adds the clock, and further back — where the heading is only a range — it adds the distance.
  */
+@Composable
 private fun historyStamp(
     entry: ReadHistoryEntry,
     bucket: HistoryBucket,
@@ -554,7 +615,9 @@ private fun historyStamp(
 ): String =
     when (bucket) {
         HistoryBucket.Today, HistoryBucket.Yesterday -> TimeFormat.clock(entry.lastReadAtMillis)
-        HistoryBucket.Week, HistoryBucket.Earlier -> TimeFormat.relative(entry.lastReadAtMillis, nowMillis)
+
+        HistoryBucket.Week, HistoryBucket.Earlier ->
+            relativeTimeLabel(entry.lastReadAtMillis, nowMillis) ?: TimeFormat.absolute(entry.lastReadAtMillis)
     }
 
 /** The day headings, newest first. */

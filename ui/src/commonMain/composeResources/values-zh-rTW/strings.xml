@@ -121,6 +121,15 @@
     <string name="composer_publish_unknown">請稍後重試</string>
     <string name="composer_preview_empty">內文預覽會顯示在這裡</string>
     <string name="composer_just_now">剛剛</string>
+    <string name="site_time_date">%1$d月%2$d日</string>
+    <string name="site_time_full_date">%1$d年%2$d月%3$d日</string>
+    <string name="site_time_just_now">剛剛</string>
+    <string name="site_time_minutes">%1$d 分鐘前</string>
+    <string name="site_time_hours">%1$d 小時前</string>
+    <string name="site_time_days">%1$d 天前</string>
+    <string name="site_time_weeks">%1$d 週前</string>
+    <string name="site_time_months">%1$d 個月前</string>
+    <string name="site_time_years">%1$d 年前</string>
     <string name="composer_view_content">內容</string>
     <string name="composer_view_preview">預覽</string>
     <string name="composer_view_compare">對照</string>
@@ -1432,6 +1441,7 @@
     <string name="history_section_earlier">更早</string>
     <string name="history_removed">已移除一則紀錄</string>
     <string name="history_undo">復原</string>
+    <string name="history_limit_done">完成</string>
     <string name="history_limit_title">保留則數</string>
     <string name="history_limit_body">瀏覽紀錄同時是「已讀」「N 則新回覆」和文章裡「上次閱讀」的判斷依據。留得越少，讀過的舊文越早重新顯示為未讀，App 也越早忘掉你在那些文章裡讀到了哪一樓。一則紀錄只是幾個欄位，一千則也遠不到 1 MB。</string>
     <string name="history_limit_count">%1$d 則</string>
@@ -2129,6 +2139,7 @@
     <string name="post_unpin_body">這條評論將恢復按樓層排序。</string>
     <string name="post_unpin_success">已取消置頂</string>
     <string name="notify_background_unavailable_title">背景訊息提醒尚未接入</string>
+    <string name="notify_rules_local_only">規則只儲存在本機。此版本不會在背景傳送關鍵字或回覆提醒。</string>
     <string name="notify_background_unavailable_body">此版本暫不支援互動、私訊、信箱、關鍵字和追蹤主題的背景提醒。站內訊息仍可在應用程式內查看。</string>
     <string name="notify_lottery_hint">管理開獎提醒和結果通知</string>
     <string name="settings_notify_summary_unavailable">查看目前支援的提醒</string>

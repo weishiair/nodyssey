@@ -205,7 +205,7 @@ internal fun MailApiKeyGuideCard(
             enabled = !connecting,
             modifier = Modifier.fillMaxWidth(),
             shape = PlazaFieldDefaults.shape,
-            colors = PlazaFieldDefaults.colors(inCard = true),
+            colors = PlazaFieldDefaults.colors(),
         )
         if (error != null) {
             Text(

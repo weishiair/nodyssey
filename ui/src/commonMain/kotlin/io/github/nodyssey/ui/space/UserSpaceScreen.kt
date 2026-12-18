@@ -84,6 +84,7 @@ import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.spaceOrigin
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
@@ -992,7 +993,7 @@ internal fun SpacePostRow(
                 )
             }
             Box(Modifier.weight(1f))
-            post.createdAtText?.let { RowMeta(it) }
+            post.createdAtText?.let { RowMeta(siteTimeLabel(it)) }
         }
     }
 }
@@ -1013,7 +1014,7 @@ private fun SpaceCommentRow(
             comment.postTitle?.let {
                 RowMeta(stringResource(Res.string.space_comment_in, it), modifier = Modifier.weight(1f))
             }
-            comment.createdAtText?.let { RowMeta(it) }
+            comment.createdAtText?.let { RowMeta(siteTimeLabel(it)) }
         }
     }
 }

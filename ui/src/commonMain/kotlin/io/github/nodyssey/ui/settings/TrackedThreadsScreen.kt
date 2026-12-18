@@ -40,6 +40,7 @@ import io.github.nodyssey.data.TrackedThreadStore
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.notify_rules_local_only
 import io.github.nodyssey.ui.resources.post_reply_count
 import io.github.nodyssey.ui.resources.tracked_threads_empty
 import io.github.nodyssey.ui.resources.tracked_threads_title
@@ -117,8 +118,9 @@ fun TrackedThreadsRoute(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val empty = stringResource(Res.string.tracked_threads_empty)
                     Text(
-                        stringResource(Res.string.tracked_threads_empty),
+                        if (platformHasBackgroundNotificationPolling) empty else "$empty\n\n${stringResource(Res.string.notify_rules_local_only)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -135,6 +137,13 @@ fun TrackedThreadsRoute(
                     .padding(horizontal = LayerPageGutter, vertical = Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
+                if (!platformHasBackgroundNotificationPolling) {
+                    Text(
+                        stringResource(Res.string.notify_rules_local_only),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Column {
                     threads.forEachIndexed { index, thread ->
                         TrackedThreadRow(

@@ -79,6 +79,7 @@ import io.github.nodyssey.data.sticker.folderName
 import io.github.nodyssey.ui.account.formatBytes
 import io.github.nodyssey.ui.account.messageRes
 import io.github.nodyssey.ui.account.nameRes
+import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.rememberNewClipboardText
 import io.github.nodyssey.ui.composer.MAX_IMAGES_PER_PICK
 import io.github.nodyssey.ui.composer.rememberImagePicker
@@ -152,6 +153,7 @@ import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.ImageFallback
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaLoadingIndicator
@@ -338,6 +340,8 @@ private fun ColumnScope.LinkTab(
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
         minLines = 3,
         maxLines = 6,
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
     if (previews.isNotEmpty()) {
@@ -365,7 +369,7 @@ private fun ColumnScope.LinkTab(
     }
     SectionNote(stringResource(Res.string.sticker_link_note), contentPadding = PaddingValues(0.dp))
     val ready = previews.count { it.ready }
-    Button(onClick = onAdd, enabled = enabled && ready > 0, modifier = Modifier.fillMaxWidth()) {
+    MediumButton(onClick = onAdd, enabled = enabled && ready > 0, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(Res.string.sticker_add_count, ready))
     }
     renaming?.let { target ->
@@ -547,11 +551,11 @@ internal fun HostImagesFailed(
         error == ImageHostError.Unsupported ||
         error == ImageHostError.InvalidKey
     if (configurable && navigation != null) {
-        Button(onClick = navigation.openImageHost, modifier = Modifier.fillMaxWidth()) {
+        MediumButton(onClick = navigation.openImageHost, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(Res.string.sticker_host_connect))
         }
     } else {
-        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+        MediumButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(Res.string.action_retry))
         }
     }
@@ -681,7 +685,7 @@ private fun ColumnScope.UploadTab(viewModel: StickerAddViewModel) {
         )
     }
     if (uploads.isEmpty()) {
-        Button(onClick = pick, enabled = configured, modifier = Modifier.fillMaxWidth()) {
+        MediumButton(onClick = pick, enabled = configured, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(Res.string.sticker_upload_pick))
         }
     } else {
@@ -807,6 +811,8 @@ private fun ColumnScope.GitHubTab(
                 Text(stringResource(Res.string.sticker_github_load))
             }
         },
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
     when (val current = repo) {
@@ -870,7 +876,7 @@ private fun ColumnScope.GitHubTab(
                 }
             }
             val chosen = listing.folders.filter { it.path in selection }
-            Button(onClick = onSubscribe, enabled = enabled && chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            MediumButton(onClick = onSubscribe, enabled = enabled && chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text(
                     stringResource(
                         if (source == null) Res.string.sticker_github_subscribe else Res.string.sticker_github_save,

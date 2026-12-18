@@ -126,6 +126,15 @@
     <string name="composer_publish_unknown">try again in a moment</string>
     <string name="composer_preview_empty">The body preview turns up here</string>
     <string name="composer_just_now">just now</string>
+    <string name="site_time_date">%1$d/%2$d</string>
+    <string name="site_time_full_date">%1$d/%2$d/%3$d</string>
+    <string name="site_time_just_now">just now</string>
+    <string name="site_time_minutes">%1$dm ago</string>
+    <string name="site_time_hours">%1$dh ago</string>
+    <string name="site_time_days">%1$dd ago</string>
+    <string name="site_time_weeks">%1$dw ago</string>
+    <string name="site_time_months">%1$dmo ago</string>
+    <string name="site_time_years">%1$dy ago</string>
     <string name="composer_view_content">Write</string>
     <string name="composer_view_preview">Preview</string>
     <string name="composer_view_compare">Side by side</string>
@@ -1440,6 +1449,7 @@
     <string name="history_section_earlier">Earlier</string>
     <string name="history_removed">One entry removed</string>
     <string name="history_undo">Undo</string>
+    <string name="history_limit_done">Done</string>
     <string name="history_limit_title">How many to keep</string>
     <string name="history_limit_body">These rows are what decides read, N new replies, and the last-read position inside a post. The fewer are kept, the sooner an old post you have read turns unread again and the sooner the app forgets which floor you got to. One row is a handful of fields; a thousand of them is nowhere near 1 MB.</string>
     <string name="history_limit_count">%1$d entries</string>
@@ -2137,6 +2147,7 @@
     <string name="post_unpin_body">This comment will return to its floor order.</string>
     <string name="post_unpin_success">Comment unpinned</string>
     <string name="notify_background_unavailable_title">Background message alerts are not available yet</string>
+    <string name="notify_rules_local_only">Rules are saved on this device only. This version does not send background alerts for keywords or new replies.</string>
     <string name="notify_background_unavailable_body">This build does not send background alerts for interactions, private messages, mail, keywords, or tracked threads. You can still view forum messages in the app.</string>
     <string name="notify_lottery_hint">Manage draw reminders and result notifications</string>
     <string name="settings_notify_summary_unavailable">View available reminders</string>

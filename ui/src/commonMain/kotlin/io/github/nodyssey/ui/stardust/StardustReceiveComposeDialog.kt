@@ -45,6 +45,7 @@ import io.github.nodyssey.ui.resources.stardust_compose_ref
 import io.github.nodyssey.ui.resources.stardust_compose_ref_hint
 import io.github.nodyssey.ui.resources.stardust_compose_ref_support
 import io.github.nodyssey.ui.resources.stardust_compose_title
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -101,7 +102,8 @@ fun StardustReceiveComposeDialog(
                     placeholder = { Text(stringResource(Res.string.stardust_compose_amount_hint)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = PlazaFieldDefaults.shape,
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -112,7 +114,8 @@ fun StardustReceiveComposeDialog(
                     supportingText = { Text(stringResource(Res.string.stardust_compose_ref_support)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = PlazaFieldDefaults.shape,
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -121,7 +124,8 @@ fun StardustReceiveComposeDialog(
                     label = { Text(stringResource(Res.string.stardust_compose_note)) },
                     placeholder = { Text(stringResource(Res.string.stardust_compose_note_hint)) },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = PlazaFieldDefaults.shape,
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 

@@ -27,6 +27,7 @@ import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.user_note_dialog_hint
 import io.github.nodyssey.ui.resources.user_note_dialog_title
 import io.github.nodyssey.ui.resources.user_note_save
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.TonalTag
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -124,7 +125,8 @@ private fun UserNoteDialog(
                 onValueChange = { text = it.take(UserNoteStore.MAX_NOTE_LENGTH) },
                 placeholder = { Text(stringResource(Res.string.user_note_dialog_hint)) },
                 singleLine = true,
-                shape = MaterialTheme.shapes.small,
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },

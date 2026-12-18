@@ -208,7 +208,7 @@ internal fun SettingsTextField(
         visualTransformation = visualTransformation,
         supportingText = supportingText?.let { { Text(it) } },
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
     )
 }
 

@@ -263,7 +263,7 @@ private fun CurrentEmailRow(
         singleLine = true,
         label = { Text(stringResource(Res.string.account_email_current)) },
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(),
+        colors = PlazaFieldDefaults.colors(readOnly = true),
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (email.isNotEmpty() && verified) {

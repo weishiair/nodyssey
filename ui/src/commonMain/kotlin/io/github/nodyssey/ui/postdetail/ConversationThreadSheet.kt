@@ -74,6 +74,7 @@ import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.contentSwipeBackSupported
 import io.github.nodyssey.ui.common.sheetDismissGestures
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.compare.ReportOriginFloor
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
@@ -103,7 +104,6 @@ import io.github.nodyssey.ui.resources.post_reaction_like
 import io.github.nodyssey.ui.resources.post_reply_action
 import io.github.nodyssey.ui.richtext.PostRichContent
 import io.github.nodyssey.ui.sticker.ImageActionsFrom
-import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.component.MetaText
@@ -504,7 +504,7 @@ private fun ConversationRootCard(
                         if (content.isOriginalPoster) MiniOpTag()
                         UserNoteTag(content.authorUid)
                     }
-                    content.createdAtText?.let { MetaText(TimeFormat.withoutAgo(it)) }
+                    content.createdAtText?.let { MetaText(siteTimeLabel(it)) }
                 }
                 Text(
                     text = stringResource(Res.string.post_conversation_root_label, rootFloor),
@@ -705,7 +705,7 @@ private fun ConversationChildItem(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            entry.comment.createdAtText?.let { MetaText(TimeFormat.withoutAgo(it)) }
+            entry.comment.createdAtText?.let { MetaText(siteTimeLabel(it)) }
             Spacer(Modifier.weight(1f))
             ConversationRowActions(
                 content = entry.comment,

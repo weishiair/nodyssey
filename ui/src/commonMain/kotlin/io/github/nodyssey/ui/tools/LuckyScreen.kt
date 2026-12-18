@@ -8,13 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.nodyssey.core.LuckyDraw
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.MediumButtonStyle
@@ -59,7 +58,6 @@ import io.github.nodyssey.ui.resources.action_copy_link
 import io.github.nodyssey.ui.resources.action_done
 import io.github.nodyssey.ui.resources.lucky_dedupe
 import io.github.nodyssey.ui.resources.lucky_dedupe_hint
-import io.github.nodyssey.ui.resources.lucky_draw_time
 import io.github.nodyssey.ui.resources.lucky_generate
 import io.github.nodyssey.ui.resources.lucky_intro
 import io.github.nodyssey.ui.resources.lucky_link_copied
@@ -74,7 +72,9 @@ import io.github.nodyssey.ui.resources.lucky_result
 import io.github.nodyssey.ui.resources.lucky_result_hint
 import io.github.nodyssey.ui.resources.lucky_start_floor
 import io.github.nodyssey.ui.resources.lucky_title
+import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
@@ -91,6 +91,8 @@ import io.github.plaza.designsys.theme.readableWidth
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.number
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
@@ -228,6 +230,7 @@ fun LuckyScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .toggleable(value = state.dedupeFloors, role = Role.Switch, onValueChange = onDedupeChange)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -242,7 +245,7 @@ fun LuckyScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = state.dedupeFloors, onCheckedChange = onDedupeChange)
+                    Switch(checked = state.dedupeFloors, onCheckedChange = null)
                 }
             }
 
@@ -308,45 +311,23 @@ private fun DrawTimeRow(
     onPickDate: () -> Unit,
     onPickTime: () -> Unit,
 ) {
-    Surface(
-        color = LocalPlazaLayers.current.card,
-        border = LocalPlazaLayers.current.cardBorderStroke,
-        shape = MaterialTheme.shapes.medium,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        ) {
-            Text(
-                stringResource(Res.string.lucky_draw_time),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = LuckyDraw.formatDrawTime(millis),
-                    style =
-                    MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = TABULAR_FIGURES,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onPickDate) {
-                    PlazaIcon(
-                        Icons.Default.DateRange,
-                        contentDescription = stringResource(Res.string.lucky_pick_date),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                TextButton(onClick = onPickTime) {
-                    Text(stringResource(Res.string.lucky_pick_time))
-                }
-            }
-        }
+    val date = millis.toDeviceDateTime().date
+    val valueStyle = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_FIGURES)
+    Column {
+        GroupedListItem(
+            first = true,
+            last = false,
+            headlineContent = { Text(stringResource(Res.string.lucky_pick_date)) },
+            trailingContent = { Text("${date.year}/${date.month.number}/${date.day}", style = valueStyle) },
+            onClick = onPickDate,
+        )
+        GroupedListItem(
+            first = false,
+            last = true,
+            headlineContent = { Text(stringResource(Res.string.lucky_pick_time)) },
+            trailingContent = { Text(TimeFormat.clock(millis), style = valueStyle) },
+            onClick = onPickTime,
+        )
     }
 }
 
@@ -357,7 +338,11 @@ private fun DrawDatePicker(
     onDismiss: () -> Unit,
     onPicked: (Long) -> Unit,
 ) {
-    val pickerState = rememberDatePickerState(initialSelectedDateMillis = millis)
+    // DatePicker stores the selected calendar day as UTC midnight, not the draw instant.
+    val pickerState =
+        rememberDatePickerState(
+            initialSelectedDateMillis = millis.toDeviceDateTime().date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+        )
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -376,7 +361,15 @@ private fun DrawDatePicker(
             TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
         },
     ) {
-        DatePicker(state = pickerState)
+        DatePicker(
+            state = pickerState,
+            title = {
+                Text(
+                    text = stringResource(Res.string.lucky_pick_date),
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp),
+                )
+            },
+        )
     }
 }
 
