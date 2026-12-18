@@ -396,6 +396,7 @@ fun PostDetailRoute(
         voteContent = voteContent,
         stardustContent = stardustContent,
         replyOpen = replyState.visible,
+        replyCovered = replyCovered,
         replyPreviewing = replyState.visible && replyState.previewing,
         shareImage = shareImage,
         lotteryContent = {
@@ -513,6 +514,7 @@ fun PostDetailScreen(
     stardustContent: (@Composable (RichNode.StardustReceive) -> Unit)? = null,
     /** Hides the bottom toolbar while the editor covers it. */
     replyOpen: Boolean = false,
+    replyCovered: Boolean = false,
     /** Hides the floating glass top bar while full-screen reply preview covers the thread. */
     replyPreviewing: Boolean = false,
     /** Body/comment links. Separate from [onOpenBrowser] so our own URLs can stay in the app. */
@@ -1287,8 +1289,13 @@ fun PostDetailScreen(
         val rootContent = rootEntry?.content
         val rootSourcePage = rootEntry?.page ?: NodeSeekSite.pageOfFloor(effectiveSheet.rootFloor)
         val children = graph.conversationChildren(effectiveSheet.rootFloor)
+        val replyToFloor = { target: PostContent ->
+            if (!state.isSignedIn) onCloseConversation()
+            onReply(target.toFloorReference())
+        }
         ConversationThreadSheet(
             sheet = effectiveSheet,
+            covered = replyPreviewing || replyCovered,
             rootContent = rootContent,
             rootSourcePage = rootSourcePage,
             children = children,
@@ -1314,10 +1321,7 @@ fun PostDetailScreen(
                 onAuthorClick(uid)
             },
             onReact = reactTo,
-            onReplyToFloor = { target ->
-                onCloseConversation()
-                onReply(target.toFloorReference())
-            },
+            onReplyToFloor = replyToFloor,
             onEditFloor = { target, page ->
                 onCloseConversation()
                 val id = target.commentId ?: return@ConversationThreadSheet
@@ -1340,12 +1344,9 @@ fun PostDetailScreen(
                             }
                         }
                     }
-                val reply = {
-                    onCloseConversation()
-                    onReply(target.toFloorReference())
-                }.takeIf { edit == null }
+                val reply = { replyToFloor(target) }.takeIf { edit == null }
                 val quote = {
-                    onCloseConversation()
+                    if (!state.isSignedIn) onCloseConversation()
                     target.toFloorReference()?.let(onQuote) ?: Unit
                 }
                 floorActions = FloorActions(target, reply, quote, edit)

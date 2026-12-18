@@ -741,6 +741,20 @@ class PostDetailViewModel(
      * somebody else's reply.
      */
     fun showPublishedReply(floor: Int?) {
+        val current = sourceState.value
+        val conversation = current.conversationSheet
+        if (conversation != null) {
+            val page = floor?.let(NodeSeekSite::pageOfFloor) ?: current.totalPages
+            updateState { it.copy(conversationSheet = conversation.copy(publishedFloor = floor)) }
+            // Refresh in place without issuing a scroll to the thread underneath. A distant page
+            // belongs to the conversation scan, not to the contiguous reading window in Room.
+            if (page in current.firstLoadedPage..current.lastLoadedPage + 1) {
+                load(page, replacesWindow = false, tail = true)
+                return
+            }
+            fetchConversationPages(refreshPage = page)
+            return
+        }
         if (sourceState.value.onlyAuthor) leaveAuthorFilter()
         if (floor == null) {
             refresh()
@@ -951,15 +965,18 @@ class PostDetailViewModel(
      * replies join the open conversation sheet without writing unread pages into Room or advancing
      * read / tracked-thread baselines.
      */
-    fun scanConversationPages() {
+    fun scanConversationPages() = fetchConversationPages(refreshPage = null)
+
+    private fun fetchConversationPages(refreshPage: Int?) {
         val sheet = sourceState.value.conversationSheet ?: return
-        if (sheet.isScanningAllPages) return
+        if (sheet.isScanningAllPages && refreshPage == null) return
         val generation = ++conversationScanGeneration
         conversationScanJob?.cancel()
         val initialState = sourceState.value
         val loadedPages = (initialState.firstLoadedPage..initialState.lastLoadedPage).toSet()
         val alreadyCovered = (loadedPages + initialState.scannedConversationPages).toMutableSet()
-        var total = maxOf(initialState.totalPages, alreadyCovered.maxOrNull() ?: 1)
+        if (refreshPage != null) alreadyCovered.remove(refreshPage)
+        var total = maxOf(initialState.totalPages, alreadyCovered.maxOrNull() ?: 1, refreshPage ?: 1)
         updateState { state ->
             state.copy(
                 conversationSheet = state.conversationSheet?.copy(
@@ -972,28 +989,32 @@ class PostDetailViewModel(
         }
         conversationScanJob = viewModelScope.launch {
             runCatchingExceptCancellation {
-                var page = 1
-                while (page <= total) {
-                    if (page !in alreadyCovered) {
-                        val detail =
-                            withContext(dispatchers.default) {
-                                repository.peekThreadPage(postId, page)
-                            } ?: throw SiteException(SiteError.Unknown)
-                        total = maxOf(total, detail.totalPages)
-                        alreadyCovered += page
-                        updateState { state ->
-                            val merged = mergePeekedPage(state.peekedFloors, detail, page)
-                            state.copy(
-                                peekedFloors = merged,
-                                scannedConversationPages = state.scannedConversationPages + page,
-                                conversationSheet = state.conversationSheet?.copy(
-                                    scanChecked = alreadyCovered.count { it in 1..total },
-                                    scanTotal = total,
-                                ),
-                            )
-                        }
+                suspend fun fetchPage(page: Int) {
+                    val detail =
+                        withContext(dispatchers.default) {
+                            repository.peekThreadPage(postId, page)
+                        } ?: throw SiteException(SiteError.Unknown)
+                    total = maxOf(total, detail.totalPages)
+                    alreadyCovered += page
+                    updateState { state ->
+                        val merged = mergePeekedPage(state.peekedFloors, detail, page)
+                        state.copy(
+                            peekedFloors = merged,
+                            scannedConversationPages = state.scannedConversationPages + page,
+                            conversationSheet = state.conversationSheet?.copy(
+                                scanChecked = alreadyCovered.count { it in 1..total },
+                                scanTotal = total,
+                            ),
+                        )
                     }
-                    page++
+                }
+                if (refreshPage != null) fetchPage(refreshPage)
+                if (refreshPage == null || sheet.isScanningAllPages) {
+                    var page = 1
+                    while (page <= total) {
+                        if (page !in alreadyCovered) fetchPage(page)
+                        page++
+                    }
                 }
             }.onFailure { error ->
                 if (generation == conversationScanGeneration) {
@@ -1998,6 +2019,7 @@ data class QuotePeekState(
 data class ConversationSheetState(
     val rootFloor: Int,
     val highlightFloor: Int? = null,
+    val publishedFloor: Int? = null,
     val isLoadingRoot: Boolean = false,
     val rootError: SiteError? = null,
     val isScanningAllPages: Boolean = false,

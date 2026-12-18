@@ -127,6 +127,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun ConversationThreadSheet(
     sheet: ConversationSheetState,
+    covered: Boolean,
     rootContent: PostContent?,
     rootSourcePage: Int,
     children: List<NestedReplyEntry>,
@@ -155,12 +156,13 @@ internal fun ConversationThreadSheet(
     val eink = LocalEinkMode.current
     val listState = rememberLazyListState()
 
-    // Auto-scroll to a requested child floor at most once per open sheet lifecycle, and stop
-    // auto-scrolling once the reader manually scrolls — even if scanning discovers an earlier
-    // ancestor root and updates sheet.rootFloor / sheet.highlightFloor.
+    // Scans must not pull a reader back to the opening highlight after a drag. Publishing is
+    // an explicit request to see a different floor, even after scrolling through the thread.
     var scrolledHighlight by remember { mutableStateOf<Int?>(null) }
     var userHasScrolled by remember { mutableStateOf(false) }
     val programmaticScrolling = remember { mutableStateOf(false) }
+    // The full-screen preview lives below modal windows. Keep the list position while it is up.
+    if (covered) return
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
@@ -175,10 +177,11 @@ internal fun ConversationThreadSheet(
             }
         }
     }
-    LaunchedEffect(sheet.highlightFloor, children.size) {
-        val target = sheet.highlightFloor ?: return@LaunchedEffect
-        if (userHasScrolled || scrolledHighlight == target) return@LaunchedEffect
-        val index = children.indexOfFirst { it.floorNumber == target }
+    val target = sheet.publishedFloor ?: sheet.highlightFloor
+    val index = children.indexOfFirst { it.floorNumber == target }
+    LaunchedEffect(target, index) {
+        if (target == null || scrolledHighlight == target) return@LaunchedEffect
+        if (userHasScrolled && sheet.publishedFloor == null) return@LaunchedEffect
         if (index >= 0) {
             programmaticScrolling.value = true
             try {
@@ -350,7 +353,7 @@ internal fun ConversationThreadSheet(
                     items = children,
                     key = { _, entry -> "child-${entry.floorNumber}" },
                 ) { index, entry ->
-                    val highlighted = sheet.highlightFloor == entry.floorNumber
+                    val highlighted = target == entry.floorNumber
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         if (index > 0) {
                             HorizontalDivider(color = layers.divider.copy(alpha = 0.55f))
