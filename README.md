@@ -86,7 +86,7 @@ Nodyssey Air 双端内置加密 DNS（DoH）与 ECH 支持：DoH 通过加密连
 
 ## 构建与参与
 
-Android 构建需要 JDK 21 和 Android SDK 37：
+Android 构建需要 JDK 21 和 Android SDK 37.1：
 
 ```bash
 ./gradlew :app:assembleDebug

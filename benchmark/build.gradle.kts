@@ -11,7 +11,9 @@ plugins {
 
 android {
     namespace = "io.github.nodyssey.benchmark"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         // Not `:app`'s 26: `BaselineProfileRule` needs API 28+ to capture at all, and an unrooted

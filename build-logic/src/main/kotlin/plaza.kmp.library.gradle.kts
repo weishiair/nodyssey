@@ -40,7 +40,9 @@ kotlin {
         // The same two numbers `plaza.android.library` states, and for the same reason: a module
         // resolving a different compileSdk than the application it ships inside is a class of bug
         // that only shows up at runtime.
-        compileSdk = 37
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
         minSdk = 26
 
         // `commonTest` has to execute somewhere CI can reach. A module's other targets may need a

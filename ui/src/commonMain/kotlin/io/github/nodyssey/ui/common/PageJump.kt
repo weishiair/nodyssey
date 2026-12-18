@@ -47,6 +47,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalFloatingToolbar
@@ -715,18 +716,19 @@ fun PageJumpSheet(
 
             if (lastPage > 1) {
                 if (progressSlider) {
-                    var preview by remember(current, lastPage) { mutableStateOf(current.toFloat()) }
+                    val slider = remember(current, lastPage) {
+                        SliderState(value = current.toFloat(), trackRange = 1f..lastPage.toFloat())
+                    }
                     Text(
-                        stringResource(Res.string.page_jump_page_of, preview.toInt(), lastPage),
+                        stringResource(Res.string.page_jump_page_of, slider.value.toInt(), lastPage),
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center,
                     )
                     Slider(
-                        value = preview,
-                        onValueChange = { preview = kotlin.math.round(it) },
-                        onValueChangeFinished = { onGo(preview.toInt()) },
-                        valueRange = 1f..lastPage.toFloat(),
+                        state = slider,
+                        onValueChange = { slider.value = kotlin.math.round(it) },
+                        onValueChangeFinished = { onGo(slider.value.toInt()) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     )
                 } else {
