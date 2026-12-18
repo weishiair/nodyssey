@@ -1572,6 +1572,18 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         composeRule.waitForIdle()
         val seventhAfter = composeRule.onNodeWithText("七楼长一点的填充回复内容", substring = true).fetchSemanticsNode().boundsInRoot
         assertEquals(seventhBefore.top, seventhAfter.top, 0.5f)
+
+        // A published reply, unlike the scan, must override the reader's earlier drag.
+        val published = reply(26, 3, "published reply")
+        state = state.copy(
+            comments = state.comments + List(8) { reply(10 + it, 2, "filler") } + published,
+            commentPages = state.commentPages + List(8) { 2 } + 3,
+            lastLoadedPage = 3,
+            totalPages = 3,
+            conversationSheet = ConversationSheetState(rootFloor = 1, publishedFloor = 26),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("published reply", substring = true).assertIsDisplayed()
     }
 
     @Test

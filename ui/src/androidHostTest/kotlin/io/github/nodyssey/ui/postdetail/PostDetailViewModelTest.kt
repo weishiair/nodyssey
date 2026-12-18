@@ -1321,6 +1321,60 @@ class PostDetailViewModelTest {
             assertEquals(5, state.lastLoadedPage)
         }
 
+    @Test
+    fun `publishing on a scanned page refreshes that conversation without moving the thread`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(commentId = 1, floor = "#1", authorName = "op")
+        fun reply(floor: Int) = FakePostRemoteDataSource.content("reply").copy(
+            commentId = floor.toLong(),
+            floor = "#$floor",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#1", "/post-42-1#1"), InlineNode.Text(" reply")))),
+        )
+        var replies = listOf(reply(21))
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(
+                comments = when (page) {
+                    1 -> listOf(root)
+                    3 -> replies
+                    else -> emptyList()
+                },
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.openConversation(1)
+        vm.scanConversationPages()
+        advanceUntilIdle()
+        val requestsBefore = remote.detailRequests.size
+
+        replies = replies + reply(22)
+        vm.showPublishedReply(22)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(listOf(42L to 3), remote.detailRequests.drop(requestsBefore))
+        assertEquals(listOf(21, 22), requireNotNull(state.readingIndex).nestedGraph.conversationChildren(1).map { it.floorNumber })
+        assertEquals(22, state.conversationSheet?.publishedFloor)
+        assertEquals(1, state.firstLoadedPage)
+        assertEquals(1, state.lastLoadedPage)
+        assertNull(state.pendingScroll)
+    }
+
+    @Test
+    fun `publishing in a loaded conversation refreshes the tail without scrolling the parent`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, commentCount = 2, totalPages = 1) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.openConversation(1)
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, commentCount = 3, totalPages = 1) }
+        vm.showPublishedReply(3)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(3, state.comments.size)
+        assertEquals(3, state.conversationSheet?.publishedFloor)
+        assertNull(state.pendingScroll)
+    }
+
     /** No floor in the site's answer means nothing to land on; the old whole-window refresh stands. */
     @Test
     fun `a published reply without a floor number falls back to refreshing the window`() =
