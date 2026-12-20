@@ -207,6 +207,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setAccountBadgeStyle(value) }
     }
 
+    fun setHideUserSignatures(value: Boolean) {
+        viewModelScope.launch { settings.setHideUserSignatures(value) }
+    }
+
     fun setShowAuthorAccountInfo(value: Boolean) {
         viewModelScope.launch { settings.setShowAuthorAccountInfo(value) }
     }
