@@ -9,6 +9,7 @@ import io.github.nodyssey.ui.composer.LocalImageHostRepository
 import io.github.nodyssey.ui.notifications.LocalSelectedConversationUid
 import io.github.nodyssey.ui.notifications.LocalSelectedInteractionId
 import io.github.nodyssey.ui.postdetail.LocalAccountBadgeStyle
+import io.github.nodyssey.ui.postdetail.LocalHideUserSignatures
 import io.github.nodyssey.ui.postlist.LocalSelectedPostId
 import io.github.nodyssey.ui.richtext.LocalReportFormat
 import io.github.nodyssey.ui.sticker.LocalImageActions
@@ -32,6 +33,7 @@ internal fun nativeSheetLocals(): Array<ProvidedValue<*>> = arrayOf(
     LocalBottomBarPosition provides LocalBottomBarPosition.current,
     LocalBottomBarStyle provides LocalBottomBarStyle.current,
     LocalDisplayDensity provides LocalDisplayDensity.current,
+    LocalHideUserSignatures provides LocalHideUserSignatures.current,
     LocalImageActions provides LocalImageActions.current,
     LocalImageHostRepository provides LocalImageHostRepository.current,
     LocalIosPad provides LocalIosPad.current,

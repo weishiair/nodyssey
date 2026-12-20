@@ -86,6 +86,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -3263,6 +3264,9 @@ private fun FloorMetadata(content: PostContent) {
     }
 }
 
+/** Supplied by [io.github.nodyssey.NodysseyChrome]. Signatures are visible by default. */
+internal val LocalHideUserSignatures = staticCompositionLocalOf { false }
+
 /**
  * NodeSeek's public Markdown signature, visually separated from the floor's actual content.
  *
@@ -3279,7 +3283,7 @@ private fun UserSignature(
     onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (nodes.isEmpty()) return
+    if (nodes.isEmpty() || LocalHideUserSignatures.current) return
 
     val layers = LocalPlazaLayers.current
     val scheme = MaterialTheme.colorScheme

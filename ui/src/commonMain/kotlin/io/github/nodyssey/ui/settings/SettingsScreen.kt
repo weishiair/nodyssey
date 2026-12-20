@@ -76,6 +76,8 @@ import io.github.nodyssey.ui.resources.settings_doh_summary_chain
 import io.github.nodyssey.ui.resources.settings_eink
 import io.github.nodyssey.ui.resources.settings_eink_hint
 import io.github.nodyssey.ui.resources.settings_entry_off
+import io.github.nodyssey.ui.resources.settings_hide_user_signatures
+import io.github.nodyssey.ui.resources.settings_hide_user_signatures_hint
 import io.github.nodyssey.ui.resources.settings_home_page_bar
 import io.github.nodyssey.ui.resources.settings_home_page_bar_hint
 import io.github.nodyssey.ui.resources.settings_language
@@ -222,6 +224,7 @@ fun SettingsRoute(
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
+        onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
         onSearchHistoryLimitChange = viewModel::setSearchHistoryLimit,
@@ -302,6 +305,7 @@ fun SettingsScreen(
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
+    onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
     onSearchHistoryLimitChange: (Int) -> Unit = {},
@@ -482,6 +486,16 @@ fun SettingsScreen(
                 icon = PlazaIcons.SwapHoriz,
                 checked = settings.replyActionsSpread,
                 onCheckedChange = onReplyActionsSpreadChange,
+            ),
+        )
+        add(
+            SettingsItem.Toggle(
+                key = "hide-user-signatures",
+                title = stringResource(Res.string.settings_hide_user_signatures),
+                description = stringResource(Res.string.settings_hide_user_signatures_hint),
+                icon = PlazaIcons.VisibilityOff,
+                checked = settings.hideUserSignatures,
+                onCheckedChange = onHideUserSignaturesChange,
             ),
         )
         add(
