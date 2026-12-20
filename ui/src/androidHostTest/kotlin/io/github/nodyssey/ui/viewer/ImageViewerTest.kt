@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -29,9 +30,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -40,9 +43,12 @@ import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import com.github.panpf.zoomimage.CoilZoomState
 import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.testSettingsRepository
+import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.viewer_zoom_hint
 import io.github.nodyssey.ui.sticker.FakeStickerHttp
 import io.github.nodyssey.ui.sticker.ImageActionRequest
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
@@ -62,6 +68,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.jetbrains.compose.resources.getString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,7 +92,6 @@ class ImageViewerTest {
 
     private lateinit var zoomState: CoilZoomState
     private var dismissed = false
-    private var canPage = false
 
     @After
     fun resetImageLoader() {
@@ -133,7 +139,6 @@ class ImageViewerTest {
             assertEquals(8_000, zoomState.subsampling.imageInfo?.height)
             assertTrue(zoomState.zoomable.contentSize.height < 8_000)
             assertEquals(0, zoomState.zoomable.sourceVisibleRect.top)
-            assertTrue(canPage)
         }
         composeRule.onRoot().performTouchInput { swipeUp(durationMillis = 500) }
         composeRule.runOnIdle {
@@ -151,7 +156,65 @@ class ImageViewerTest {
         waitForImageState("a tile decoded at original resolution") {
             zoomState.subsampling.foregroundTiles.any { it.sampleSize == 1 && it.tileImage != null }
         }
-        composeRule.runOnIdle { assertFalse(canPage) }
+    }
+
+    @Test
+    fun `a zoomed image pans from the right screen edge before paging forward`() {
+        assertZoomedPaging(towardNext = true)
+    }
+
+    @Test
+    fun `a zoomed image pans from the left screen edge before paging back`() {
+        assertZoomedPaging(towardNext = false)
+    }
+
+    private fun assertZoomedPaging(towardNext: Boolean) {
+        val urls = List(3) { "https://example.test/$it.jpg" }
+        val saved = mutableListOf<String>()
+        val loaded = CompletableDeferred<Unit>()
+        installTestImageLoader(
+            imageHeight = 640,
+            listener = object : EventListener() {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    if (result.memoryCacheKey == MemoryCache.Key(urls[1])) loaded.complete(Unit)
+                }
+            },
+        )
+        composeRule.setContent {
+            PlazaTheme {
+                ImageViewerScreen(urls = urls, initialIndex = 1, onClose = {}, onSave = { saved += it })
+            }
+        }
+        waitForImageState("middle image delivered") { loaded.isCompleted }
+        composeRule.waitForIdle()
+        composeRule.onRoot().performTouchInput {
+            pinch(
+                start0 = center - Offset(width * 0.2f, 0f),
+                end0 = center - Offset(width * 0.4f, 0f),
+                start1 = center + Offset(width * 0.2f, 0f),
+                end1 = center + Offset(width * 0.4f, 0f),
+            )
+        }
+        val zoomHint = runBlocking { getString(Res.string.viewer_zoom_hint) }
+        waitForImageState("pinch zoom applied") {
+            composeRule.onAllNodesWithText(zoomHint).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        fun swipeAndCheck(left: Boolean, expectedPage: Int, fromScreenEdge: Boolean = false) {
+            composeRule.onRoot().performTouchInput {
+                val inset = if (fromScreenEdge) 2f else width * 0.1f
+                val startX = if (left) width - inset else inset
+                swipe(Offset(startX, center.y), Offset(width - startX, center.y))
+            }
+            composeRule.onNodeWithContentDescription("保存").performClick()
+            assertEquals(urls[expectedPage], saved.single())
+            saved.clear()
+        }
+
+        swipeAndCheck(left = towardNext, expectedPage = 1, fromScreenEdge = true)
+        swipeAndCheck(left = !towardNext, expectedPage = 1)
+        swipeAndCheck(left = towardNext, expectedPage = 1)
+        swipeAndCheck(left = towardNext, expectedPage = if (towardNext) 2 else 0)
     }
 
     @Test
@@ -765,7 +828,7 @@ class ImageViewerTest {
         }
     }
 
-    private fun installTestImageLoader(imageHeight: Int) {
+    private fun installTestImageLoader(imageHeight: Int, listener: EventListener = EventListener.NONE) {
         val bytes = ByteArrayOutputStream().use { output ->
             val bitmap = Bitmap.createBitmap(640, imageHeight, Bitmap.Config.ARGB_8888)
             try {
@@ -778,6 +841,7 @@ class ImageViewerTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         SingletonImageLoader.setUnsafe(
             ImageLoader.Builder(context)
+                .eventListener(listener)
                 .components { add(StoredImageInterceptor { bytes }) }
                 .build(),
         )
@@ -794,7 +858,7 @@ class ImageViewerTest {
                         isCurrentPage = true,
                         zoomState = zoomState,
                         onDismiss = { dismissed = true },
-                        onGesturesChanged = { _, pageBySwipe -> canPage = pageBySwipe },
+                        onCanDismissByDragChanged = {},
                     )
                 }
             }

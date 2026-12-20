@@ -139,7 +139,6 @@ fun ImageViewerScreen(
     val imageActions = rememberImageActionsState()
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, urls.lastIndex)) { urls.size }
     var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
-    var canPage by remember(pagerState.currentPage) { mutableStateOf(true) }
     val currentUrl = urls[pagerState.currentPage]
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -224,10 +223,11 @@ fun ImageViewerScreen(
         )
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
+            // ZoomImage consumes pans within the image and leaves outward swipes at either edge to the pager.
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = canPage,
                 modifier = Modifier.fillMaxSize(),
+                pageSpacing = Spacing.lg,
             ) { page ->
                 key(urls[page]) {
                     ZoomableImage(
@@ -239,10 +239,7 @@ fun ImageViewerScreen(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             imageActions.open(ImageActionRequest(url = urls[page], author = null, floor = null))
                         },
-                        onGesturesChanged = { dismissByDrag, pageBySwipe ->
-                            canDismissByDrag = dismissByDrag
-                            canPage = pageBySwipe
-                        },
+                        onCanDismissByDragChanged = { canDismissByDrag = it },
                     )
                 }
             }
@@ -497,7 +494,7 @@ internal fun ZoomableImage(
     isCurrentPage: Boolean,
     zoomState: CoilZoomState,
     onDismiss: () -> Unit,
-    onGesturesChanged: (canDismissByDrag: Boolean, canPage: Boolean) -> Unit,
+    onCanDismissByDragChanged: (Boolean) -> Unit,
     onLongPress: () -> Unit = {},
 ) {
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -519,9 +516,8 @@ internal fun ZoomableImage(
     zoomState.zoomable.setReadMode(VerticalReadMode)
     val zoom = zoomState.zoomable
     val canDismissByDrag = zoom.scrollEdge.vertical == Edge.BOTH && zoom.transform.scale.scaleX <= zoom.minScale
-    val canPage = zoom.scrollEdge.horizontal == Edge.BOTH
-    LaunchedEffect(isCurrentPage, canDismissByDrag, canPage) {
-        if (isCurrentPage) onGesturesChanged(canDismissByDrag, canPage)
+    LaunchedEffect(isCurrentPage, canDismissByDrag) {
+        if (isCurrentPage) onCanDismissByDragChanged(canDismissByDrag)
     }
 
     var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
@@ -548,7 +544,6 @@ internal fun ZoomableImage(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = Spacing.sm)
                     .graphicsLayer { translationY = dragY }
                     .semantics {
                         onLongClick(label = moreLabel) {
