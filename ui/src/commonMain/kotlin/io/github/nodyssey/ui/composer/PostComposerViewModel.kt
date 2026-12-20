@@ -277,7 +277,7 @@ class PostComposerViewModel(
         val title = share.title?.trim().orEmpty()
         if (title.isNotEmpty() && titleState.text.isBlank()) {
             titleState.editFromViewModel {
-                replace(0, length, title.take(MAX_TITLE_LENGTH))
+                replace(0, length, title)
                 placeCursorAtEnd()
             }
         }
@@ -506,7 +506,6 @@ class PostComposerViewModel(
     }
 
     companion object {
-        const val MAX_TITLE_LENGTH = 60
         private const val AUTOSAVE_DELAY_MILLIS = 750L
 
         fun factory(
@@ -530,6 +529,11 @@ class PostComposerViewModel(
         }
     }
 }
+
+const val MAX_TITLE_LENGTH = 200
+
+// NodeSeek counts Unicode code points, not the UTF-16 units in CharSequence.length.
+internal fun CharSequence.titleLength(): Int = count { !it.isLowSurrogate() }
 
 /** The site's three editor views (§1.8). 对照 stacks them, which is the only way it fits a phone. */
 enum class ComposerViewMode { CONTENT, PREVIEW, COMPARE }
@@ -601,7 +605,7 @@ data class PostComposerUiState(
             // Saving before the current text has arrived would replace the post with an empty one.
             if (isLoadingEdit) return false
             if (body.isBlank()) return false
-            if (isThreadLevelEdit && title.isBlank()) return false
+            if (isThreadLevelEdit && (title.isBlank() || title.titleLength() > MAX_TITLE_LENGTH)) return false
             // A board is chosen once, when the thread is created; an edit cannot move it.
             if (!isEditing && boardSlug == null) return false
             return attachments.none {

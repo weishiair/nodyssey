@@ -21,7 +21,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -60,6 +59,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.maxTextLength
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -660,7 +661,6 @@ private fun EditorContent(
         if (state.isThreadLevelEdit) {
             TitleField(
                 titleState = titleState,
-                length = state.title.length,
                 onNext = { focusRequester.requestFocus() },
                 onFocused = handoff::onFieldFocused,
             )
@@ -813,14 +813,10 @@ private fun BodyField(
 @Composable
 private fun TitleField(
     titleState: TextFieldState,
-    length: Int,
     /** The keyboard's action key: on to the body, as a single-line title's used to. */
     onNext: () -> Unit,
     onFocused: () -> Unit,
 ) {
-    // Borderless and large (1d): the title is the first line of the page rather than a form field,
-    // and at 22sp it already reads as the heading the thread will show. It wraps instead of
-    // scrolling sideways, because a 60-character title on one line is a title nobody can proofread.
     EditorTextField(
         state = titleState,
         hint = stringResource(Res.string.composer_title_hint),
@@ -828,11 +824,8 @@ private fun TitleField(
         // The placeholder is not bold: the weight belongs to a title that exists.
         hintStyle = TitleStyle.copy(fontWeight = FontWeight.Normal),
         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = TITLE_MAX_LINES),
-        // Enforced at the input layer rather than trimmed afterwards: truncating in the ViewModel
-        // cut composing text out from under the IME, which made the field stutter mid-word.
-        // Wrapping is the only reason this is MultiLine; a title is still one line to the site, so a
-        // pasted or typed line break is dropped rather than published.
-        inputTransformation = NoLineBreaks.maxLengthReject(PostComposerViewModel.MAX_TITLE_LENGTH),
+        // Wrap long titles visually, but keep the submitted title on one line.
+        inputTransformation = TitleInput,
         // Multi-line fields get a return key by default, and here it would only ever be dropped.
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         onKeyboardAction = { onNext() },
@@ -846,8 +839,8 @@ private fun TitleField(
                 Text(
                     text = stringResource(
                         Res.string.composer_title_count,
-                        length,
-                        PostComposerViewModel.MAX_TITLE_LENGTH,
+                        titleState.text.titleLength(),
+                        MAX_TITLE_LENGTH,
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 11.sp,
@@ -867,12 +860,19 @@ private const val TITLE_MAX_LINES = 3
  * place. Replacing the whole text at once moved a caret anywhere inside it to the end: an Enter
  * pressed mid-title left the title as it was and sent the next word typed to its end.
  */
-internal object NoLineBreaks : InputTransformation {
+private object TitleInput : InputTransformation {
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        maxTextLength = MAX_TITLE_LENGTH
+    }
+
     override fun TextFieldBuffer.transformInput() {
         val text = asCharSequence()
         for (index in text.indices.reversed()) {
             if (text[index] == '\n' || text[index] == '\r') replace(index, index + 1, "")
         }
+        // maxLengthReject counts UTF-16 units and would also block shortening an oversized draft.
+        val newLength = text.titleLength()
+        if (newLength > MAX_TITLE_LENGTH && newLength > originalText.titleLength()) revertAllChanges()
     }
 }
 

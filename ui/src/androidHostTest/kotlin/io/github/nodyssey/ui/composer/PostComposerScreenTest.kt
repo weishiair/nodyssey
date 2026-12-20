@@ -90,6 +90,47 @@ class PostComposerScreenTest {
     }
 
     @Test
+    fun `a title can grow past sixty characters and still be edited in the middle`() {
+        val prefix = "Debian 13"
+        val suffix = " network configuration".repeat(4)
+        setScreen(draftState(title = prefix))
+        val title = composeRule.onNode(hasSetTextAction() and hasText(prefix, substring = true))
+
+        title.performTextInputSelection(TextRange(prefix.length))
+        title.performTextInput(suffix)
+        title.performTextInputSelection(TextRange(prefix.length))
+        title.performTextInput(" IPv6")
+
+        assertEquals("$prefix IPv6$suffix", titleState.text.toString())
+    }
+
+    @Test
+    fun `a title accepts an emoji as character 200 but rejects a further insertion`() {
+        val prefix = "字".repeat(199)
+        setScreen(draftState(title = prefix))
+        val title = composeRule.onNode(hasSetTextAction() and hasText(prefix, substring = true))
+
+        title.performTextInputSelection(TextRange(prefix.length))
+        title.performTextInput("🌙")
+        title.performTextInputSelection(TextRange(2))
+        title.performTextInput("x")
+
+        assertEquals("$prefix🌙", titleState.text.toString())
+    }
+
+    @Test
+    fun `an oversized draft can be shortened even before reaching the limit`() {
+        val prefix = "a".repeat(199)
+        setScreen(draftState(title = prefix + "bcd"))
+        val title = composeRule.onNode(hasSetTextAction() and hasText(prefix, substring = true))
+
+        title.performTextInputSelection(TextRange(199, 201))
+        title.performTextInput("x")
+
+        assertEquals(prefix + "xd", titleState.text.toString())
+    }
+
+    @Test
     fun `tapping the lit view goes back to the text`() {
         setScreen(draftState().copy(viewMode = ComposerViewMode.COMPARE))
 

@@ -125,6 +125,15 @@ class PostComposerViewModelTest {
     }
 
     @Test
+    fun `an oversized title must be shortened before publishing`() {
+        val title = "字".repeat(199) + "🌙"
+        val state = PostComposerUiState(title = title, body = "body", boardSlug = "tech")
+
+        assertTrue(state.canPublish)
+        assertFalse(state.copy(title = title + "a").canPublish)
+    }
+
+    @Test
     fun `a failed load is reported instead of an empty editor`() = runTest(dispatcher) {
         val editor = FakePostEditor(loadError = SiteException(SiteError.Network))
         val viewModel = viewModel(editTarget = openingPost, editor = editor)
@@ -353,6 +362,16 @@ class PostComposerViewModelTest {
         assertEquals("旧标题", viewModel.titleState.text.toString())
         assertTrue(viewModel.bodyState.text.startsWith("旧正文"))
         assertTrue(viewModel.bodyState.text.endsWith("分享的正文"))
+    }
+
+    @Test
+    fun `sharing a long subject preserves the whole title in the draft`() = runTest(dispatcher) {
+        val title = "Configuring IPv6 on Debian 13 with multiple network interfaces and policy routing"
+        val viewModel = viewModel()
+        viewModel.receiveShare(ComposerShare(title = title, text = "https://example.com/article", images = emptyList()))
+        advanceUntilIdle()
+
+        assertEquals(title, repository.savedDraft?.title)
     }
 
     @Test

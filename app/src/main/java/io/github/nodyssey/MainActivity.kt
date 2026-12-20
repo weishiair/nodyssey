@@ -25,6 +25,7 @@ import io.github.nodyssey.data.composer.PickedImage
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.ui.composer.MAX_IMAGES_PER_PICK
+import io.github.nodyssey.ui.composer.MAX_TITLE_LENGTH
 import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.site_switch_failed
@@ -252,8 +253,12 @@ private fun shareOf(
     val title =
         intent
             .getStringExtra(Intent.EXTRA_SUBJECT)
+            ?.filterNot { it == '\n' || it == '\r' }
             ?.trim()
-            ?.take(MAX_SHARED_TITLE_LENGTH)
+            ?.let { subject ->
+                val count = subject.codePointCount(0, subject.length).coerceAtMost(MAX_TITLE_LENGTH)
+                subject.take(subject.offsetByCodePoints(0, count))
+            }
             ?.takeIf(String::isNotEmpty)
     if (images.isEmpty() && text == null) return null
     return LaunchRequest.ShareToComposer(title = title, text = text, images = images)
@@ -309,8 +314,6 @@ private const val MAX_SEARCH_QUERY_LENGTH = 100
 
 /** Generous for a post, and a ceiling on what another app can push into the editor in one go. */
 private const val MAX_SHARED_TEXT_LENGTH = 20_000
-
-private const val MAX_SHARED_TITLE_LENGTH = 200
 
 /** Only reached when the provider answers with no name and the address has no last segment. */
 private const val FALLBACK_IMAGE_NAME = "image"
