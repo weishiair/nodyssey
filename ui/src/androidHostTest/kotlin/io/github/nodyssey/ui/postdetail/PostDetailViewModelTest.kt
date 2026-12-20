@@ -822,6 +822,95 @@ class PostDetailViewModelTest {
         }
 
     @Test
+    fun `repeated pulls refresh only the pages feeding nested replies on page one`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#1")
+        fun reply(text: String) = FakePostRemoteDataSource.content("reply").copy(
+            floor = "#15",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#1", "/post-42-1#1"), InlineNode.Text(text)))),
+        )
+        val pages = mutableListOf(
+            listOf(root),
+            listOf(reply("original")),
+            listOf(FakePostRemoteDataSource.content("unrelated").copy(floor = "#21")),
+        )
+        var nextPageGate: CompletableDeferred<Unit>? = null
+        remote.detailResult = { postId, page ->
+            if (page == 1) remote.gate = nextPageGate
+            FakePostRemoteDataSource.detail(postId, page, totalPages = pages.size).copy(comments = pages[page - 1])
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        repeat(2) {
+            vm.loadNextPage()
+            advanceUntilIdle()
+        }
+        fun nested() = requireNotNull(vm.uiState.value.readingIndex).nestedGraph.inlinePodChildren(1).map { it.comment }
+        assertEquals(pages[1], nested())
+
+        vm.refreshPage(1)
+        advanceUntilIdle()
+        assertEquals(pages[1], nested())
+
+        for (current in listOf(pages[1], listOf(reply("edited")), emptyList())) {
+            val previous = nested()
+            val gate = CompletableDeferred<Unit>()
+            nextPageGate = gate
+            pages[1] = current + FakePostRemoteDataSource.content("other").copy(floor = "#11")
+            remote.detailRequests.clear()
+            vm.pullRefresh()
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.lastLoadedPage)
+            assertEquals(previous, nested())
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(current, nested())
+            assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
+            assertEquals(1..1, repository.cachedPages(42))
+        }
+    }
+
+    @Test
+    fun `menu refresh targets the visible page and a failed nested refresh does not block paging back`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#11")
+        val reply = FakePostRemoteDataSource.content("reply").copy(
+            floor = "#21",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#11", "/post-42-2#11"), InlineNode.Text(" reply")))),
+        )
+        val pages = listOf(FakePostRemoteDataSource.content("first").copy(floor = "#1"), root, reply)
+        var failure: SiteError? = null
+        remote.detailResult = { postId, page ->
+            if (page == 3) failure?.let { throw SiteException(it) }
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(comments = listOf(pages[page - 1]))
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        repeat(2) {
+            vm.loadNextPage()
+            advanceUntilIdle()
+        }
+
+        val check = SiteError.SecurityCheck(NodeSeekSite.BASE_URL + "/post-42-3")
+        for (error in listOf(SiteError.Network, check)) {
+            failure = error
+            remote.detailRequests.clear()
+            vm.refreshPage(2)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(listOf(2, 3), remote.detailRequests.map { it.second })
+            assertEquals(2, state.firstLoadedPage)
+            assertEquals(reply, requireNotNull(state.readingIndex).nestedGraph.inlinePodChildren(11).single().comment)
+            assertNull(state.error)
+            assertEquals(error as? SiteError.SecurityCheck, state.nestedSecurityCheck)
+        }
+        vm.loadPreviousPage()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.nestedSecurityCheck)
+        assertEquals(1..2, repository.cachedPages(42))
+    }
+
+    @Test
     fun `a failed pull refresh lowers the indicator and reports the error`() =
         runTest(dispatcher) {
             val vm = viewModel()
