@@ -1024,14 +1024,15 @@ fun PostDetailScreen(
                 // says the page is the cached copy, and offers the web view for the latest.
                 val staleBanner = stringResource(Res.string.security_check_stale_banner)
                 val viewLatest = stringResource(Res.string.action_view_latest_in_web)
-                LaunchedEffect(error, state.hasContent) {
-                    if (!state.hasContent || error !is SiteError.SecurityCheck) return@LaunchedEffect
+                val securityCheck = state.nestedSecurityCheck ?: (error as? SiteError.SecurityCheck)
+                LaunchedEffect(securityCheck, state.hasContent) {
+                    if (!state.hasContent || securityCheck == null) return@LaunchedEffect
                     val result = snackbarHostState.showSnackbar(
                         message = staleBanner,
                         actionLabel = viewLatest.takeIf { embeddedWebViewPassesSiteSecurityCheck },
                         duration = SnackbarDuration.Long,
                     )
-                    if (result == SnackbarResult.ActionPerformed) onOpenBrowser(postUrl)
+                    if (result == SnackbarResult.ActionPerformed) onOpenBrowser(state.nestedSecurityCheck?.url ?: postUrl)
                 }
                 when {
                     /*
