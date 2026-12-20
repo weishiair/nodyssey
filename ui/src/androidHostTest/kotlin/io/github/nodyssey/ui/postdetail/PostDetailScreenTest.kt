@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.postdetail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.ThreadPreview
+import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
@@ -375,6 +377,49 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                 before[it],
                 nodeWithText(it).fetchSemanticsNode().id,
             )
+        }
+    }
+
+    @Test
+    fun `hiding signatures keeps the post and reply readable in every layout`() {
+        val thread = PostDetailUiState(
+            title = "t",
+            body = content("opening post").copy(signatureNodes = content("author signature").nodes),
+            comments = listOf(content("reply body", floor = "#1").copy(signatureNodes = content("reply signature").nodes)),
+        )
+        var style by mutableStateOf(PostReplyStyle.CARDS)
+        var hidden by mutableStateOf(false)
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                CompositionLocalProvider(LocalHideUserSignatures provides hidden) {
+                    PostDetailScreen(
+                        state = thread.copy(postReplyStyle = style),
+                        postUrl = "https://www.nodeseek.com/post-1-1",
+                        onBack = {},
+                        onOpenBrowser = {},
+                        onImageClick = {},
+                        onRetry = {},
+                        onLoadMore = {},
+                        onVerify = {},
+                    )
+                }
+            }
+        }
+
+        for (layout in PostReplyStyle.entries) {
+            composeRule.runOnIdle { style = layout }
+            nodeWithText("author signature").assertIsDisplayed()
+            nodeWithText("reply signature").assertIsDisplayed()
+
+            composeRule.runOnIdle { hidden = true }
+            nodeWithText("author signature").assertDoesNotExist()
+            nodeWithText("reply signature").assertDoesNotExist()
+            nodeWithText("opening post").assertIsDisplayed()
+            nodeWithText("reply body").assertIsDisplayed()
+
+            composeRule.runOnIdle { hidden = false }
+            nodeWithText("author signature").assertIsDisplayed()
+            nodeWithText("reply signature").assertIsDisplayed()
         }
     }
 
