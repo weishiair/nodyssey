@@ -901,6 +901,7 @@ private fun PostResults(
         },
     ) {
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             state = listState,
             // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
             overscrollEffect = null,
