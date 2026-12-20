@@ -286,6 +286,7 @@ class PostDetailViewModel(
                             returnOrigin = null,
                             peekedFloors = emptyMap(),
                             scannedConversationPages = emptySet(),
+                            nestedSecurityCheck = null,
                         )
                     }
                     return@collect
@@ -591,26 +592,57 @@ class PostDetailViewModel(
         }
     }
 
-    /**
-     * [refresh], with the pull indicator owning the feedback instead of the bar under the app bar.
-     *
-     * Same load, different announcement: the reader's finger is already on the indicator, so also
-     * drawing the jump-style progress bar would show one gesture as two loads.
-     */
     fun pullRefresh() {
         updateState { it.copy(isRefreshing = true) }
-        refresh()
+        refreshPage(sourceState.value.firstLoadedPage)
     }
 
-    /**
-     * Re-fetches [page] as the whole window.
-     *
-     * The 刷新 menu item, aimed at the page on screen rather than the window's first: a reader deep
-     * in a thread is asking for the newest state of what they are looking at — at the thread's end,
-     * the replies that arrived since — not to be carried back to where the window began.
-     */
+    /** A pull refreshes the start of the window; the menu refreshes the page on screen. */
     fun refreshPage(page: Int) {
-        if (pinRefreshRequired || sourceState.value.onlyAuthor) refresh() else load(page = page.coerceAtLeast(1), replacesWindow = true)
+        val state = uiState.value
+        if (pinRefreshRequired || state.onlyAuthor) return refresh()
+        val targetPage = page.coerceAtLeast(1)
+
+        // Room replaces the window with the target page. Keep its cross-page replies in the
+        // conversation cache until their source pages arrive, including replies from a prior refresh.
+        val replies = buildMap {
+            if (state.nestedReplyMode == NestedReplyMode.OFF) return@buildMap
+            val graph = state.readingIndex?.nestedGraph ?: return@buildMap
+            for ((root, children) in graph.childrenByRootFloor) {
+                if (graph.floorContentByNumber.getValue(root).page != targetPage) continue
+                for (child in children) {
+                    if (child.isCrossPage) put(child.floorNumber, PeekedFloor(child.comment, child.sourcePage))
+                }
+            }
+        }
+        if (replies.isNotEmpty()) updateState { it.copy(peekedFloors = it.peekedFloors + replies) }
+        load(
+            page = targetPage,
+            replacesWindow = true,
+            nestedPages = replies.values.mapTo(mutableSetOf()) { it.page },
+        )
+    }
+
+    // Keep paging responsive on long threads. A new load cancels this work along with its parent loadJob.
+    private suspend fun refreshNestedPages(pages: Set<Int>) {
+        runCatchingExceptCancellation {
+            for (page in pages) {
+                val detail = withContext(dispatchers.default) {
+                    repository.peekThreadPage(postId, page)
+                } ?: throw SiteException(SiteError.Unknown)
+                if (!sourceState.value.hasContent) return
+                updateState { state ->
+                    state.copy(
+                        peekedFloors = mergePeekedPage(state.peekedFloors, detail, page),
+                        scannedConversationPages = state.scannedConversationPages + page,
+                    )
+                }
+            }
+        }.onFailure { error ->
+            // A failed preview leaves the cached replies in place, not a failed page to retry.
+            val check = error.toSiteError() as? SiteError.SecurityCheck ?: return@onFailure
+            updateState { it.copy(nestedSecurityCheck = check) }
+        }
     }
 
     /**
@@ -1374,6 +1406,7 @@ class PostDetailViewModel(
         replacesWindow: Boolean,
         scrollTo: PendingScroll? = null,
         tail: Boolean = false,
+        nestedPages: Set<Int> = emptySet(),
     ) {
         loadJob?.cancel()
         val prepending = !replacesWindow && !tail && page < sourceState.value.firstLoadedPage
@@ -1385,6 +1418,7 @@ class PostDetailViewModel(
                 isAppending = !replacesWindow && !tail && !prepending,
                 isPrepending = prepending,
                 error = null,
+                nestedSecurityCheck = null,
             )
         }
         loadJob =
@@ -1395,8 +1429,11 @@ class PostDetailViewModel(
                     } else {
                         repository.extendThread(postId, page)
                     }
-                    if (scrollTo != null) awaitPublishedThread()
+                    // Let Room take over a previewed page before removing its out-of-band copy.
+                    val replacesPreview = !replacesWindow && sourceState.value.peekedFloors.values.any { it.page == page }
+                    if (scrollTo != null || nestedPages.isNotEmpty() || replacesPreview) awaitPublishedThread()
                 }.onSuccess {
+                    val remainingNestedPages = nestedPages.filterTo(mutableSetOf()) { it <= sourceState.value.totalPages }
                     if (page == 1) pinRefreshRequired = false
                     // Neither content nor the read mark is applied here: both follow from the Room
                     // observation above, so there is exactly one path by which either can happen.
@@ -1407,11 +1444,14 @@ class PostDetailViewModel(
                             isPrepending = false,
                             isRefreshing = false,
                             isRefreshingTail = false,
-                            peekedFloors = if (replacesWindow) emptyMap() else it.peekedFloors,
+                            peekedFloors = it.peekedFloors.filterValues { floor ->
+                                floor.page in remainingNestedPages || (!replacesWindow && floor.page != page)
+                            },
                             scannedConversationPages = if (replacesWindow) emptySet() else it.scannedConversationPages,
                             pendingScroll = scrollTo ?: it.pendingScroll,
                         )
                     }
+                    if (remainingNestedPages.isNotEmpty()) refreshNestedPages(remainingNestedPages)
                 }.onFailure { throwable ->
                     updateState {
                         it.copy(
@@ -1531,6 +1571,7 @@ data class PostDetailUiState(
      */
     val resumePosition: ReadingPosition? = null,
     val error: SiteError? = null,
+    val nestedSecurityCheck: SiteError.SecurityCheck? = null,
     /** The floor whose reaction is in flight, so its row can show it and refuse a second tap. */
     val pendingReaction: PendingReaction? = null,
     /** A refused reaction, held until the screen has shown it once. */
