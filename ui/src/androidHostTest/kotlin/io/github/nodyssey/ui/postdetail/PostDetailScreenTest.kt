@@ -32,6 +32,15 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
+import coil3.ColorImage
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
+import coil3.request.SuccessResult
+import coil3.size.Size
 import io.github.nodyssey.ThreadPreview
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
@@ -40,6 +49,7 @@ import io.github.nodyssey.model.ReactionAction
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
+import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -48,6 +58,8 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Screen-level tests for the thread view, including the offline-first error behaviour. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -1057,6 +1069,54 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
 
         composeRule.onNodeWithText("返回 122楼").assertIsDisplayed().performClick()
         org.junit.Assert.assertTrue(returned)
+    }
+
+    @Test
+    fun `quote peek loads a sticker-only floor without alt at its original size`() {
+        val sticker = InlineNode.Sticker("https://www.nodeseek.com/static/image/sticker/ac/01.png", null)
+        val quoted = content("quoted", floor = "#1").copy(nodes = listOf(RichNode.Paragraph(listOf(sticker))))
+        val peek = QuotePeekState(InlineNode.QuoteRef("tester", "#1", "/post-1-1#1"), 1, 1, content = quoted)
+        val requests = ConcurrentLinkedQueue<Pair<String, Size>>()
+        withPreviewLoader(
+            interceptor = { chain ->
+                requests += chain.request.data.toString() to chain.size
+                SuccessResult(ColorImage(width = 64, height = 64), chain.request, DataSource.MEMORY)
+            },
+        ) {
+            setScreen(jumpedState(floors = listOf(122)).copy(quotePeek = peek))
+            composeRule.onNodeWithContentDescription("[表情]", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(listOf(sticker.url to Size.ORIGINAL), requests.toList())
+        }
+    }
+
+    @Test
+    fun `nested preview distinguishes broken stickers from images skipped on metered networks`() {
+        val parent = content("root", floor = "#1")
+        val ref = InlineNode.QuoteRef("tester", "#1", "/post-1-1#1")
+        val failed = InlineNode.Sticker("https://img.example/failed.gif", "xhj009")
+        val skipped = InlineNode.Sticker("https://img.example/skipped.gif", null)
+        val child = content("reply", floor = "#2").copy(nodes = listOf(RichNode.Paragraph(listOf(ref, failed, skipped))))
+        withPreviewLoader(
+            interceptor = { chain ->
+                val error = if (chain.request.data == skipped.url) ImagesDeferredException() else IOException("offline")
+                ErrorResult(image = null, request = chain.request, throwable = error)
+            },
+        ) {
+            setScreen(jumpedState(floors = listOf(1, 2), page = 1).copy(comments = listOf(parent, child)))
+            composeRule.onNodeWithContentDescription("图片加载失败", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("已开启「仅 Wi-Fi 加载图片」，当前不是 Wi-Fi", useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    private fun withPreviewLoader(interceptor: Interceptor, test: () -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(interceptor) }.build())
+        try {
+            test()
+        } finally {
+            SingletonImageLoader.reset()
+        }
     }
 
     @Test
