@@ -12,6 +12,7 @@ import io.github.nodyssey.ui.postdetail.LocalAccountBadgeStyle
 import io.github.nodyssey.ui.postdetail.LocalHideUserSignatures
 import io.github.nodyssey.ui.postlist.LocalSelectedPostId
 import io.github.nodyssey.ui.richtext.LocalReportFormat
+import io.github.nodyssey.ui.richtext.LocalReportTheme
 import io.github.nodyssey.ui.sticker.LocalImageActions
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.nodyssey.ui.sticker.LocalStickerNavigation
@@ -44,6 +45,7 @@ internal fun nativeSheetLocals(): Array<ProvidedValue<*>> = arrayOf(
     LocalReportCompareBasket provides LocalReportCompareBasket.current,
     LocalReportFormat provides LocalReportFormat.current,
     LocalReportOrigin provides LocalReportOrigin.current,
+    LocalReportTheme provides LocalReportTheme.current,
     LocalSelectedConversationUid provides LocalSelectedConversationUid.current,
     LocalSelectedInteractionId provides LocalSelectedInteractionId.current,
     LocalSelectedPostId provides LocalSelectedPostId.current,
