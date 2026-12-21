@@ -145,6 +145,9 @@ class SettingsRepository(
                 reportFormat = preferences[KEY_REPORT_FORMAT]
                     ?.let { runCatching { ReportFormat.valueOf(it) }.getOrNull() }
                     ?: ReportFormat.SOURCE,
+                reportTheme = preferences[KEY_REPORT_THEME]
+                    ?.let { name -> ReportTheme.entries.find { it.name == name } }
+                    ?: ReportTheme.FOLLOW_APP,
                 feedSort = preferences[KEY_FEED_SORT]
                     ?.let { runCatching { FeedSort.valueOf(it) }.getOrNull() }
                     ?: FeedSort.LAST_REPLY,
@@ -355,6 +358,8 @@ class SettingsRepository(
     suspend fun setImagesOnWifiOnly(enabled: Boolean) = edit { it[KEY_IMAGES_WIFI_ONLY] = enabled }
 
     suspend fun setReportFormat(format: ReportFormat) = edit { it[KEY_REPORT_FORMAT] = format.name }
+
+    suspend fun setReportTheme(theme: ReportTheme) = edit { it[KEY_REPORT_THEME] = theme.name }
 
     /** 首页排序; see [UserSettings.feedSort] for why it is kept. */
     suspend fun setFeedSort(sort: FeedSort) = edit { it[KEY_FEED_SORT] = sort.name }
@@ -810,6 +815,7 @@ class SettingsRepository(
         private val KEY_SEARCH_AVATAR_DP = intPreferencesKey("search_avatar_dp")
         private val KEY_IMAGES_WIFI_ONLY = booleanPreferencesKey("images_on_wifi_only")
         private val KEY_REPORT_FORMAT = stringPreferencesKey("report_format")
+        private val KEY_REPORT_THEME = stringPreferencesKey("report_theme")
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history_v3")
         private val KEY_RECENT_BOARDS = stringPreferencesKey("recent_boards")
@@ -1094,6 +1100,7 @@ data class UserSettings(
     val imagesOnWifiOnly: Boolean = false,
     /** How a NodeQuality-style benchmark report is drawn in a post; see [ReportFormat]. */
     val reportFormat: ReportFormat = ReportFormat.SOURCE,
+    val reportTheme: ReportTheme = ReportTheme.FOLLOW_APP,
     /**
      * 首页 › 排序 — 新评论 or 新帖子, kept across launches.
      *
@@ -1346,6 +1353,9 @@ data class SavedTheme(
  * rather than tapping through to the original on every report.
  */
 enum class ReportFormat { ADAPTED, SOURCE }
+
+/** Stored by name in DataStore. Renaming an entry requires migrating the saved preference. */
+enum class ReportTheme { FOLLOW_APP, LIGHT, DARK }
 
 /**
  * The stored field stays a list even though the domain now holds one board.

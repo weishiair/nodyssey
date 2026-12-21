@@ -45,6 +45,8 @@ import io.github.nodyssey.ui.postdetail.LocalAccountBadgeStyle
 import io.github.nodyssey.ui.postdetail.LocalHideUserSignatures
 import io.github.nodyssey.ui.postdetail.accountBadgeStyleInForce
 import io.github.nodyssey.ui.richtext.LocalReportFormat
+import io.github.nodyssey.ui.richtext.LocalReportTheme
+import io.github.nodyssey.ui.richtext.ReportThemePreference
 import io.github.nodyssey.ui.settings.ApplyAppLanguage
 import io.github.nodyssey.ui.settings.ProvideAppLanguage
 import io.github.nodyssey.ui.settings.rememberAppLinkHandlingEnabled
@@ -263,12 +265,19 @@ internal fun NodysseyChrome(
             // 测评对比's basket rides here for the reason 测评报告 does: a report turns up wherever a
             // post body does, and the card is what adds to it.
             val reportCompareBasket = rememberReportCompareBasket(container.reportCompareStore)
+            val scope = rememberCoroutineScope()
+            val reportTheme = remember(settings.reportTheme, container, scope) {
+                ReportThemePreference(settings.reportTheme) { theme ->
+                    scope.launch { container.settingsRepository.setReportTheme(theme) }
+                }
+            }
             CompositionLocalProvider(
                 LocalUriHandler provides browserLinks.uriHandler,
                 LocalBottomBarStyle provides settings.bottomBarStyle,
                 LocalBottomBarPosition provides settings.bottomBarPosition,
                 LocalLinkPrefetcher provides browserLinks.prefetcher,
                 LocalReportFormat provides settings.reportFormat,
+                LocalReportTheme provides reportTheme,
                 LocalReportCompareBasket provides reportCompareBasket,
                 LocalStickerSizing provides stickerSizing,
                 LocalDisplayDensity provides settings.displayDensity,

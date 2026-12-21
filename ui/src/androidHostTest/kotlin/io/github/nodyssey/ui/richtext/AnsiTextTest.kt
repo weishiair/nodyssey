@@ -1,12 +1,21 @@
 package io.github.nodyssey.ui.richtext
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import io.github.nodyssey.data.settings.ReportTheme
 import io.github.plaza.core.ansi.AnsiDecoder
+import io.github.plaza.designsys.component.TerminalGround
 import io.github.plaza.designsys.component.rememberTerminalText
+import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +68,39 @@ class AnsiTextTest {
         val style = styleOf("\u001B[47m   padding   \u001B[0m").single()
 
         assertTrue(contrastOf(style.color, style.background) >= 4.5f)
+    }
+
+    @Test
+    fun `bright white stays readable when a report overrides the app and e-ink temporarily forces paper`() {
+        val decoded = AnsiDecoder.decode("\u001B[97mCPU\u001B[0m")
+        var mode by mutableStateOf(ReportTheme.DARK)
+        var darkApp by mutableStateOf(false)
+        var eink by mutableStateOf(false)
+        compose.setContent {
+            PlazaTheme(darkTheme = darkApp, einkMode = eink) {
+                CompositionLocalProvider(LocalReportTheme provides ReportThemePreference(mode) {}) {
+                    ReportSourceBlock("Benchmark", decoded.text, decoded.spans, onExpand = {})
+                }
+            }
+        }
+
+        fun checkContrast(ground: Color) {
+            val text = compose.onNodeWithText("CPU").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            assertTrue(contrastOf(text.spanStyles.single().item.color, ground) >= 4.5f)
+        }
+
+        checkContrast(TerminalGround)
+        compose.runOnIdle { eink = true }
+        checkContrast(Color.White)
+        compose.runOnIdle { eink = false }
+        checkContrast(TerminalGround)
+        compose.runOnIdle {
+            darkApp = true
+            mode = ReportTheme.LIGHT
+        }
+        checkContrast(Color.White)
+        compose.runOnIdle { mode = ReportTheme.FOLLOW_APP }
+        checkContrast(TerminalGround)
     }
 
     private fun contrastOf(a: Color, b: Color): Float {

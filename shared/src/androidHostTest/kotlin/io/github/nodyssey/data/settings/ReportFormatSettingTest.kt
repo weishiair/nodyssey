@@ -1,51 +1,61 @@
 package io.github.nodyssey.data.settings
 
-import androidx.datastore.core.DataStore
+import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.PreferencesSerializer
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/**
- * A stored 测评报告 value this build cannot read falls back to the original terminal.
- *
- * The stored form is the enum name, so a renamed
- * constant would otherwise hand the renderer a format it has no case for. Defaulting keeps that a
- * report drawn the ordinary way rather than a crash on the first post that carries one.
- */
 class ReportFormatSettingTest {
+    private val directory = Files.createTempDirectory("nodyssey-settings").toFile().apply { deleteOnExit() }
+
     @Test
-    fun `a value this build does not know falls back to the default`() =
-        runTest {
-            assertEquals(ReportFormat.SOURCE, storedFormat("TERMINAL"))
-        }
-
-    private suspend fun CoroutineScope.storedFormat(raw: String): ReportFormat {
-        val repository = repository()
-        dataStore.edit { it[KEY_REPORT_FORMAT] = raw }
-        return repository.settings.first().reportFormat
+    fun `a value this build does not know falls back to the default`() = runTest {
+        val store = preferences(backgroundScope)
+        store.edit { it[KEY_REPORT_FORMAT] = "TERMINAL" }
+        assertEquals(ReportFormat.SOURCE, SettingsRepository(store).settings.first().reportFormat)
     }
 
-    private lateinit var dataStore: DataStore<Preferences>
+    @Test
+    fun `terminal colours survive reopening independently of the app theme and report format`() = runTest {
+        val firstJob = Job()
+        val repository = SettingsRepository(preferences(CoroutineScope(coroutineContext + firstJob)))
+        repository.setThemeMode(ThemeMode.LIGHT)
+        repository.setReportFormat(ReportFormat.ADAPTED)
+        repository.setReportTheme(ReportTheme.DARK)
+        firstJob.cancelAndJoin()
 
-    private fun CoroutineScope.repository(): SettingsRepository {
-        val directory =
-            Files.createTempDirectory("nodyssey-settings").toFile().apply { deleteOnExit() }
-        dataStore =
-            PreferenceDataStoreFactory.create(scope = this) {
-                File(directory, "settings.preferences_pb")
-            }
-        return SettingsRepository(dataStore)
+        val settings = SettingsRepository(preferences(backgroundScope)).settings.first()
+        assertEquals(ReportTheme.DARK, settings.reportTheme)
+        assertEquals(ThemeMode.LIGHT, settings.themeMode)
+        assertEquals(ReportFormat.ADAPTED, settings.reportFormat)
     }
+
+    @Test
+    fun `an unknown terminal palette follows the app theme`() = runTest {
+        val store = preferences(backgroundScope)
+        store.edit { it[KEY_REPORT_THEME] = "UNKNOWN" }
+        assertEquals(ReportTheme.FOLLOW_APP, SettingsRepository(store).settings.first().reportTheme)
+    }
+
+    private fun preferences(scope: CoroutineScope) = PreferenceDataStoreFactory.create(
+        storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) { File(directory, "settings.preferences_pb").toOkioPath() },
+        scope = scope,
+    )
 
     private companion object {
         val KEY_REPORT_FORMAT = stringPreferencesKey("report_format")
+        val KEY_REPORT_THEME = stringPreferencesKey("report_theme")
     }
 }

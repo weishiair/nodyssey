@@ -24,6 +24,8 @@
     <string name="report_show_source">檢視原始報告</string>
     <string name="report_total_score">總分</string>
     <string name="report_score_rank">排名 %1$s</string>
+    <string name="report_theme">報告配色</string>
+    <string name="report_theme_follow_app">跟隨應用程式</string>
     <string name="report_open_fullscreen">全螢幕檢視</string>
     <string name="report_zoom_fit">符合寬度</string>
     <string name="report_zoom_hint">雙指縮放 · 左右滑動檢視</string>
