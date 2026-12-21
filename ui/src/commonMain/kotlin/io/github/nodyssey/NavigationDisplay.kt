@@ -9,6 +9,10 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -48,6 +52,17 @@ internal fun <T : Any> NodysseyNavDisplay(
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     // Material sheets use fastEffectsSpec for hiding: quick, with no overshoot back into view.
     val returnSpec = MaterialTheme.motionScheme.fastEffectsSpec<IntOffset>()
+    val viewerEnter = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
+    val viewerExit = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val viewerStrategy = remember(eink, viewerEnter, viewerExit) {
+        SceneStrategy<T> { stack ->
+            if (stack.size < 2) return@SceneStrategy null
+            val viewer = stack.last()
+            val presentation = viewer.metadata[ViewerKey] ?: return@SceneStrategy null
+            val properties = presentation.properties ?: return@SceneStrategy null
+            ViewerOverlay(viewer, stack.dropLast(1), properties, presentation.close, eink, viewerEnter, viewerExit)
+        }
+    }
     val matches = remember { ThreadTransitionMatches() }
     CompositionLocalProvider(
         LocalThreadTransition provides sharedTransitionScope.takeUnless { !sharedThreadTransitions || eink },
@@ -56,11 +71,12 @@ internal fun <T : Any> NodysseyNavDisplay(
     ) {
         val sceneState = rememberSceneState(
             entries = entries,
-            sceneStrategies = sceneStrategies,
+            sceneStrategies = listOf(viewerStrategy) + sceneStrategies,
             sharedTransitionScope = sharedTransitionScope,
             onBack = onBack,
         )
-        val backState = rememberNavigationBackState(sceneState, predictiveBack, onBack)
+        val closeViewer = entries.lastOrNull()?.metadata?.get(ViewerKey)?.close
+        val backState = rememberNavigationBackState(sceneState, predictiveBack, closeViewer ?: onBack)
         CompositionLocalProvider(
             LocalThreadBackGestureInProgress provides (backState.transitionState is NavigationEventTransitionState.InProgress),
         ) {
@@ -70,9 +86,18 @@ internal fun <T : Any> NodysseyNavDisplay(
                 sceneState = sceneState,
                 navigationEventState = backState,
                 transitionSpec = {
-                    if (eink) SNAP_CONTENT_TRANSFORM else slidePage(SlideDirection.Start, spatialSpec)
+                    if (eink) return@NavDisplay SNAP_CONTENT_TRANSFORM
+                    if (targetState.metadata[ViewerKey] != null) {
+                        return@NavDisplay (fadeIn(viewerEnter) + scaleIn(viewerEnter, initialScale = VIEWER_SCALE)) togetherWith
+                            ExitTransition.KeepUntilTransitionsFinished
+                    }
+                    slidePage(SlideDirection.Start, spatialSpec)
                 },
                 popTransitionSpec = {
+                    if (!eink && initialState.metadata[ViewerKey] != null) {
+                        return@NavDisplay EnterTransition.None togetherWith
+                            (fadeOut(viewerExit) + scaleOut(viewerExit, targetScale = VIEWER_SCALE))
+                    }
                     if (eink || !predictiveBack) {
                         SNAP_CONTENT_TRANSFORM
                     } else {
@@ -82,6 +107,11 @@ internal fun <T : Any> NodysseyNavDisplay(
                     }
                 },
                 predictivePopTransitionSpec = { edge ->
+                    if (!eink && initialState.metadata[ViewerKey] != null) {
+                        val gesture = predictiveBackAnimationSpec<Float>()
+                        return@NavDisplay EnterTransition.None togetherWith
+                            (fadeOut(gesture) + scaleOut(gesture, targetScale = VIEWER_SCALE))
+                    }
                     val direction = when (edge) {
                         NavigationEvent.EDGE_LEFT -> SlideDirection.Right
                         NavigationEvent.EDGE_RIGHT -> SlideDirection.Left

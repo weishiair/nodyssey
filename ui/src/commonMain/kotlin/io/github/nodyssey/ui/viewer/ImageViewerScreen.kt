@@ -529,8 +529,9 @@ internal fun ZoomableImage(
             .pointerInput(canDismissByDrag, dismissDragThresholdPx, onDismiss) {
                 if (!canDismissByDrag) return@pointerInput
                 detectVerticalDragGestures(
-                    onDragEnd = {
-                        if (abs(dragY) > dismissDragThresholdPx) onDismiss()
+                    onDragEnd = release@{
+                        // Keep the released position while the viewer fades out.
+                        if (abs(dragY) > dismissDragThresholdPx) return@release onDismiss()
                         dragY = 0f
                     },
                     onDragCancel = { dragY = 0f },

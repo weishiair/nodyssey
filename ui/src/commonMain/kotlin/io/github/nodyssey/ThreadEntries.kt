@@ -35,14 +35,7 @@ import io.github.nodyssey.ui.vote.VoteViewModel
  * for the capture rules they all share.
  */
 internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = with(nav) {
-    entry<ImageViewerKey>(
-        /*
-         * The picture opens in place. Its background switches immediately, while zooming and
-         * paging stay inside the viewer. Predictive back uses the display's gesture transition.
-         */
-        metadata =
-        stationaryPageEntrance() + NavDisplay.popTransitionSpec { SNAP_CONTENT_TRANSFORM },
-    ) { key ->
+    entry<ImageViewerKey> { key ->
         val saver = rememberImageGallerySaver(container.dispatchers)
         val viewModel: ImageViewerViewModel =
             viewModel(factory = ImageViewerViewModel.factory(saver))
@@ -51,7 +44,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
         ImageViewerScreen(
             urls = key.urls,
             initialIndex = key.index,
-            onClose = { backStack.removeLastOrNull() },
+            onClose = { backStack.closeViewer(key) },
             // The browser, even for an image hosted on nodeseek.com: this one is the user
             // reaching for downloading and sharing, which is the browser's job and not
             // something the session's web view does better.
@@ -100,7 +93,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             replyViewModel = replyViewModel,
             // By identity: the stack hands the entry this very key, and an equal key further down
             // is a different page.
-            replyCovered = backStack.lastOrNull() !== key,
+            replyCovered = backStack.topPage() !== key,
             showBackButton = !(isListDetailExpanded() && backStack.hidesDetailBackButton(key, LocalIosPad.current)),
             onBack = { backStack.removeLastOrNull() },
             onOpenBrowser = openWebUrl,
@@ -109,7 +102,15 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             onAuthorClick = openSpace,
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
-            onImageClick = { urls, url -> backStack.add(imageViewerKeyFor(urls, url)) },
+            onImageClick = { urls, url ->
+                backStack.add(
+                    ImageViewerKey(
+                        urls = urls,
+                        index = urls.indexOf(url).coerceAtLeast(0),
+                        overConversation = viewModel.uiState.value.conversationSheet != null,
+                    ),
+                )
+            },
             onEdit = { target -> backStack.add(PostComposerKey(target)) },
             // Supplied here because this is the only layer that can reach the container.
             // Keyed by vote id and not merely by post: a thread may embed more than one, and
@@ -204,5 +205,14 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
  */
 internal fun stationaryPageEntrance() = NavDisplay.transitionSpec { SNAP_CONTENT_TRANSFORM }
 
-private fun imageViewerKeyFor(urls: List<String>, url: String): ImageViewerKey =
-    ImageViewerKey(urls = urls, index = urls.indexOf(url).coerceAtLeast(0))
+// A dialog covers the window, but leaves both the thread's sheet and the navigation rail in place.
+internal fun List<NavKey>.topPage(): NavKey? {
+    val top = lastOrNull()
+    if (top is ImageViewerKey && top.dialogProperties != null && size > 1) return this[lastIndex - 1]
+    return top
+}
+
+// The close button, drag and system back can all arrive before the next composition.
+internal fun MutableList<NavKey>.closeViewer(viewer: ImageViewerKey) {
+    if (lastOrNull() === viewer) removeAt(lastIndex)
+}
