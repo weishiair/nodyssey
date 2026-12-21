@@ -7,12 +7,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
@@ -20,7 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,15 +33,23 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.countOf
 import io.github.nodyssey.ui.resources.Res
+import io.github.nodyssey.ui.resources.notification_preview_sticker
 import io.github.nodyssey.ui.resources.post_badge_original_poster
 import io.github.nodyssey.ui.resources.post_comment_blocked
 import io.github.nodyssey.ui.resources.post_nested_grouped_under
@@ -47,14 +60,18 @@ import io.github.nodyssey.ui.resources.post_nested_summary_code
 import io.github.nodyssey.ui.resources.post_nested_summary_image
 import io.github.nodyssey.ui.resources.post_nested_summary_media
 import io.github.nodyssey.ui.resources.post_nested_summary_vote
+import io.github.plaza.designsys.component.ImageFallback
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import org.jetbrains.compose.resources.stringResource
+import coil3.size.Size as CoilSize
 
 private const val MAX_INLINE_NESTED_PREVIEW = 2
 
@@ -257,18 +274,82 @@ private fun InlineNestedReplyRow(
             )
         }
 
-        val summaryText = entry.comment.nestedPreviewSummary(entry.directParentFloor, postId).localizedText()
-        if (summaryText.isNotEmpty()) {
-            Text(
-                text = summaryText,
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                color = scheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 23.dp),
-            )
+        NestedReplyPreview(
+            content = entry.comment,
+            postId = postId,
+            directParentFloor = entry.directParentFloor,
+            lineHeight = 19.sp,
+            maxLines = 2,
+            modifier = Modifier.padding(start = 23.dp),
+        )
+    }
+}
+
+@Composable
+internal fun NestedReplyPreview(
+    content: PostContent,
+    postId: Long,
+    lineHeight: TextUnit,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+    directParentFloor: Int? = null,
+    blocked: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodySmall.copy(lineHeight = lineHeight)
+    if (blocked) {
+        Text(
+            text = stringResource(Res.string.post_comment_blocked),
+            style = style,
+            color = scheme.onSurfaceVariant,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val stickerFallback = stringResource(Res.string.notification_preview_sticker)
+    val summary = remember(content.nodes, directParentFloor, postId, stickerFallback) {
+        content.nestedPreviewSummary(stickerFallback, directParentFloor, postId)
+    }
+    val text = when (summary) {
+        is NestedReplySummary.Text -> summary.text
+        NestedReplySummary.Image -> AnnotatedString(stringResource(Res.string.post_nested_summary_image))
+        NestedReplySummary.Code -> AnnotatedString(stringResource(Res.string.post_nested_summary_code))
+        NestedReplySummary.Media -> AnnotatedString(stringResource(Res.string.post_nested_summary_media))
+        NestedReplySummary.Vote -> AnnotatedString(stringResource(Res.string.post_nested_summary_vote))
+        NestedReplySummary.Empty -> return
+    }
+    val urls = (summary as? NestedReplySummary.Text)?.stickerUrls.orEmpty()
+    val context = LocalPlatformContext.current
+    val stickers = remember(context, urls) {
+        urls.associateWith { url ->
+            val request = ImageRequest.Builder(context).data(url).size(CoilSize.ORIGINAL).build()
+            InlineTextContent(Placeholder(18.sp, 18.sp, PlaceholderVerticalAlign.TextCenter)) { label ->
+                var failure by remember(request) { mutableStateOf<Throwable?>(null) }
+                if (failure != null) {
+                    ImageFallback(Modifier.fillMaxSize(), deferred = failure is ImagesDeferredException)
+                    return@InlineTextContent
+                }
+                AnimatedAsyncImage(
+                    model = request,
+                    contentDescription = label,
+                    modifier = Modifier.fillMaxSize(),
+                    onError = { failure = it.result.throwable },
+                )
+            }
         }
     }
+    Text(
+        text = text,
+        inlineContent = stickers,
+        style = style,
+        color = scheme.onSurface,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
 
 /** Small inline tag shown on a linear floor when [io.github.nodyssey.data.settings.NestedReplyMode.INLINE] is active. */
@@ -313,17 +394,6 @@ internal fun MiniOpTag() {
         )
     }
 }
-
-@Composable
-internal fun NestedReplySummary.localizedText(): String =
-    when (this) {
-        is NestedReplySummary.Text -> text
-        NestedReplySummary.Image -> stringResource(Res.string.post_nested_summary_image)
-        NestedReplySummary.Code -> stringResource(Res.string.post_nested_summary_code)
-        NestedReplySummary.Media -> stringResource(Res.string.post_nested_summary_media)
-        NestedReplySummary.Vote -> stringResource(Res.string.post_nested_summary_vote)
-        NestedReplySummary.Empty -> ""
-    }
 
 internal fun Modifier.drawLeadingNestedRail(
     color: Color,

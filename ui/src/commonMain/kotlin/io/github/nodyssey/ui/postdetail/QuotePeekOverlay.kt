@@ -33,7 +33,6 @@ import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_retry
-import io.github.nodyssey.ui.resources.post_comment_blocked
 import io.github.nodyssey.ui.resources.post_nested_view_conversation
 import io.github.nodyssey.ui.resources.post_nested_view_conversation_count
 import io.github.nodyssey.ui.resources.post_quote_peek_failed
@@ -221,21 +220,13 @@ internal fun QuotePeekOverlay(
                             content.createdAtText?.let { MetaText("· " + siteTimeLabel(it)) }
                         }
 
-                        val previewText =
-                            if (blocked) {
-                                stringResource(Res.string.post_comment_blocked)
-                            } else {
-                                content.nestedPreviewSummary(currentPostId = postId).localizedText()
-                            }
-                        if (previewText.isNotEmpty()) {
-                            Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                                color = if (blocked) scheme.onSurfaceVariant else scheme.onSurface,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        NestedReplyPreview(
+                            content = content,
+                            postId = postId,
+                            blocked = blocked,
+                            lineHeight = 20.sp,
+                            maxLines = 3,
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

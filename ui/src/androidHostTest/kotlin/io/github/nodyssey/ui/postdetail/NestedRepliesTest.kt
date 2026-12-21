@@ -1,5 +1,8 @@
 package io.github.nodyssey.ui.postdetail
 
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.model.PostContent
 import io.github.plaza.core.richtext.InlineNode
@@ -11,6 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NestedRepliesTest {
+    private val stickerFallback = "[sticker]"
+
     private fun reply(
         floor: Int,
         author: String,
@@ -201,7 +206,10 @@ class NestedRepliesTest {
     @Test
     fun `nested preview strips redundant parent quote reference and parent blockquote`() {
         val withLeadRef = reply(2, "homelab_er", listOf(paragraph(ref("轻舟", 1), InlineNode.Text(" 正文内容"))))
-        assertEquals(NestedReplySummary.Text("正文内容"), withLeadRef.nestedPreviewSummary(directParentFloor = 1))
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("正文内容")),
+            withLeadRef.nestedPreviewSummary(stickerFallback, directParentFloor = 1),
+        )
 
         val withParentQuote = reply(
             3,
@@ -211,11 +219,54 @@ class NestedRepliesTest {
                 paragraph(InlineNode.Text("我的新回复")),
             ),
         )
-        assertEquals(NestedReplySummary.Text("我的新回复"), withParentQuote.nestedPreviewSummary(directParentFloor = 1))
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("我的新回复")),
+            withParentQuote.nestedPreviewSummary(stickerFallback, directParentFloor = 1),
+        )
 
         val imageOnly = reply(4, "momo", listOf(RichNode.BlockImage("https://img.example/a.png", null)))
-        assertEquals(NestedReplySummary.Image, imageOnly.nestedPreviewSummary(directParentFloor = 1))
-        assertFalse(imageOnly.nestedPreviewSummary(1) is NestedReplySummary.Empty)
+        assertEquals(NestedReplySummary.Image, imageOnly.nestedPreviewSummary(stickerFallback, directParentFloor = 1))
+    }
+
+    @Test
+    fun `nested preview keeps real stickers inline without replacing identical typed text or quoted stickers`() {
+        val chick = InlineNode.Sticker("https://img.example/009.gif", "  xhj009  ")
+        val other = InlineNode.Sticker("https://img.example/01.png", "ac01")
+        val comment = reply(
+            7,
+            "Dream-Painter",
+            listOf(
+                RichNode.Quote(listOf(paragraph(ref("fatcat8", 6), other))),
+                paragraph(InlineNode.Text("  xhj009  "), chick, chick, InlineNode.Text("!")),
+            ),
+        )
+        val expected = buildAnnotatedString {
+            append("xhj009 ")
+            appendInlineContent(chick.url, "xhj009")
+            appendInlineContent(chick.url, "xhj009")
+            append("!")
+        }
+        assertEquals(
+            NestedReplySummary.Text(expected, setOf(chick.url)),
+            comment.nestedPreviewSummary(stickerFallback, directParentFloor = 6),
+        )
+    }
+
+    @Test
+    fun `sticker only reply survives a missing label and a missing URL stays text`() {
+        val url = "https://img.example/01.png"
+        val comment = reply(7, "user", listOf(paragraph(ref("parent", 6), InlineNode.Sticker(url, null))))
+        val expected = buildAnnotatedString { appendInlineContent(url, "[sticker]") }
+        assertEquals(
+            NestedReplySummary.Text(expected, setOf(url)),
+            comment.nestedPreviewSummary(stickerFallback, directParentFloor = 6),
+        )
+
+        val unavailable = reply(8, "user", listOf(paragraph(InlineNode.Sticker("", "xhj009"))))
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("xhj009")),
+            unavailable.nestedPreviewSummary(stickerFallback),
+        )
     }
 
     @Test
@@ -298,8 +349,8 @@ class NestedRepliesTest {
         assertFalse(isSamePostQuoteRef(crossPostRef, currentPostId = 42L))
         assertTrue(isSamePostQuoteRef(InlineNode.QuoteRef("本帖作者", "#2", "/post-42-1#2"), currentPostId = 42L))
         assertEquals(
-            NestedReplySummary.Text("@他帖作者 #2 详见隔壁帖子"),
-            comments[1].nestedPreviewSummary(directParentFloor = 2, currentPostId = 42L),
+            NestedReplySummary.Text(AnnotatedString("@他帖作者 #2 详见隔壁帖子")),
+            comments[1].nestedPreviewSummary(stickerFallback, directParentFloor = 2, currentPostId = 42L),
         )
     }
 

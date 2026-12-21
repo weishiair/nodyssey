@@ -1,6 +1,9 @@
 package io.github.nodyssey.ui.postdetail
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.model.PostContent
@@ -86,7 +89,7 @@ data class NestedReplyGraph(
 /** Semantic summary of a nested reply body so callers localize non-text fallbacks cleanly. */
 @Immutable
 sealed interface NestedReplySummary {
-    data class Text(val text: String) : NestedReplySummary
+    data class Text(val text: AnnotatedString, val stickerUrls: Set<String> = emptySet()) : NestedReplySummary
 
     data object Image : NestedReplySummary
 
@@ -369,11 +372,69 @@ internal fun buildNestedReplyGraph(
  * leading quote reference and quoted block that merely repeat the parent floor above it.
  */
 internal fun PostContent.nestedPreviewSummary(
+    stickerFallback: String,
     directParentFloor: Int? = null,
     currentPostId: Long = 0L,
 ): NestedReplySummary {
-    val text = buildString {
+    val stickerUrls = mutableSetOf<String>()
+    val text = buildAnnotatedString {
         var strippedLeadingRef = false
+        val pending = StringBuilder()
+
+        // Normalize whitespace before inserting each sticker so its inline range stays intact.
+        fun flushText(last: Boolean = false) {
+            val part = pending.toString().replace(WHITESPACE_RUN, " ")
+            val trimmed = if (length == 0) part.trimStart() else part
+            append(if (last) trimmed.trimEnd() else trimmed)
+            pending.clear()
+        }
+
+        fun appendLine(inlines: List<InlineNode>, stripParent: Boolean = false) {
+            pending.append(' ')
+            for (inline in inlines) {
+                when (inline) {
+                    is InlineNode.Text -> pending.append(inline.text)
+
+                    is InlineNode.Link -> pending.append(inline.text)
+
+                    is InlineNode.Image -> inline.alt?.let(pending::append)
+
+                    InlineNode.LineBreak -> pending.append(' ')
+
+                    is InlineNode.QuoteRef -> {
+                        if (stripParent && !strippedLeadingRef && isSamePostQuoteRef(inline, currentPostId) &&
+                            (directParentFloor == null || NodeSeekSite.parseFloorNumber(inline.floor) == directParentFloor)
+                        ) {
+                            strippedLeadingRef = true
+                            continue
+                        }
+                        pending.append("@${inline.name} ${inline.floor}")
+                    }
+
+                    is InlineNode.Sticker -> {
+                        val label = inline.alt?.trim().orEmpty().ifEmpty { stickerFallback }
+                        if (inline.url.isBlank()) {
+                            pending.append(label)
+                            continue
+                        }
+                        flushText()
+                        stickerUrls.add(inline.url)
+                        appendInlineContent(inline.url, label)
+                    }
+                }
+            }
+        }
+
+        fun appendParagraphs(blocks: List<RichNode>) {
+            for (block in blocks) {
+                when (block) {
+                    is RichNode.Paragraph -> appendLine(block.inlines)
+                    is RichNode.Heading -> appendLine(block.inlines)
+                    else -> Unit
+                }
+            }
+        }
+
         for (node in nodes) {
             when (node) {
                 is RichNode.Quote -> {
@@ -387,49 +448,22 @@ internal fun PostContent.nestedPreviewSummary(
                         ?.takeIf { isSamePostQuoteRef(it, currentPostId) }
                         ?.let { NodeSeekSite.parseFloorNumber(it.floor) }
                     if (directParentFloor != null && quoteFloor == directParentFloor) continue
-                    val nestedText = node.children.plainParagraphText()
-                    if (nestedText.isNotEmpty()) appendSeparated(nestedText)
+                    appendParagraphs(node.children)
                 }
 
-                is RichNode.Paragraph -> {
-                    val line = buildString {
-                        for (inline in node.inlines) {
-                            if (inline is InlineNode.QuoteRef && !strippedLeadingRef && isSamePostQuoteRef(inline, currentPostId)) {
-                                val refFloor = NodeSeekSite.parseFloorNumber(inline.floor)
-                                if (directParentFloor == null || refFloor == directParentFloor) {
-                                    strippedLeadingRef = true
-                                    continue
-                                }
-                            }
-                            when (inline) {
-                                is InlineNode.Text -> append(inline.text)
-                                is InlineNode.Link -> append(inline.text)
-                                is InlineNode.QuoteRef -> append("@${inline.name} ${inline.floor}")
-                                is InlineNode.Sticker -> inline.alt?.let(::append)
-                                is InlineNode.Image -> inline.alt?.let(::append)
-                                InlineNode.LineBreak -> append(' ')
-                            }
-                        }
-                    }.trim()
-                    if (line.isNotEmpty()) appendSeparated(line)
-                }
+                is RichNode.Paragraph -> appendLine(node.inlines, stripParent = true)
 
-                is RichNode.Heading -> {
-                    val heading = node.inlines.inlineSummaryText()
-                    if (heading.isNotEmpty()) appendSeparated(heading)
-                }
+                is RichNode.Heading -> appendLine(node.inlines)
 
-                is RichNode.ListBlock -> {
-                    val first = node.items.firstOrNull()?.plainParagraphText().orEmpty()
-                    if (first.isNotEmpty()) appendSeparated(first)
-                }
+                is RichNode.ListBlock -> node.items.firstOrNull()?.let(::appendParagraphs)
 
                 else -> Unit
             }
         }
-    }.replace(WHITESPACE_RUN, " ").trim()
+        flushText(last = true)
+    }
 
-    if (text.isNotEmpty()) return NestedReplySummary.Text(text)
+    if (text.isNotEmpty()) return NestedReplySummary.Text(text, stickerUrls)
     return when {
         nodes.any { it is RichNode.BlockImage } -> NestedReplySummary.Image
         nodes.any { it is RichNode.CodeBlock } -> NestedReplySummary.Code
@@ -438,33 +472,5 @@ internal fun PostContent.nestedPreviewSummary(
         else -> NestedReplySummary.Empty
     }
 }
-
-private fun StringBuilder.appendSeparated(part: String) {
-    if (isNotEmpty()) append(' ')
-    append(part)
-}
-
-private fun List<RichNode>.plainParagraphText(): String =
-    mapNotNull { node ->
-        when (node) {
-            is RichNode.Paragraph -> node.inlines.inlineSummaryText().takeIf(String::isNotBlank)
-            is RichNode.Heading -> node.inlines.inlineSummaryText().takeIf(String::isNotBlank)
-            else -> null
-        }
-    }.joinToString(" ")
-
-private fun List<InlineNode>.inlineSummaryText(): String =
-    buildString {
-        for (inline in this@inlineSummaryText) {
-            when (inline) {
-                is InlineNode.Text -> append(inline.text)
-                is InlineNode.Link -> append(inline.text)
-                is InlineNode.QuoteRef -> append("@${inline.name} ${inline.floor}")
-                is InlineNode.Sticker -> inline.alt?.let(::append)
-                is InlineNode.Image -> inline.alt?.let(::append)
-                InlineNode.LineBreak -> append(' ')
-            }
-        }
-    }.trim()
 
 private val WHITESPACE_RUN = Regex("""\s+""")
