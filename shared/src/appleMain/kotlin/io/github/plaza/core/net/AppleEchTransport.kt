@@ -2,10 +2,18 @@
 
 package io.github.plaza.core.net
 
+import io.github.nodyssey.data.diagnostics.CLOUDFLARE_TRACE_PATH
 import io.github.nodyssey.data.diagnostics.ForumFailureConnection
 import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
+import io.github.nodyssey.data.dns.ConnectionFailure
+import io.github.nodyssey.data.dns.DnsResolution
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfig
+import io.github.nodyssey.data.dns.DohProvider
+import io.github.nodyssey.data.dns.EchStatus
 import io.github.nodyssey.data.dns.resolvesOverHttps
+import io.github.nodyssey.data.dns.smartRouteRegion
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.ech.nodyssey_network_cancel
 import io.github.plaza.core.net.ech.nodyssey_network_free
 import io.github.plaza.core.net.ech.nodyssey_network_start
@@ -81,8 +89,63 @@ class AppleEchTransport(
         return response
     }
 
-    /** False means URLSession is selected; an ECH failure never silently changes the route. */
-    suspend fun isEnabled(): Boolean = config().resolvesOverHttps() && !usesProxy()
+    /** Null selects URLSession before the probe. A DoH or TLS failure never changes the route. */
+    suspend fun probe(origin: String, host: String, clock: AppClock): DnsResolution? {
+        val settings = config()
+        if (!settings.resolvesOverHttps() || usesProxy()) return null
+        val started = clock.nowMillis()
+        val result = callNative(
+            NativeEchInput(
+                url = origin + CLOUDFLARE_TRACE_PATH,
+                method = "GET",
+                headers = listOf(listOf("User-Agent", userAgent), listOf("Cache-Control", "no-cache")),
+                body = "",
+                settings = settings.nativeSettings(),
+                maxBody = 0,
+                probe = true,
+            ),
+        )
+        val facts = result.facts
+        val lookup = facts.lookup
+        val route = lookup?.takeIf { it.smart }?.resolver?.let { settings.smartRouteResolvers.getOrNull(it) }
+        return DnsResolution(
+            host = host,
+            addresses = listOfNotNull(facts.ip),
+            elapsedMillis = clock.nowMillis() - started,
+            source = if (facts.stage == "CONFIG") DnsSource.UNKNOWN else DnsSource.DOH,
+            ech = when {
+                result.error == "ech_rejected" -> EchStatus.REJECTED
+                facts.ech == "Accepted" -> EchStatus.ACCEPTED
+                facts.ech == "Rejected" -> EchStatus.REJECTED
+                facts.ech == "NotOffered" || facts.ech == "Grease" -> EchStatus.NOT_USED
+                facts.ech == "NotEstablished" -> EchStatus.NOT_ESTABLISHED
+                else -> EchStatus.UNKNOWN
+            },
+            provider = if (lookup?.smart == true) DohProvider.WEISHIAIR else lookup?.resolver?.let { settings.chain.getOrNull(it)?.preset },
+            route = route?.let(::smartRouteRegion),
+            cached = lookup?.cached == true,
+            echConfig = lookup?.config,
+            failure = when {
+                result.error == "certificate_rejected" -> ConnectionFailure.CERTIFICATE
+                facts.stage == "DNS" -> ConnectionFailure.DNS
+                facts.stage == "ECH_CONFIG" -> ConnectionFailure.ECH_CONFIG
+                facts.stage == "TCP" -> ConnectionFailure.TCP
+                facts.stage == "TLS" -> ConnectionFailure.TLS
+                facts.stage == "TIMEOUT" -> ConnectionFailure.TIMEOUT
+                facts.stage == "HTTP" || facts.stage == "HTTP_BODY" -> ConnectionFailure.HTTP
+                result.error != null -> ConnectionFailure.OTHER
+                result.code !in 200..299 -> ConnectionFailure.HTTP
+                else -> null
+            },
+            httpCode = result.code.takeIf { it != 0 },
+            dnsMillis = lookup?.millis,
+        )
+    }
+
+    private suspend fun DohConfig.nativeSettings(): NativeEchSettings {
+        val smart = smartRouteResolvers.getOrNull(1)?.let { NativeSmartRoute(NativeEchResolver(it, emptyList()), routeNetwork()) }
+        return NativeEchSettings(chain.map { NativeEchResolver(it.url, it.bootstrap) }, includeIPv6, smart)
+    }
 
     suspend fun executeBytes(request: HttpRequest, onUploadProgress: UploadProgress? = null, maxBytes: Int = 32 * 1024 * 1024): AppleEchResponse {
         val settings = config()
@@ -101,8 +164,6 @@ class AppleEchTransport(
         maxBytes: Int,
         observeFailure: Boolean = false,
     ): AppleEchResponse {
-        val resolvers = settings.chain.map { NativeEchResolver(it.url, it.bootstrap) }
-        val alternate = settings.smartRouteResolvers.getOrNull(1)
         var current = request
         repeat(MAX_REDIRECTS + 1) { hop ->
             sessionCookies.dropUnreplayable()
@@ -123,8 +184,7 @@ class AppleEchTransport(
                 is HttpBody.Multipart -> headers["Content-Type"] = "multipart/form-data; boundary=----NodysseyFormBoundary7MA4YWxkTrZu0gW"
                 else -> Unit
             }
-            val smart = alternate?.let { NativeSmartRoute(NativeEchResolver(it, emptyList()), routeNetwork()) }
-            val nativeSettings = NativeEchSettings(resolvers, settings.includeIPv6, smart)
+            val nativeSettings = settings.nativeSettings()
             val input = NativeEchInput(current.url, current.method, headers.map { listOf(it.key, it.value) }, Base64.encode(body), nativeSettings, maxBytes)
             val result = callNative(input)
             if (current.body != null) onUploadProgress?.invoke(1f)
@@ -162,7 +222,7 @@ class AppleEchTransport(
                             nodyssey_network_free(pointer)
                         }
                         val result = Json.decodeFromString<NativeEchOutput>(text)
-                        if (result.error != null) throw nativeFailure(result.facts.stage, result.error, result.facts.ech)
+                        if (!input.probe && result.error != null) throw nativeFailure(result.facts.stage, result.error, result.facts.ech)
                         return@withTimeout result
                     }
                     delay(25)
@@ -210,8 +270,18 @@ data class AppleEchResponse(
 
 @Serializable private data class NativeEchSettings(val resolvers: List<NativeEchResolver>, val ipv6: Boolean, val smart: NativeSmartRoute?)
 
-@Serializable private data class NativeEchInput(val url: String, val method: String, val headers: List<List<String>>, val body: String, val settings: NativeEchSettings, @kotlinx.serialization.SerialName("max_body") val maxBody: Int)
+@Serializable private data class NativeEchInput(
+    val url: String,
+    val method: String,
+    val headers: List<List<String>>,
+    val body: String,
+    val settings: NativeEchSettings,
+    @kotlinx.serialization.SerialName("max_body") val maxBody: Int,
+    val probe: Boolean = false,
+)
 
-@Serializable private data class NativeEchFacts(val stage: String, val ech: String, val ip: String? = null)
+@Serializable private data class NativeLookup(val resolver: Int?, val smart: Boolean, val cached: Boolean, val config: Boolean, val millis: Long?)
+
+@Serializable private data class NativeEchFacts(val stage: String, val ech: String, val ip: String? = null, val lookup: NativeLookup? = null)
 
 @Serializable private data class NativeEchOutput(val code: Int, val headers: List<List<String>>, val body: String, val error: String? = null, val facts: NativeEchFacts)

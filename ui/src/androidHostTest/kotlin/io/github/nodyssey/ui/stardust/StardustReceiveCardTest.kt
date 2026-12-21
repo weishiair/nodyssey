@@ -1,9 +1,13 @@
 package io.github.nodyssey.ui.stardust
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import io.github.nodyssey.ui.richtext.PostRichContent
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -38,13 +42,20 @@ class StardustReceiveCardTest {
     ) {
         composeRule.setContent {
             PlazaTheme {
-                StardustReceiveCard(
-                    node = node,
-                    state = state,
-                    onPay = onPay,
-                    onRetry = onRetry,
-                    onSignIn = onSignIn,
-                    onFailureShown = {},
+                PostRichContent(
+                    nodes = listOf(node),
+                    onLinkClick = {},
+                    onImageClick = {},
+                    stardustContent = {
+                        StardustReceiveCard(
+                            node = it,
+                            state = state,
+                            onPay = onPay,
+                            onRetry = onRetry,
+                            onSignIn = onSignIn,
+                            onFailureShown = {},
+                        )
+                    },
                 )
             }
         }
@@ -114,6 +125,19 @@ class StardustReceiveCardTest {
         composeRule.onNodeWithText("确认付款 2 星辰？").assertIsDisplayed()
         composeRule.onNodeWithText("确认付款").performClick()
         assertEquals(1, paid)
+    }
+
+    @Test
+    fun `long pressing payment details in a selectable post still allows cancellation without paying`() {
+        var paid = 0
+        setCard(loaded(), onPay = { paid++ })
+
+        composeRule.onNodeWithText("付款").performClick()
+        composeRule.onNodeWithText("2 星辰").performTouchInput { longClick() }
+        composeRule.onNodeWithText("取消").performClick()
+
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(0, paid)
     }
 
     private fun loaded() =

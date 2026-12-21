@@ -14,6 +14,8 @@
     <string name="report_show_source">查看原始报告</string>
     <string name="report_total_score">总分</string>
     <string name="report_score_rank">排名 %1$s</string>
+    <string name="report_theme">报告配色</string>
+    <string name="report_theme_follow_app">跟随应用</string>
     <string name="report_open_fullscreen">全屏查看</string>
     <!-- 原始终端报告的缩放栏；百分比按钮恢复原始字号，适应宽度恢复完整预览 -->
     <string name="report_zoom_fit">适应宽度</string>
@@ -136,6 +138,16 @@
     <string name="composer_publish_unknown">请稍后重试</string>
     <string name="composer_preview_empty">正文预览会显示在这里</string>
     <string name="composer_just_now">刚刚</string>
+    <!-- 站点相对时间（`3h 27min ago`）按读者语言重写，只保留最大的单位 -->
+    <string name="site_time_date">%1$d月%2$d日</string>
+    <string name="site_time_full_date">%1$d年%2$d月%3$d日</string>
+    <string name="site_time_just_now">刚刚</string>
+    <string name="site_time_minutes">%1$d 分钟前</string>
+    <string name="site_time_hours">%1$d 小时前</string>
+    <string name="site_time_days">%1$d 天前</string>
+    <string name="site_time_weeks">%1$d 周前</string>
+    <string name="site_time_months">%1$d 个月前</string>
+    <string name="site_time_years">%1$d 年前</string>
     <string name="composer_view_content">内容</string>
     <string name="composer_view_preview">预览</string>
     <string name="composer_view_compare">对照</string>
@@ -501,6 +513,8 @@
     <string name="settings_sticker_size">表情大小</string>
     <!-- The sample line the 表情大小 slider redraws live, next to two real stickers -->
     <string name="settings_sticker_preview_caption">表情就这么大</string>
+    <!-- 表情大小预览的第二行，用来对比行内表情对下行间距的影响 -->
+    <string name="settings_sticker_preview_follow">再看下一行的间距。</string>
     <!-- 设置 › 外观 › 搜索结果显示头像：结果卡片左侧的楼主头像，可关、可调大小 -->
     <string name="settings_search_avatar">搜索结果显示头像</string>
     <string name="settings_search_avatar_hint">结果卡片左侧显示楼主头像，找人更快；关掉后标题能多几个字</string>
@@ -625,9 +639,35 @@
     <string name="doh_fallback_hint">DoH 服务器连不上时不至于整个 App 断网，代价是这时候又拿回被污染的解析结果</string>
     <string name="doh_save">保存</string>
     <string name="doh_saved">已保存</string>
-    <string name="doh_test">测试解析</string>
-    <string name="doh_test_result">%1$s → %2$s（%3$s ms）</string>
-    <string name="doh_test_failure">解析失败（%1$s）</string>
+    <string name="doh_test">测试连接</string>
+    <string name="doh_test_result">%1$s（%2$s）</string>
+    <string name="doh_test_failure">检测失败（%1$s）</string>
+    <string name="doh_test_last">最近检测 · %1$s</string>
+    <string name="doh_test_site">站点连接</string>
+    <string name="doh_test_addresses">IP 地址</string>
+    <string name="doh_test_system">系统 DNS</string>
+    <string name="doh_test_cache">DoH 缓存</string>
+    <string name="doh_test_resolved">DoH 解析成功</string>
+    <string name="doh_test_fallback">系统 DNS 回退</string>
+    <string name="doh_test_route">优选线路</string>
+    <string name="doh_test_japan">日本</string>
+    <string name="doh_test_us_west">美西</string>
+    <string name="doh_test_config">ECH 配置</string>
+    <string name="doh_test_received">已获取</string>
+    <string name="doh_test_missing">未获取</string>
+    <string name="doh_test_handshake">ECH 握手</string>
+    <string name="doh_test_accepted">已确认加密</string>
+    <string name="doh_test_not_used">未使用 ECH</string>
+    <string name="doh_test_rejected">服务器拒绝了 ECH</string>
+    <string name="doh_test_not_established">握手未完成</string>
+    <string name="doh_test_unknown">无法确认</string>
+    <string name="doh_test_dns_failed">DNS 解析失败</string>
+    <string name="doh_test_config_failed">没有可用的 ECH 配置</string>
+    <string name="doh_test_tcp_failed">TCP 连接失败</string>
+    <string name="doh_test_tls_failed">TLS 握手失败</string>
+    <string name="doh_test_certificate_failed">证书验证失败</string>
+    <string name="doh_test_http_failed">HTTP 请求失败</string>
+    <string name="doh_test_failed">连接失败</string>
     <string name="doh_limits_title">加密 DNS 与 ECH</string>
     <string name="doh_limits_encrypted_only_hint">这台设备上，开着的时候解析不出来就是解析不出来，不会退回明文 DNS；系统里已经配了加密 DNS 的话，以系统那份为准。</string>
     <string name="doh_limits_hint">DoH 可避免 DNS 污染。App 在 Android 8–16 内置支持 ECH 的 TLS 库，Android 17 及以上使用系统实现；读取 HTTPS 记录中的 ECH 配置，在服务端支持时加密握手域名，可能解决按 SNI 阻断的问题。ECH 不能解决目标 IP 被封或其他连接故障；解析成功也不代表一定能连接。</string>
@@ -1667,6 +1707,7 @@
     <string name="history_removed">已移除一条记录</string>
     <string name="history_undo">撤销</string>
     <!-- 保留条数 — the same rows are the unread baseline, so the picker has to say what a small number costs -->
+    <string name="history_limit_done">完成</string>
     <string name="history_limit_title">保留条数</string>
     <string name="history_limit_body">浏览记录同时是「已读」「N 条新回复」和帖子里「上次阅读」的判断依据。留得越少，读过的旧帖越早重新显示为未读，App 也越早忘掉你在那些帖子里读到了哪一楼。一条记录只是几个字段，一千条也远不到 1 MB。</string>
     <string name="history_limit_count">%1$d 条</string>
@@ -2035,7 +2076,6 @@
     <string name="tracked_threads_untrack">取消追踪 %1$s</string>
     <!-- 帖子详情溢出菜单 -->
     <string name="post_track_thread">追踪新回复</string>
-    <string name="post_untrack_thread">取消追踪</string>
     <string name="post_tracked">已追踪，有新回复会通知你</string>
     <string name="post_track_full">最多追踪 50 个帖子，先取消几个</string>
     <!-- 通知页单手空白区里的一次性说明气泡，关掉就不再出现 -->
@@ -2259,6 +2299,8 @@
     <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
     <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
     <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
+    <string name="settings_hide_user_signatures">隐藏用户签名</string>
+    <string name="settings_hide_user_signatures_hint">隐藏主帖和回复下方的签名</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>
     <string name="settings_show_author_account_info_hint">在主帖和回复中显示作者等级与注册天数</string>
     <string name="settings_account_badge_style">等级徽章颜色</string>
@@ -2410,6 +2452,7 @@
     <string name="post_unpin_success">已取消置顶</string>
     <!-- 平台能力提示；iOS 的后台消息轮询与应用内安装器尚未接入 -->
     <string name="notify_background_unavailable_title">后台消息提醒暂未接入</string>
+    <string name="notify_rules_local_only">规则只保存在本机。此版本不会在后台发送关键词或跟帖提醒。</string>
     <string name="notify_background_unavailable_body">此版本暂不支持互动、私信、邮箱、关键词和追踪帖的后台提醒。站内消息仍可在应用内查看。</string>
     <string name="notify_lottery_hint">管理开奖提醒和结果通知</string>
     <string name="settings_notify_summary_unavailable">查看当前支持的提醒</string>
@@ -2570,4 +2613,44 @@
     <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
     <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
     <string name="action_view_latest_in_web">网页查看最新</string>
+    <!-- 设置 › 帖子阅读：客户端基于引用关系构建的两层楼中楼视图。 -->
+    <string name="settings_nested_replies">楼中楼</string>
+    <string name="settings_nested_replies_hint">按引用关系聚合对话，点按引用先原地预览</string>
+    <string name="settings_nested_replies_off">关闭</string>
+    <string name="settings_nested_replies_grouped">归组</string>
+    <string name="settings_nested_replies_inline">无损内嵌</string>
+    <!-- 帖子详情评论区楼中楼：内嵌舱、全链路对话抽屉、原位引用溯源与返回原位胶囊。 -->
+    <string name="post_nested_replies_toggle">楼中楼</string>
+    <string name="post_nested_reply_count">查看全部 %1$d 条对话</string>
+    <string name="post_nested_reply_count_cross_page">查看全部 %1$d 条对话（含跨页）</string>
+    <string name="post_nested_view_conversation">查看对话</string>
+    <string name="post_nested_view_conversation_count">查看 %1$d 条对话</string>
+    <string name="post_nested_grouped_under">已归入 %1$d楼</string>
+    <string name="post_nested_page_badge">第 %1$d 页</string>
+    <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_summary_image">[图片]</string>
+    <string name="post_nested_summary_code">[代码块]</string>
+    <string name="post_nested_summary_media">[媒体]</string>
+    <string name="post_nested_summary_vote">[投票]</string>
+    <string name="post_conversation_title">%1$d楼的对话</string>
+    <string name="post_conversation_subtitle">共 %1$d 条回复</string>
+    <string name="post_conversation_subtitle_empty">暂无关联回复</string>
+    <string name="post_conversation_root_label">主楼 · %1$d楼</string>
+    <string name="post_conversation_list_header">全部回复（按楼层顺序）</string>
+    <string name="post_conversation_scan_hint">已汇总已加载页（%1$d/%2$d 页）</string>
+    <string name="post_conversation_scan_action">扫描全帖</string>
+    <string name="post_conversation_scanning">正在扫描全帖（%1$d/%2$d）…</string>
+    <string name="post_conversation_scan_done">已扫描全帖 %1$d 页</string>
+    <string name="post_conversation_reply_placeholder">回复 %1$s #%2$d…</string>
+    <string name="post_conversation_root_loading">正在加载 %1$d楼…</string>
+    <string name="post_conversation_root_missing">未能找到 %1$d楼（可能已被删除）</string>
+    <string name="post_quote_peek_title">引用来源 · %1$d楼（第 %2$d 页）</string>
+    <string name="post_quote_peek_title_op">引用来源 · 主楼</string>
+    <string name="post_quote_peek_loading">正在加载引用楼层…</string>
+    <string name="post_quote_peek_missing">该页未找到 %1$d楼，可能已被删除</string>
+    <string name="post_quote_peek_failed">加载失败，可直接跳楼查看</string>
+    <string name="post_quote_peek_jump">跳转至 %1$d楼</string>
+    <string name="post_quote_peek_jump_op">跳转至主楼</string>
+    <string name="post_return_to_floor">返回 %1$d楼</string>
+    <string name="post_return_to_op">返回主楼</string>
 </resources>

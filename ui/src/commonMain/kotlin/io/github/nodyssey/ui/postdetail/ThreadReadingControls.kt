@@ -1,6 +1,7 @@
 package io.github.nodyssey.ui.postdetail
 
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.BottomBarBand
@@ -63,6 +67,8 @@ import io.github.nodyssey.ui.resources.post_open_original
 import io.github.nodyssey.ui.resources.post_reading_original
 import io.github.nodyssey.ui.resources.post_reading_original_position
 import io.github.nodyssey.ui.resources.post_reply_action
+import io.github.nodyssey.ui.resources.post_return_to_floor
+import io.github.nodyssey.ui.resources.post_return_to_op
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.PlazaIcon
@@ -91,6 +97,8 @@ internal fun ThreadReadingControls(
     modifier: Modifier = Modifier,
     visible: Boolean = true,
     bottomInset: Dp = 0.dp,
+    returnOrigin: ReturnOrigin? = null,
+    onReturnToOrigin: (() -> Unit)? = null,
 ) {
     val inset = bottomBarInset(bottomInset)
     if (nativeControls || LocalPlazaLayers.current.frostedGlass) {
@@ -99,10 +107,26 @@ internal fun ThreadReadingControls(
         FloatingBottomBarVisibility(visibleState = visibility, modifier = modifier) {
             // Include the safe area in the sliding content so the row starts below the screen,
             // not partly visible in the home-indicator area before its entrance.
-            ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, Modifier.padding(bottom = inset))
+            ThreadReadingControlsRow(
+                currentFloor = currentFloor,
+                lastFloor = lastFloor,
+                onJump = onJump,
+                onReply = onReply,
+                returnOrigin = returnOrigin,
+                onReturnToOrigin = onReturnToOrigin,
+                modifier = Modifier.padding(bottom = inset),
+            )
         }
     } else if (visible) {
-        ThreadReadingControlsRow(currentFloor, lastFloor, onJump, onReply, modifier.padding(bottom = inset))
+        ThreadReadingControlsRow(
+            currentFloor = currentFloor,
+            lastFloor = lastFloor,
+            onJump = onJump,
+            onReply = onReply,
+            returnOrigin = returnOrigin,
+            onReturnToOrigin = onReturnToOrigin,
+            modifier = modifier.padding(bottom = inset),
+        )
     }
 }
 
@@ -112,32 +136,106 @@ private fun ThreadReadingControlsRow(
     lastFloor: Int?,
     onJump: () -> Unit,
     onReply: () -> Unit,
+    returnOrigin: ReturnOrigin?,
+    onReturnToOrigin: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
     val einkMode = LocalEinkMode.current
     val backdrop = LocalLiquidGlassBackdrop.current
+    val scheme = MaterialTheme.colorScheme
     val positionLabel = if (currentFloor == 0) {
         stringResource(Res.string.post_reading_original_position)
     } else {
         stringResource(Res.string.post_floor_position, currentFloor)
     }
+    val hasReturn = returnOrigin != null && onReturnToOrigin != null
     BottomBarBand(modifier.readableWidth().padding(horizontal = 12.dp)) {
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 60.dp).align(Alignment.Center),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (hasReturn) 0.dp else 60.dp,
+                    end = 60.dp,
+                )
+                .align(Alignment.Center),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (hasReturn) {
+                val returnNumber = returnOrigin.floorNumber
+                val returnText =
+                    if (returnNumber != null && returnNumber > 0) {
+                        stringResource(Res.string.post_return_to_floor, returnNumber)
+                    } else {
+                        stringResource(Res.string.post_return_to_op)
+                    }
+                AdaptiveGlassButton(
+                    action = GlassAction(returnText, onReturnToOrigin, title = returnText, symbol = "arrow.uturn.backward", prominent = true),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    floating = true,
+                ) {
+                    Surface(
+                        onClick = onReturnToOrigin,
+                        modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .then(
+                                if (layers.backdropGlass) {
+                                    Modifier
+                                        .liquidGlassInteractive(FloatingCapsuleShape)
+                                        .glassChromeSurface(
+                                            layers = layers,
+                                            darkTheme = darkTheme,
+                                            shape = FloatingCapsuleShape,
+                                            elevated = true,
+                                            backdrop = backdrop,
+                                            hueTint = scheme.primary,
+                                            surfaceTint = scheme.primary.copy(alpha = if (darkTheme) 0.72f else 0.84f),
+                                        )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        shape = FloatingCapsuleShape,
+                        color = if (layers.backdropGlass) Color.Transparent else scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        border = if (einkMode) BorderStroke(1.5.dp, scheme.onSurface) else null,
+                        shadowElevation = if (einkMode || layers.backdropGlass) 0.dp else 2.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            PlazaIcon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = returnText,
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
             val positionText = if (currentFloor == 0) stringResource(Res.string.post_reading_original) else "$currentFloor / ${lastFloor ?: "…"}"
+            val minCapsuleWidth = if (hasReturn) 84.dp else 104.dp
             AdaptiveGlassButton(
                 action = GlassAction(positionLabel, onJump, title = positionText),
-                modifier = Modifier.widthIn(min = 104.dp).heightIn(min = 48.dp),
+                modifier = Modifier.widthIn(min = minCapsuleWidth).heightIn(min = 48.dp),
                 floating = true,
             ) {
                 Surface(
                     onClick = onJump,
                     modifier = Modifier
-                        .widthIn(min = 104.dp)
+                        .widthIn(min = minCapsuleWidth)
                         .heightIn(min = 48.dp)
                         .then(
                             if (layers.backdropGlass) {

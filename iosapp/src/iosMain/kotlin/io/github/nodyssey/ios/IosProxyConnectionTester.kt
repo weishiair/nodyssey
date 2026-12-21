@@ -1,32 +1,47 @@
 package io.github.nodyssey.ios
 
-import io.github.nodyssey.core.net.JsonSource
 import io.github.nodyssey.core.net.NodeSeekJsonClient
+import io.github.nodyssey.data.proxy.ProxyConfig
 import io.github.nodyssey.data.proxy.ProxyConnectionFailure
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
+import io.github.nodyssey.data.proxy.ProxyType
+import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.net.NSUrlSessionTransport
+import io.github.plaza.core.net.ProxyRoute
+import io.github.plaza.core.net.ProxyRouteType
+import io.github.plaza.core.net.appleEphemeralUrlSession
 import io.github.plaza.core.runCatchingExceptCancellation
 
+internal fun ProxyConfig.toProxyRoute() = ProxyRoute(
+    type = when (type) {
+        ProxyType.HTTP -> ProxyRouteType.HTTP
+        ProxyType.SOCKS -> ProxyRouteType.SOCKS
+    },
+    host = host,
+    port = port,
+    username = username,
+    password = password,
+)
+
 /**
- * 分类列表 needs no session and no signature, which makes it the cheapest real answer the site gives —
- * the same request `NetworkProxyConnectionTester` sends on Android, through whatever client the app
- * is currently routed through.
- *
- * **[classify] can only answer `OTHER` today, and that is a fact about the transport rather than
- * about this class.** The Android tester reads `java.net`'s exception *types* — `UnknownHostException`
- * is DNS, `SocketTimeoutException` is a timeout — and gets them because OkHttp throws them through.
- * `NSUrlSessionTransport` catches its `NSError` and raises `SiteException(SiteError.Network)`, so by
- * the time a failure reaches here the code that said which layer failed is gone. Carrying it through
- * means widening `SiteException`, which is a change to the one contract both platforms are written
- * against — not something to do in passing on the step that first launches an app.
- *
- * The screen degrades correctly: it words an unclassified failure with the exception name beside it,
- * which is why that field exists.
+ * The public category list needs neither the account's cookies nor a signature.
+ * NSUrlSessionTransport maps NSError to SiteError.Network before classification.
  */
 class IosProxyConnectionTester(
-    private val jsonSource: JsonSource,
+    private val userAgent: String,
+    private val acceptLanguage: String,
+    private val dispatchers: AppDispatchers,
 ) : ProxyConnectionTester {
-    override suspend fun test(): Result<Unit> =
-        runCatchingExceptCancellation { jsonSource.getJson(NodeSeekJsonClient.PATH_CATEGORIES) }.map {}
+    override suspend fun test(config: ProxyConfig): Result<Unit> = runCatchingExceptCancellation {
+        val session = appleEphemeralUrlSession(userAgent, acceptLanguage, proxy = config.toProxyRoute())
+        try {
+            NodeSeekJsonClient(NSUrlSessionTransport { session }, dispatchers)
+                .getJson(NodeSeekJsonClient.PATH_CATEGORIES)
+            Unit
+        } finally {
+            session.finishTasksAndInvalidate()
+        }
+    }
 
     override fun classify(failure: Throwable): ProxyConnectionFailure =
         ProxyConnectionFailure(

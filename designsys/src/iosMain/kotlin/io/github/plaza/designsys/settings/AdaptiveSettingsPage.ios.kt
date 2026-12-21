@@ -63,6 +63,7 @@ import platform.UIKit.UIBlurEffect
 import platform.UIKit.UIBlurEffectStyle
 import platform.UIKit.UIButton
 import platform.UIKit.UIButtonConfiguration
+import platform.UIKit.UIButtonConfigurationTitleAlignment
 import platform.UIKit.UIColor
 import platform.UIKit.UIContentSizeCategoryIsAccessibilityCategory
 import platform.UIKit.UIControlContentHorizontalAlignmentLeading
@@ -164,14 +165,18 @@ actual fun AdaptiveSettingsPage(
     // In pure white, Compose separates white cards with shadows. Give the table a slight contrast instead.
     val pageColor =
         if (!dark && layers.page == layers.card) Color.Black.copy(alpha = 0.03f).compositeOver(layers.page) else layers.page
+    val scheme = MaterialTheme.colorScheme
     val palette =
         NativeSettingsPalette(
             page = pageColor.toUIColor(),
             card = layers.card.toUIColor(),
-            accent = MaterialTheme.colorScheme.primary.toUIColor(),
+            accent = scheme.primary.toUIColor(),
             dark = dark,
             scale = LocalPlazaFontScale.current.toDouble(),
             largeText = largeText,
+            inset = layers.inset.toUIColor(),
+            avatarFill = scheme.primaryContainer.toUIColor(),
+            avatarInk = scheme.onPrimaryContainer.toUIColor(),
         )
     val readableSpec = LocalReadableWidthSpec.current
     val host = remember { NativeSettingsPageHost() }
@@ -197,6 +202,9 @@ internal data class NativeSettingsPalette(
     val scale: Double,
     /** An accessibility text size: rows stack their controls under the question, as 设置 does. */
     val largeText: Boolean,
+    val inset: UIColor = page,
+    val avatarFill: UIColor = accent,
+    val avatarInk: UIColor = card,
 ) {
     val text: UIColor get() = UIColor.labelColor
     val secondaryText: UIColor get() = UIColor.secondaryLabelColor
@@ -493,6 +501,9 @@ private const val PICKER_MAX_WIDTH = 170.0
 private const val CENTERED_TABLE_GUTTER = 16.0
 private const val ROW_ICON_SIZE = 22.0
 private const val ROW_ICON_SPACING = 12.0
+private const val PREVIEW_CORNER_RADIUS = 12.0
+private const val PREVIEW_PADDING = 12.0
+private const val DEFAULT_AVATAR_SAMPLE_SIZE = 28.0
 
 /** The newest description of a row. UIAction handlers read it at the tap rather than capturing an old one. */
 private class NativeSettingsRowState(var item: SettingsItem)
@@ -542,6 +553,8 @@ private class NativeSettingsRow(
     private var descriptionLabel: UILabel? = null
     private var valueLabel: UILabel? = null
     private var sampleLabel: UILabel? = null
+    private var avatarSample: NativeAvatarSampleView? = null
+    private var glyphSample: NativeInlineGlyphSampleView? = null
     private var spinner: UIActivityIndicatorView? = null
     private var stackedPicker = false
     private var leadingIcon: UIImageView? = null
@@ -571,7 +584,7 @@ private class NativeSettingsRow(
             is SettingsItem.Choice ->
                 if (item.drawsSegments(largeText)) {
                     buildSegments(rowState)
-                } else if (largeText) {
+                } else if (largeText || item.stackValue) {
                     buildStackedPicker()
                 } else {
                     // A pop-up button, as a system Form draws a menu-style picker: the answer beside the
@@ -785,6 +798,8 @@ private class NativeSettingsRow(
                 showsMenuAsPrimaryAction = true
                 changesSelectionAsPrimaryAction = true
                 contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading
+                setContentHuggingPriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisVertical)
+                setContentCompressionResistancePriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisVertical)
                 releasesFocusForMenu(focus)
             }
         titleLabel = title
@@ -824,13 +839,17 @@ private class NativeSettingsRow(
                     forControlEvents = UIControlEventTouchUpInside or UIControlEventTouchUpOutside,
                 )
             }
-        val sample = multilineLabel()
+        val sample = multilineLabel().apply { hidden = true }
+        val avatar = NativeAvatarSampleView().apply { view.hidden = true }
+        val glyph = NativeInlineGlyphSampleView().apply { view.hidden = true }
         titleLabel = title
         valueLabel = value
         descriptionLabel = description
         slider = control
         sampleLabel = sample
-        pinContent(stack(listOf(top, description, control, sample), vertical = true, spacing = 6.0))
+        avatarSample = avatar
+        glyphSample = glyph
+        pinContent(stack(listOf(top, description, control, sample, avatar.view, glyph.view), vertical = true, spacing = 6.0))
         cell.selectionStyle = UITableViewCellSelectionStyle.UITableViewCellSelectionStyleNone
     }
 
@@ -1006,15 +1025,33 @@ private class NativeSettingsRow(
         valueLabel?.font = palette.font(17.0)
         valueLabel?.textColor = secondaryColor
         var resized = updateLabels(item.title, item.description, palette, textColor, secondaryColor)
+        val sample = item.sample
         sampleLabel?.let { label ->
-            val sample = item.sample
-            val nextText = sample?.text
-            val nextSize = sample?.fontSizeSp?.toDouble()
-            if (label.text != nextText || label.font.pointSize != nextSize) resized = true
+            val textSample = sample as? SettingsSample.Text
+            val nextText = textSample?.text
+            val nextSize = textSample?.fontSizeSp?.toDouble()
+            val nextHidden = textSample == null
+            if (label.hidden != nextHidden || label.text != nextText || (nextSize != null && label.font.pointSize != nextSize)) {
+                resized = true
+            }
             label.text = nextText
-            label.hidden = sample == null
+            label.hidden = nextHidden
             label.textColor = secondaryColor
             if (nextSize != null) label.font = UIFont.systemFontOfSize(nextSize)
+        }
+        avatarSample?.let { preview ->
+            val avatar = sample as? SettingsSample.AvatarRow
+            val nextHidden = avatar == null
+            if (preview.view.hidden != nextHidden) resized = true
+            preview.view.hidden = nextHidden
+            if (avatar != null && preview.update(avatar, palette)) resized = true
+        }
+        glyphSample?.let { preview ->
+            val glyph = sample as? SettingsSample.InlineGlyph
+            val nextHidden = glyph == null
+            if (preview.view.hidden != nextHidden) resized = true
+            preview.view.hidden = nextHidden
+            if (glyph != null && preview.update(glyph, palette)) resized = true
         }
         return resized
     }
@@ -1048,12 +1085,19 @@ private class NativeSettingsRow(
         menu = nextMenu
         button.configuration =
             UIButtonConfiguration.plainButtonConfiguration().apply {
-                baseForegroundColor = palette.secondaryText
+                baseForegroundColor = if (stackedPicker) palette.accent else palette.secondaryText
                 titleLineBreakMode = if (stackedPicker) NSLineBreakByWordWrapping else NSLineBreakByTruncatingTail
+                if (stackedPicker) {
+                    titleAlignment = UIButtonConfigurationTitleAlignment.UIButtonConfigurationTitleAlignmentLeading
+                    contentInsets = NSDirectionalEdgeInsetsMake(2.0, 0.0, 2.0, 0.0)
+                }
                 titleTextAttributesTransformer = { attributes ->
                     attributes.orEmpty() + (NSFontAttributeName to palette.font(17.0))
                 }
             }
+        if (stackedPicker) {
+            button.titleLabel?.numberOfLines = 0
+        }
         val rowState = state
         button.menu =
             UIMenu.menuWithTitle(
@@ -1078,7 +1122,10 @@ private class NativeSettingsRow(
             )
         // Stacked, the button is laid out by its stack; an accessory view is placed by its frame instead,
         // capped so that a long answer leaves the question room.
-        if (stackedPicker) return true
+        if (stackedPicker) {
+            button.invalidateIntrinsicContentSize()
+            return true
+        }
         button.sizeToFit()
         val (width, height) = button.frame.useContents { size.width to size.height }
         val cap = PICKER_MAX_WIDTH * palette.scale
@@ -1112,6 +1159,154 @@ private class NativeSettingsRow(
             translatesAutoresizingMaskIntoConstraints = true
             setFrame(CGRectMake(0.0, 0.0, 32.0, 20.0))
         }
+    }
+}
+
+/**
+ * Live avatar-size preview card inside a native slider cell: a circular monogram beside a sample
+ * title so dragging the thumb shows the exact face-to-title balance in place.
+ */
+private class NativeAvatarSampleView {
+    val view =
+        UIView(frame = CGRectZero.readValue()).apply {
+            layer.cornerRadius = PREVIEW_CORNER_RADIUS
+            clipsToBounds = true
+            translatesAutoresizingMaskIntoConstraints = false
+        }
+    private val avatarView =
+        UIView(frame = CGRectZero.readValue()).apply {
+            clipsToBounds = true
+            translatesAutoresizingMaskIntoConstraints = false
+        }
+    private val avatarWidth = avatarView.widthAnchor.constraintEqualToConstant(DEFAULT_AVATAR_SAMPLE_SIZE)
+    private val avatarHeight =
+        avatarView.heightAnchor.constraintEqualToConstant(DEFAULT_AVATAR_SAMPLE_SIZE).apply {
+            priority = 999f
+        }
+    private val monogramLabel =
+        UILabel().apply {
+            translatesAutoresizingMaskIntoConstraints = false
+        }
+    private val titleLabel = multilineLabel()
+    private val metaLabel = multilineLabel()
+
+    init {
+        avatarView.addSubview(monogramLabel)
+        val textColumn = stack(listOf(titleLabel, metaLabel), vertical = true, spacing = 3.0)
+        val row =
+            stack(listOf(avatarView, textColumn), vertical = false, spacing = 10.0).apply {
+                alignment = UIStackViewAlignmentCenter
+            }
+        view.addSubview(row)
+        NSLayoutConstraint.activateConstraints(
+            listOf(
+                avatarWidth,
+                avatarHeight,
+                monogramLabel.centerXAnchor.constraintEqualToAnchor(avatarView.centerXAnchor),
+                monogramLabel.centerYAnchor.constraintEqualToAnchor(avatarView.centerYAnchor),
+                row.leadingAnchor.constraintEqualToAnchor(view.leadingAnchor, constant = PREVIEW_PADDING),
+                row.trailingAnchor.constraintEqualToAnchor(view.trailingAnchor, constant = -PREVIEW_PADDING),
+                row.topAnchor.constraintEqualToAnchor(view.topAnchor, constant = PREVIEW_PADDING),
+                row.bottomAnchor.constraintEqualToAnchor(view.bottomAnchor, constant = -PREVIEW_PADDING).apply { priority = 999f },
+            ),
+        )
+    }
+
+    fun update(sample: SettingsSample.AvatarRow, palette: NativeSettingsPalette): Boolean {
+        view.backgroundColor = palette.inset
+        avatarView.backgroundColor = palette.avatarFill
+        monogramLabel.textColor = palette.avatarInk
+        titleLabel.font = palette.font(15.0, semibold = true)
+        titleLabel.textColor = palette.text
+        metaLabel.font = palette.font(12.0)
+        metaLabel.textColor = palette.secondaryText
+        val nextSize = sample.avatarSizeDp.toDouble()
+        val nextMetaHidden = sample.meta.isNullOrEmpty()
+        val changed =
+            avatarWidth.constant != nextSize ||
+                titleLabel.text != sample.title ||
+                metaLabel.text != sample.meta ||
+                metaLabel.hidden != nextMetaHidden ||
+                monogramLabel.text != sample.monogram
+        avatarWidth.constant = nextSize
+        avatarHeight.constant = nextSize
+        avatarView.layer.cornerRadius = nextSize / 2.0
+        monogramLabel.text = sample.monogram
+        monogramLabel.font = UIFont.systemFontOfSize(nextSize * 0.45, weight = UIFontWeightSemibold)
+        titleLabel.text = sample.title
+        metaLabel.text = sample.meta
+        metaLabel.hidden = nextMetaHidden
+        return changed
+    }
+}
+
+/**
+ * Live inline-glyph preview card inside a native slider cell: body text beside the dragged glyph
+ * size, followed by a second line so the reader sees how tall glyphs push the next line down.
+ */
+private class NativeInlineGlyphSampleView {
+    val view =
+        UIView(frame = CGRectZero.readValue()).apply {
+            layer.cornerRadius = PREVIEW_CORNER_RADIUS
+            clipsToBounds = true
+            translatesAutoresizingMaskIntoConstraints = false
+        }
+    private val captionLabel = multilineLabel()
+    private val glyphLabel =
+        UILabel().apply {
+            setContentHuggingPriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisHorizontal)
+            setContentCompressionResistancePriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisHorizontal)
+            setContentHuggingPriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisVertical)
+            setContentCompressionResistancePriority(UILayoutPriorityRequired, forAxis = UILayoutConstraintAxisVertical)
+        }
+    private val followLabel = multilineLabel()
+
+    init {
+        val trailingSpacer =
+            UIView(frame = CGRectZero.readValue()).apply {
+                translatesAutoresizingMaskIntoConstraints = false
+                setContentHuggingPriority(50.0f, forAxis = UILayoutConstraintAxisHorizontal)
+                setContentCompressionResistancePriority(50.0f, forAxis = UILayoutConstraintAxisHorizontal)
+            }
+        val inlineRow =
+            stack(listOf(captionLabel, glyphLabel, trailingSpacer), vertical = false, spacing = 6.0).apply {
+                alignment = UIStackViewAlignmentCenter
+            }
+        val column = stack(listOf(inlineRow, followLabel), vertical = true, spacing = 6.0)
+        view.addSubview(column)
+        NSLayoutConstraint.activateConstraints(
+            listOf(
+                column.leadingAnchor.constraintEqualToAnchor(view.leadingAnchor, constant = PREVIEW_PADDING),
+                column.trailingAnchor.constraintEqualToAnchor(view.trailingAnchor, constant = -PREVIEW_PADDING),
+                column.topAnchor.constraintEqualToAnchor(view.topAnchor, constant = PREVIEW_PADDING),
+                column.bottomAnchor.constraintEqualToAnchor(view.bottomAnchor, constant = -PREVIEW_PADDING).apply { priority = 999f },
+            ),
+        )
+    }
+
+    fun update(sample: SettingsSample.InlineGlyph, palette: NativeSettingsPalette): Boolean {
+        view.backgroundColor = palette.inset
+        captionLabel.textColor = palette.text
+        followLabel.textColor = palette.secondaryText
+        val nextGlyphSize = sample.glyphSizeSp.toDouble()
+        val nextBodySize = sample.bodyFontSizeSp.toDouble()
+        val nextFollowHidden = sample.followLine.isEmpty()
+        val changed =
+            glyphLabel.font.pointSize != nextGlyphSize ||
+                glyphLabel.text != sample.glyph ||
+                captionLabel.font.pointSize != nextBodySize ||
+                captionLabel.text != sample.caption ||
+                followLabel.text != sample.followLine ||
+                followLabel.hidden != nextFollowHidden
+        glyphLabel.text = sample.glyph
+        glyphLabel.font = UIFont.systemFontOfSize(nextGlyphSize)
+        val bodyFont = UIFont.systemFontOfSize(nextBodySize)
+        captionLabel.font = bodyFont
+        captionLabel.text = sample.caption
+        followLabel.font = bodyFont
+        followLabel.text = sample.followLine
+        followLabel.hidden = nextFollowHidden
+        return changed
     }
 }
 

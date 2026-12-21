@@ -38,7 +38,7 @@ Nodyssey 欢迎 issue 和 PR。这份文档说清楚两件事：怎么把问题�
 
 ## 环境与构建
 
-需要 **JDK 21** 和 **Android SDK**（compileSdk 37、minSdk 26、targetSdk 36）。一律用仓库里的 Gradle
+需要 **JDK 21** 和 **Android SDK**（compileSdk 37.1、minSdk 26、targetSdk 36）。一律用仓库里的 Gradle
 wrapper。
 
 ```bash

@@ -253,7 +253,7 @@ fun ProfileFieldsScreen(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { finishEditing() }),
                             shape = PlazaFieldDefaults.shape,
-                            colors = PlazaFieldDefaults.colors(inCard = true),
+                            colors = PlazaFieldDefaults.colors(),
                             modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -476,7 +476,7 @@ private fun MarkdownField(
         state = fieldState,
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = minLines),
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier =
         Modifier

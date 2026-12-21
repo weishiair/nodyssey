@@ -122,7 +122,7 @@ internal fun MailAliasDialog(
                         enabled = !state.busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = PlazaFieldDefaults.shape,
-                        colors = PlazaFieldDefaults.colors(inCard = true),
+                        colors = PlazaFieldDefaults.colors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (checked) {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -156,7 +157,10 @@ fun StardustReceiveCard(
         }
     }
 
-    if (confirming) {
+    if (!confirming) return
+
+    // The post's selection manager cannot map a long press across the dialog's separate layout root.
+    DisableSelection {
         SpendConfirmDialog(
             title = stringResource(Res.string.stardust_receive_confirm_title, node.amount),
             details =

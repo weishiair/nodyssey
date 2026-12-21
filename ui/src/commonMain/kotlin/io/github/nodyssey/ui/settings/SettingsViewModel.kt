@@ -25,6 +25,7 @@ import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -194,12 +195,20 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setPostReplyStyle(value) }
     }
 
+    fun setNestedReplyMode(value: NestedReplyMode) {
+        viewModelScope.launch { settings.setNestedReplyMode(value) }
+    }
+
     fun setReplyActionsSpread(value: Boolean) {
         viewModelScope.launch { settings.setReplyActionsSpread(value) }
     }
 
     fun setAccountBadgeStyle(value: AccountBadgeStyle) {
         viewModelScope.launch { settings.setAccountBadgeStyle(value) }
+    }
+
+    fun setHideUserSignatures(value: Boolean) {
+        viewModelScope.launch { settings.setHideUserSignatures(value) }
     }
 
     fun setShowAuthorAccountInfo(value: Boolean) {

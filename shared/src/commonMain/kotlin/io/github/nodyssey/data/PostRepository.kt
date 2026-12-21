@@ -216,6 +216,12 @@ interface PostRepository {
     suspend fun threadReplyCount(postId: Long): Int? = null
 
     /**
+     * Fetches a single thread [page] for in-place quote preview without mutating the cached reading
+     * window in Room. Falls back to a downloaded offline copy when the network is unreachable.
+     */
+    suspend fun peekThreadPage(postId: Long, page: Int): PostDetail? = null
+
+    /**
      * Fetches [page] and makes it the whole of the cached thread. Throws on failure.
      *
      * This is what a first read, a retry and a jump all are: one page, read fresh, with no claim that
@@ -289,7 +295,7 @@ interface PostRepository {
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    )
+    ): ReactionOutcome
 
     /** Today's remaining free 加鸡腿, or null when the site would not say. */
     suspend fun freeChickenLegs(): FreeChickenLegs?
@@ -587,6 +593,12 @@ class OfflineFirstPostRepository(
         return count
     }
 
+    override suspend fun peekThreadPage(postId: Long, page: Int): PostDetail? =
+        runCatchingExceptCancellation { remote.loadDetail(postId, page) }
+            .recoverCatching { thrown ->
+                storedPageFor(postId, page, thrown)?.detail ?: throw thrown
+            }.getOrThrow()
+
     override suspend fun refreshThread(
         postId: Long,
         page: Int,
@@ -814,12 +826,13 @@ class OfflineFirstPostRepository(
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    ) {
+    ): ReactionOutcome {
         val writer = reactions ?: throw SiteException(SiteError.NotWired)
         val outcome = writer.react(postId = postId, commentId = commentId, action = action)
         database.postDetailDao().updateReactions(postId, commentId) { previous ->
             previous.applying(action, outcome)
         }
+        return outcome
     }
 
     override suspend fun freeChickenLegs(): FreeChickenLegs? = reactions?.freeChickenLegs()

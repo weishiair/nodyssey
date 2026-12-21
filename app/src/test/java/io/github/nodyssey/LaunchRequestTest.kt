@@ -68,6 +68,15 @@ class LaunchRequestTest {
     }
 
     @Test
+    fun `a shared title keeps the emoji at the limit intact`() {
+        val title = "x".repeat(199) + "🌙"
+        val subject = "x".repeat(199) + "\r\n🌙y"
+        val share = textShare("https://example.com").putExtra(Intent.EXTRA_SUBJECT, subject)
+
+        assertEquals(title, (requestOf(share) as LaunchRequest.ShareToComposer).title)
+    }
+
+    @Test
     fun `shared text is capped`() {
         val request = requestOf(textShare("x".repeat(50_000))) as LaunchRequest.ShareToComposer
 

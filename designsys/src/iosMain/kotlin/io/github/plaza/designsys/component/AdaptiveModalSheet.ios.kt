@@ -15,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +51,7 @@ import io.github.plaza.designsys.theme.LocalReadableWidthSpec
 import io.github.plaza.designsys.theme.nativeControls
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.awaitCancellation
 import platform.UIKit.UIAdaptivePresentationControllerDelegateProtocol
 import platform.UIKit.UIModalPresentationPageSheet
 import platform.UIKit.UIPresentationController
@@ -153,7 +153,7 @@ actual fun AdaptiveModalSheet(
         }
     }
 
-    DisposableEffect(Unit) {
+    LaunchedEffect(presenter) {
         delegate.onDismiss = {
             if (latestDismissible) latestDismiss()
         }
@@ -225,16 +225,12 @@ actual fun AdaptiveModalSheet(
             ctl.prefersScrollingExpandsWhenScrolledToEdge = true
         }
         sheetController = sheet
-        var top = presenter
-        while (top.presentedViewController != null) {
-            top = top.presentedViewController!!
-        }
-        // presentationController only exists once the presentation starts; the delegate that
-        // reports swipe-down dismissal goes on in the completion, when it is there to take it.
-        top.presentViewController(sheet, animated = true) {
-            sheet.presentationController?.delegate = delegate
-        }
-        onDispose {
+        try {
+            awaitIdlePresenter(presenter).presentViewController(sheet, animated = true) {
+                sheet.presentationController?.delegate = delegate
+            }
+            awaitCancellation()
+        } finally {
             sheetController = null
             delegate.onDismiss = {}
             if (sheet.presentingViewController != null) {

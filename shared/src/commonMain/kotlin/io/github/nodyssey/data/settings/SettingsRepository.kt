@@ -116,7 +116,11 @@ class SettingsRepository(
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
                     ?: PostReplyStyle.CARDS,
+                nestedReplyMode = preferences[KEY_NESTED_REPLY_MODE]
+                    ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
+                    ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
+                hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
                     ?.let { runCatching { AccountBadgeStyle.valueOf(it) }.getOrNull() },
@@ -141,6 +145,9 @@ class SettingsRepository(
                 reportFormat = preferences[KEY_REPORT_FORMAT]
                     ?.let { runCatching { ReportFormat.valueOf(it) }.getOrNull() }
                     ?: ReportFormat.SOURCE,
+                reportTheme = preferences[KEY_REPORT_THEME]
+                    ?.let { name -> ReportTheme.entries.find { it.name == name } }
+                    ?: ReportTheme.FOLLOW_APP,
                 feedSort = preferences[KEY_FEED_SORT]
                     ?.let { runCatching { FeedSort.valueOf(it) }.getOrNull() }
                     ?: FeedSort.LAST_REPLY,
@@ -352,6 +359,8 @@ class SettingsRepository(
 
     suspend fun setReportFormat(format: ReportFormat) = edit { it[KEY_REPORT_FORMAT] = format.name }
 
+    suspend fun setReportTheme(theme: ReportTheme) = edit { it[KEY_REPORT_THEME] = theme.name }
+
     /** 首页排序; see [UserSettings.feedSort] for why it is kept. */
     suspend fun setFeedSort(sort: FeedSort) = edit { it[KEY_FEED_SORT] = sort.name }
 
@@ -468,8 +477,13 @@ class SettingsRepository(
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
 
+    /** 楼中楼显示模式; see [UserSettings.nestedReplyMode]. */
+    suspend fun setNestedReplyMode(mode: NestedReplyMode) = edit { it[KEY_NESTED_REPLY_MODE] = mode.name }
+
     /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
     suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
+
+    suspend fun setHideUserSignatures(enabled: Boolean) = edit { it[KEY_HIDE_USER_SIGNATURES] = enabled }
 
     suspend fun setShowAuthorAccountInfo(enabled: Boolean) = edit { it[KEY_SHOW_AUTHOR_ACCOUNT_INFO] = enabled }
 
@@ -782,7 +796,9 @@ class SettingsRepository(
         private val KEY_SHARED_ELEMENT_TRANSITION = booleanPreferencesKey("shared_element_transition")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
+        private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
+        private val KEY_HIDE_USER_SIGNATURES = booleanPreferencesKey("hide_user_signatures")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
@@ -799,6 +815,7 @@ class SettingsRepository(
         private val KEY_SEARCH_AVATAR_DP = intPreferencesKey("search_avatar_dp")
         private val KEY_IMAGES_WIFI_ONLY = booleanPreferencesKey("images_on_wifi_only")
         private val KEY_REPORT_FORMAT = stringPreferencesKey("report_format")
+        private val KEY_REPORT_THEME = stringPreferencesKey("report_theme")
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history_v3")
         private val KEY_RECENT_BOARDS = stringPreferencesKey("recent_boards")
@@ -1020,12 +1037,18 @@ data class UserSettings(
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
     /**
+     * How replies referencing another floor are grouped in the thread view — see [NestedReplyMode].
+     */
+    val nestedReplyMode: NestedReplyMode = NestedReplyMode.GROUPED,
+    /**
      * 回复操作栏两端铺开 — whether reply floor actions place reactions at the leading edge and
      * reply/more at the trailing edge instead of right-aligning every action like the opening post.
      *
      * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
      */
     val replyActionsSpread: Boolean = false,
+    /** Hide signatures on opening posts and replies without removing them from offline copies. */
+    val hideUserSignatures: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
     val showAuthorAccountInfo: Boolean = true,
     /**
@@ -1077,6 +1100,7 @@ data class UserSettings(
     val imagesOnWifiOnly: Boolean = false,
     /** How a NodeQuality-style benchmark report is drawn in a post; see [ReportFormat]. */
     val reportFormat: ReportFormat = ReportFormat.SOURCE,
+    val reportTheme: ReportTheme = ReportTheme.FOLLOW_APP,
     /**
      * 首页 › 排序 — 新评论 or 新帖子, kept across launches.
      *
@@ -1249,6 +1273,16 @@ enum class ScrollDamping { STANDARD, MODERATE, STRONG }
 enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
 
 /**
+ * How replies quoting an earlier floor are organised in the thread view.
+ *
+ * Stored by name on disk, so constants may be added but never renamed. [GROUPED] embeds replies
+ * under their root floor and hides the duplicate top-level rows in the loaded window; [INLINE]
+ * embeds the same preview pod while keeping every floor in its original linear position; [OFF]
+ * restores the site's flat numbered floor stream.
+ */
+enum class NestedReplyMode { OFF, GROUPED, INLINE }
+
+/**
  * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]
  * leaves a faint tint behind and colours only the rank.
  */
@@ -1319,6 +1353,9 @@ data class SavedTheme(
  * rather than tapping through to the original on every report.
  */
 enum class ReportFormat { ADAPTED, SOURCE }
+
+/** Stored by name in DataStore. Renaming an entry requires migrating the saved preference. */
+enum class ReportTheme { FOLLOW_APP, LIGHT, DARK }
 
 /**
  * The stored field stays a list even though the domain now holds one board.

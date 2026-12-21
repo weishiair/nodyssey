@@ -24,6 +24,7 @@ import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
 import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -75,6 +76,8 @@ import io.github.nodyssey.ui.resources.settings_doh_summary_chain
 import io.github.nodyssey.ui.resources.settings_eink
 import io.github.nodyssey.ui.resources.settings_eink_hint
 import io.github.nodyssey.ui.resources.settings_entry_off
+import io.github.nodyssey.ui.resources.settings_hide_user_signatures
+import io.github.nodyssey.ui.resources.settings_hide_user_signatures_hint
 import io.github.nodyssey.ui.resources.settings_home_page_bar
 import io.github.nodyssey.ui.resources.settings_home_page_bar_hint
 import io.github.nodyssey.ui.resources.settings_language
@@ -84,6 +87,11 @@ import io.github.nodyssey.ui.resources.settings_language_system
 import io.github.nodyssey.ui.resources.settings_language_zh_hans
 import io.github.nodyssey.ui.resources.settings_language_zh_hant
 import io.github.nodyssey.ui.resources.settings_licenses
+import io.github.nodyssey.ui.resources.settings_nested_replies
+import io.github.nodyssey.ui.resources.settings_nested_replies_grouped
+import io.github.nodyssey.ui.resources.settings_nested_replies_hint
+import io.github.nodyssey.ui.resources.settings_nested_replies_inline
+import io.github.nodyssey.ui.resources.settings_nested_replies_off
 import io.github.nodyssey.ui.resources.settings_network
 import io.github.nodyssey.ui.resources.settings_network_check_entry
 import io.github.nodyssey.ui.resources.settings_notify_summary_every
@@ -124,6 +132,7 @@ import io.github.nodyssey.ui.resources.settings_scroll_damping_standard
 import io.github.nodyssey.ui.resources.settings_scroll_damping_strong
 import io.github.nodyssey.ui.resources.settings_search_avatar
 import io.github.nodyssey.ui.resources.settings_search_avatar_hint
+import io.github.nodyssey.ui.resources.settings_search_avatar_preview
 import io.github.nodyssey.ui.resources.settings_search_avatar_size
 import io.github.nodyssey.ui.resources.settings_search_history_limit
 import io.github.nodyssey.ui.resources.settings_search_history_limit_count
@@ -139,6 +148,8 @@ import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts_hint
+import io.github.nodyssey.ui.resources.settings_sticker_preview_caption
+import io.github.nodyssey.ui.resources.settings_sticker_preview_follow
 import io.github.nodyssey.ui.resources.settings_sticker_size
 import io.github.nodyssey.ui.resources.settings_sticker_uniform
 import io.github.nodyssey.ui.resources.settings_sticker_uniform_hint
@@ -211,7 +222,9 @@ fun SettingsRoute(
         onSharedElementTransitionChange = viewModel::setSharedElementTransition,
         onPredictiveBackChange = viewModel::setPredictiveBack,
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
+        onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
+        onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
         onSearchHistoryLimitChange = viewModel::setSearchHistoryLimit,
@@ -290,7 +303,9 @@ fun SettingsScreen(
     onSharedElementTransitionChange: (Boolean) -> Unit = {},
     onPredictiveBackChange: (Boolean) -> Unit = {},
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
+    onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
+    onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
     onSearchHistoryLimitChange: (Int) -> Unit = {},
@@ -364,6 +379,7 @@ fun SettingsScreen(
                 onSelect = onReadMarkStyleChange,
                 presentation = SettingsChoicePresentation.Menu,
                 description = stringResource(Res.string.settings_read_mark_hint),
+                stackValue = true,
                 icon = PlazaIcons.DoneAll,
             ),
         )
@@ -432,6 +448,12 @@ fun SettingsScreen(
                     steps = SEARCH_AVATAR_SIZE_STEPS,
                     onValueChange = { searchAvatarSize = it },
                     onValueChangeFinished = { onSearchAvatarSizeChange(searchAvatarSize.roundToInt()) },
+                    sample = SettingsSample.AvatarRow(
+                        title = stringResource(Res.string.settings_search_avatar_preview),
+                        meta = "nodyssey",
+                        avatarSizeDp = searchAvatarSize,
+                        monogram = "N",
+                    ),
                     testTag = SEARCH_AVATAR_SLIDER_TAG,
                 ).withPreview { SearchAvatarPreview(searchAvatarSize.roundToInt()) },
             )
@@ -450,11 +472,12 @@ fun SettingsScreen(
                 steps = BODY_FONT_SIZE_STEPS,
                 onValueChange = { bodyFontSize = it },
                 onValueChangeFinished = { onFontScaleChange(bodySizeToFontScale(bodyFontSize)) },
-                sample = SettingsSample(stringResource(Res.string.settings_text_preview), bodyFontSize),
+                sample = SettingsSample.Text(stringResource(Res.string.settings_text_preview), bodyFontSize),
                 testTag = BODY_FONT_SIZE_SLIDER_TAG,
             ),
         )
         add(postReplyStyleChoice(settings.postReplyStyle, onPostReplyStyleChange))
+        add(nestedReplyModeChoice(settings.nestedReplyMode, onNestedReplyModeChange))
         add(
             SettingsItem.Toggle(
                 key = "reply-actions-spread",
@@ -463,6 +486,16 @@ fun SettingsScreen(
                 icon = PlazaIcons.SwapHoriz,
                 checked = settings.replyActionsSpread,
                 onCheckedChange = onReplyActionsSpreadChange,
+            ),
+        )
+        add(
+            SettingsItem.Toggle(
+                key = "hide-user-signatures",
+                title = stringResource(Res.string.settings_hide_user_signatures),
+                description = stringResource(Res.string.settings_hide_user_signatures_hint),
+                icon = PlazaIcons.VisibilityOff,
+                checked = settings.hideUserSignatures,
+                onCheckedChange = onHideUserSignaturesChange,
             ),
         )
         add(
@@ -507,6 +540,12 @@ fun SettingsScreen(
                     steps = STICKER_SIZE_STEPS,
                     onValueChange = { stickerSize = it },
                     onValueChangeFinished = { onStickerSizeChange(stickerSize.roundToInt()) },
+                    sample = SettingsSample.InlineGlyph(
+                        caption = stringResource(Res.string.settings_sticker_preview_caption),
+                        followLine = stringResource(Res.string.settings_sticker_preview_follow),
+                        glyphSizeSp = stickerSize,
+                        bodyFontSizeSp = bodyFontSize,
+                    ),
                     testTag = STICKER_SIZE_SLIDER_TAG,
                 ).withPreview { StickerSizePreview(stickerSize.roundToInt()) },
             )
@@ -987,6 +1026,22 @@ private fun postReplyStyleChoice(selected: PostReplyStyle, onSelect: (PostReplyS
         onSelect = onSelect,
         presentation = SettingsChoicePresentation.Segmented,
         description = stringResource(Res.string.settings_post_reply_style_hint),
+    )
+
+@Composable
+private fun nestedReplyModeChoice(selected: NestedReplyMode, onSelect: (NestedReplyMode) -> Unit): SettingsItem.Choice =
+    settingsChoice(
+        key = "nested-reply-mode",
+        title = stringResource(Res.string.settings_nested_replies),
+        choices = listOf(
+            NestedReplyMode.OFF to stringResource(Res.string.settings_nested_replies_off),
+            NestedReplyMode.GROUPED to stringResource(Res.string.settings_nested_replies_grouped),
+            NestedReplyMode.INLINE to stringResource(Res.string.settings_nested_replies_inline),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+        presentation = SettingsChoicePresentation.Segmented,
+        description = stringResource(Res.string.settings_nested_replies_hint),
     )
 
 private val STICKER_SIZE_RANGE =

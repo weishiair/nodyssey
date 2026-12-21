@@ -16,6 +16,8 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,13 +35,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.MediumButtonStyle
-import io.github.nodyssey.ui.common.SelectableMenuItem
 import io.github.plaza.designsys.component.GroupCard
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
+import io.github.plaza.designsys.component.SelectableMenuItem
 import io.github.plaza.designsys.component.groupedRowTitleStyle
 import io.github.plaza.designsys.theme.Spacing
 
@@ -208,7 +210,7 @@ internal fun SettingsTextField(
         visualTransformation = visualTransformation,
         supportingText = supportingText?.let { { Text(it) } },
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
     )
 }
 
@@ -241,19 +243,7 @@ internal fun SettingsTestSaveButtons(
     }
 }
 
-/**
- * The slider every size control in the settings uses: Material's [Slider] with its default track.
- *
- * It used to hand [Slider] a `track` of its own — 16dp, with neither the stop indicator nor the
- * ticks, since at nine or thirteen stops the dots crowd the track into a dotted line and say nothing
- * the number beside the title does not. No overload can do that on both sides today: androidx
- * material3 1.5.0-alpha28 removed the value-based `Slider(value, …, track)` outright — no hidden
- * copy left for binary compatibility — while Compose Multiplatform's material3 1.13.0-alpha01 is
- * alpha27 underneath and lacks the `Slider(state, onValueChange, …, track)` that replaced it. This
- * module compiles against the second and `:app` ships the first, so a `track` here was a
- * `NoSuchMethodError` on Android. Put the custom track back through the state-based overload once
- * `composeMultiplatformMaterial3` is at least alpha28 underneath.
- */
+/** The number next to the title shows the size, so the track needs no tick marks. */
 @Composable
 internal fun SettingsSlider(
     value: Float,
@@ -263,12 +253,13 @@ internal fun SettingsSlider(
     steps: Int,
     modifier: Modifier = Modifier,
 ) {
+    val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    state.value = value
     Slider(
-        value = value,
+        state = state,
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
-        valueRange = valueRange,
-        steps = steps,
         modifier = modifier,
+        track = { SliderDefaults.Track(sliderState = it, drawStopIndicator = null, drawTick = { _, _ -> }) },
     )
 }

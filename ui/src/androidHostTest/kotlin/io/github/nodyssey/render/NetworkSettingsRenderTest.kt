@@ -4,6 +4,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import io.github.nodyssey.data.dns.DnsResolution
+import io.github.nodyssey.data.dns.DnsSource
+import io.github.nodyssey.data.dns.DohProvider
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.nodyssey.data.dns.SmartRouteRegion
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.ui.settings.DohSettingsScreen
 import io.github.nodyssey.ui.settings.DohSettingsUiState
@@ -63,11 +67,19 @@ class NetworkSettingsRenderTest {
                     state =
                     DohSettingsUiState(
                         enabled = true,
+                        testedAtMillis = 1_797_316_328_000,
                         resolution =
                         DnsResolution(
                             host = "www.nodeseek.com",
                             addresses = listOf("104.21.32.1", "172.67.140.1"),
-                            elapsedMillis = 86,
+                            elapsedMillis = 213,
+                            source = DnsSource.DOH,
+                            ech = EchStatus.ACCEPTED,
+                            provider = DohProvider.WEISHIAIR,
+                            route = SmartRouteRegion.JAPAN,
+                            echConfig = true,
+                            httpCode = 200,
+                            dnsMillis = 86,
                         ),
                     ),
                     snackbarHostState = SnackbarHostState(),
@@ -99,12 +111,14 @@ class NetworkSettingsRenderTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h1740dp")
     fun `encrypted DNS in light`() {
         doh(darkTheme = false)
         composeRule.onRoot().captureRender("doh-light")
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h1740dp")
     fun `encrypted DNS in dark`() {
         doh(darkTheme = true)
         composeRule.onRoot().captureRender("doh-dark")

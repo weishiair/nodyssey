@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -48,6 +49,7 @@ import io.github.nodyssey.ui.resources.mail_tag_no_filter
 import io.github.nodyssey.ui.resources.mail_tag_remove
 import io.github.nodyssey.ui.resources.mail_tags
 import io.github.plaza.designsys.component.GlassMenuAction
+import io.github.plaza.designsys.component.GlassMenuItems
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
@@ -277,7 +279,7 @@ private fun MailCreateTagSheet(
                     singleLine = true,
                     enabled = !state.creatingTag,
                     shape = PlazaFieldDefaults.shape,
-                    colors = PlazaFieldDefaults.colors(inCard = true),
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 state.tagsError?.let {
@@ -305,26 +307,7 @@ internal fun mailTagBatchNativeMenu(
     state: MailInboxUiState,
     controls: MailTagControls,
 ): List<GlassMenuAction> {
-    val selected = state.messages.filter { it.id in state.selectedIds }
-    val actions = mutableListOf<GlassMenuAction>()
-    state.tags.forEach { tag ->
-        val someTagged = selected.any { mail -> mail.tags.orEmpty().any { it.id == tag.id } }
-        if (selected.any { mail -> mail.tags.orEmpty().none { it.id == tag.id } }) {
-            actions += GlassMenuAction(
-                label = stringResource(Res.string.mail_tag_add, tag.name),
-                symbol = "plus.circle",
-                onClick = { controls.setSelected(tag.id, true) },
-            )
-        }
-        if (someTagged) {
-            actions += GlassMenuAction(
-                label = stringResource(Res.string.mail_tag_remove, tag.name),
-                symbol = "minus.circle",
-                destructive = true,
-                onClick = { controls.setSelected(tag.id, false) },
-            )
-        }
-    }
+    val actions = mailTagBatchEntries(state, controls).toMutableList()
     if (actions.isEmpty()) {
         val status = when {
             state.loadingTags -> stringResource(Res.string.mail_loading)
@@ -340,10 +323,40 @@ internal fun mailTagBatchNativeMenu(
     return actions
 }
 
+/** 添加 and 移除 for each tag the selection can gain or lose, without the empty-menu status line. */
+@Composable
+private fun mailTagBatchEntries(
+    state: MailInboxUiState,
+    controls: MailTagControls,
+): List<GlassMenuAction> {
+    val selected = state.messages.filter { it.id in state.selectedIds }
+    val actions = mutableListOf<GlassMenuAction>()
+    state.tags.forEach { tag ->
+        val someTagged = selected.any { mail -> mail.tags.orEmpty().any { it.id == tag.id } }
+        if (selected.any { mail -> mail.tags.orEmpty().none { it.id == tag.id } }) {
+            actions += GlassMenuAction(
+                label = stringResource(Res.string.mail_tag_add, tag.name),
+                symbol = "plus.circle",
+                icon = Icons.Default.Add,
+                onClick = { controls.setSelected(tag.id, true) },
+            )
+        }
+        if (someTagged) {
+            actions += GlassMenuAction(
+                label = stringResource(Res.string.mail_tag_remove, tag.name),
+                symbol = "minus.circle",
+                icon = Icons.Default.Close,
+                destructive = true,
+                onClick = { controls.setSelected(tag.id, false) },
+            )
+        }
+    }
+    return actions
+}
+
 @Composable
 internal fun MailTagBatchActions(state: MailInboxUiState, controls: MailTagControls, enabled: Boolean) {
     var expanded by remember { mutableStateOf(false) }
-    val selected = state.messages.filter { it.id in state.selectedIds }
     Box {
         TextButton(
             enabled = enabled,
@@ -358,27 +371,7 @@ internal fun MailTagBatchActions(state: MailInboxUiState, controls: MailTagContr
             Text(stringResource(Res.string.mail_tags), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            state.tags.forEach { tag ->
-                val someTagged = selected.any { mail -> mail.tags.orEmpty().any { it.id == tag.id } }
-                if (selected.any { mail -> mail.tags.orEmpty().none { it.id == tag.id } }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.mail_tag_add, tag.name)) },
-                        onClick = {
-                            expanded = false
-                            controls.setSelected(tag.id, true)
-                        },
-                    )
-                }
-                if (someTagged) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.mail_tag_remove, tag.name)) },
-                        onClick = {
-                            expanded = false
-                            controls.setSelected(tag.id, false)
-                        },
-                    )
-                }
-            }
+            GlassMenuItems(mailTagBatchEntries(state, controls), onDismissRequest = { expanded = false })
             if (state.loadingTags) TagMenuStatus(stringResource(Res.string.mail_loading))
             val error = state.tagsError
             if (error != null) {

@@ -74,6 +74,7 @@ import io.github.plaza.designsys.settings.SettingsItem
 import io.github.plaza.designsys.settings.SettingsKeyboard
 import io.github.plaza.designsys.settings.SettingsPage
 import io.github.plaza.designsys.settings.SettingsRowPosition
+import io.github.plaza.designsys.settings.SettingsSample
 import io.github.plaza.designsys.settings.SettingsSection
 import io.github.plaza.designsys.settings.SettingsSectionStyle
 import io.github.plaza.designsys.settings.nativeItem
@@ -339,18 +340,22 @@ private fun ItemRow(
                     steps = item.steps,
                     modifier = Modifier.tagged(item.testTag),
                 )
-                item.sample?.let { sample ->
-                    // At the size being chosen and at the post body's own line height for that size,
-                    // so the sample answers "how will a post read" while the thumb is still moving.
-                    Text(
-                        sample.text,
-                        style =
-                        PostBody.copy(
-                            fontSize = sample.fontSizeSp.sp,
-                            lineHeight = (sample.fontSizeSp * PostBody.lineHeight.value / PostBody.fontSize.value).sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                when (val sample = item.sample) {
+                    is SettingsSample.Text -> {
+                        // At the size being chosen and at the post body's own line height for that size,
+                        // so the sample answers "how will a post read" while the thumb is still moving.
+                        Text(
+                            sample.text,
+                            style =
+                            PostBody.copy(
+                                fontSize = sample.fontSizeSp.sp,
+                                lineHeight = (sample.fontSizeSp * PostBody.lineHeight.value / PostBody.fontSize.value).sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    is SettingsSample.AvatarRow, is SettingsSample.InlineGlyph, null -> Unit
                 }
             }
 

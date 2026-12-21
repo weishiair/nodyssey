@@ -17,8 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -40,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_retry
@@ -48,6 +47,8 @@ import io.github.nodyssey.ui.resources.my_content_end
 import io.github.nodyssey.ui.resources.my_content_sort_newest
 import io.github.nodyssey.ui.resources.my_content_sort_oldest
 import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
@@ -171,16 +172,24 @@ private fun <T : Any> MyContentFilters(
             val all = stringResource(Res.string.my_content_all_boards)
             MenuChip(
                 label = state.board ?: all,
-                options = listOf(all) + state.boards,
-                onSelected = { index ->
-                    onBoardSelected(if (index == 0) null else state.boards[index - 1])
+                actions = (listOf(null) + state.boards).map { board ->
+                    GlassMenuAction(
+                        label = board ?: all,
+                        onClick = { onBoardSelected(board) },
+                        selected = board == state.board,
+                    )
                 },
             )
         }
         MenuChip(
             label = stringResource(state.sort.labelRes()),
-            options = MyContentSort.entries.map { stringResource(it.labelRes()) },
-            onSelected = { index -> onSortSelected(MyContentSort.entries[index]) },
+            actions = MyContentSort.entries.map { sort ->
+                GlassMenuAction(
+                    label = stringResource(sort.labelRes()),
+                    onClick = { onSortSelected(sort) },
+                    selected = sort == state.sort,
+                )
+            },
         )
         Box(Modifier.weight(1f))
         // The site's own total, not what has been loaded: this line answers "how many do I have",
@@ -205,8 +214,7 @@ private fun MyContentSort.labelRes(): StringResource =
 @Composable
 private fun MenuChip(
     label: String,
-    options: List<String>,
-    onSelected: (Int) -> Unit,
+    actions: List<GlassMenuAction>,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -225,17 +233,7 @@ private fun MenuChip(
                 )
             },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEachIndexed { index, option ->
-                DropdownMenuItem(
-                    text = { Text(option) },
-                    onClick = {
-                        expanded = false
-                        onSelected(index)
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = actions)
     }
 }
 
@@ -347,7 +345,7 @@ internal fun MyCommentRow(
         Text(text = excerpt, style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             floor?.let { MetaText(it) }
-            createdAtText?.let { MetaText(it) }
+            createdAtText?.let { MetaText(siteTimeLabel(it)) }
         }
     }
 }

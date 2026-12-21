@@ -94,6 +94,7 @@ import io.github.nodyssey.ui.settings.UpdateReminderDialog
 import io.github.nodyssey.ui.settings.UpdateReminderViewModel
 import io.github.nodyssey.ui.settings.rememberAppLinkHandlingEnabled
 import io.github.nodyssey.ui.settings.rememberAppLinkSettingsLauncher
+import io.github.nodyssey.ui.sticker.LocalStickerNavigation
 import io.github.plaza.core.runCatchingExceptCancellation
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.theme.LocalOneHandMode
@@ -397,6 +398,8 @@ private class NativeShell(
             pendingAttendance = pendingAttendance,
         )
 
+    private val stickerNavigation = stacks.mapValues { (_, stack) -> stack.stickerNavigation() }
+
     private val providers: Map<TopLevelDestination, (NavKey) -> NavEntry<NavKey>> =
         TopLevelDestination.entries.associateWith { destinationProvider(stacks.getValue(it), dependencies) }
 
@@ -588,6 +591,7 @@ private class NativeShell(
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
                                 // 测评对比 from any report card's 对比 (n), onto this page's tab.
                                 LocalOpenReportCompare provides { stack.add(ReportCompareKey) },
+                                LocalStickerNavigation provides stickerNavigation.getValue(destination),
                                 // Read during TabScaffold layout so narrow-gutter interpolation only runs mid-squeeze.
                                 LocalIosPadSqueezing provides { !state.squeezeWidthPt.isNaN() },
                                 // Bottom floating chrome reported by this page so the clipboard notice clears it.

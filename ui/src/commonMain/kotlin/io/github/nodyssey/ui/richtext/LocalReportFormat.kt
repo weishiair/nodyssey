@@ -1,7 +1,9 @@
 package io.github.nodyssey.ui.richtext
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ReportTheme
 import io.github.plaza.designsys.richtext.RichContent
 
 /**
@@ -18,3 +20,7 @@ import io.github.plaza.designsys.richtext.RichContent
  * `NodysseyChrome`, beside the one that makes 站外链接 apply everywhere at once.
  */
 val LocalReportFormat = staticCompositionLocalOf { ReportFormat.SOURCE }
+
+internal data class ReportThemePreference(val mode: ReportTheme, val onSelect: (ReportTheme) -> Unit)
+
+internal val LocalReportTheme = compositionLocalOf { ReportThemePreference(ReportTheme.FOLLOW_APP) {} }

@@ -901,6 +901,7 @@ private fun PostResults(
         },
     ) {
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             state = listState,
             // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
             overscrollEffect = null,
@@ -987,8 +988,10 @@ private fun ColumnScope.SearchHistory(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClearHistory) {
-                    Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                if (searches.isNotEmpty()) {
+                    TextButton(onClick = onClearHistory) {
+                        Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

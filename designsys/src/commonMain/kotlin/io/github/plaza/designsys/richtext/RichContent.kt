@@ -3,6 +3,7 @@ package io.github.plaza.designsys.richtext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onVisibilityChanged
@@ -82,6 +84,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -383,6 +386,7 @@ private fun RichBlock(
     voteContent: @Composable (Long) -> Unit,
     codeBlockContent: @Composable (RichNode.CodeBlock) -> Unit,
     stardustContent: @Composable (RichNode.StardustReceive) -> Unit,
+    quoteDepth: Int = 0,
 ) {
     when (node) {
         is RichNode.VotePlaceholder -> voteContent(node.voteId)
@@ -434,10 +438,50 @@ private fun RichBlock(
         is RichNode.Quote -> {
             val source = node.children.filterIsInstance<RichNode.Paragraph>()
                 .firstOrNull()?.inlines?.firstOrNull() as? InlineNode.QuoteRef
+            val eink = LocalEinkMode.current
+            val layers = LocalPlazaLayers.current
+            val scheme = MaterialTheme.colorScheme
+            val nested = quoteDepth > 0
+            val shape = RoundedCornerShape(if (nested) 8.dp else 10.dp)
+            val background =
+                when {
+                    eink -> layers.card
+                    nested -> lerp(layers.inset, scheme.surfaceContainerHighest, 0.55f)
+                    else -> layers.inset
+                }
+            val railColor =
+                when {
+                    eink -> scheme.onSurface
+                    nested -> scheme.primary.copy(alpha = 0.34f)
+                    else -> scheme.primary.copy(alpha = 0.45f)
+                }
+            val railWidth = if (nested) 2.dp else 2.5.dp
             Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(LocalPlazaLayers.current.inset).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(background)
+                    .then(
+                        if (eink) {
+                            Modifier.border(1.dp, scheme.outlineVariant, shape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        val widthPx = railWidth.toPx()
+                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - widthPx else 0f
+                        drawRect(color = railColor, topLeft = Offset(left, 0f), size = Size(widthPx, size.height))
+                    }
+                    .padding(
+                        start = if (nested) 11.dp else 13.dp,
+                        end = if (nested) 10.dp else 12.dp,
+                        top = if (nested) 8.dp else 10.dp,
+                        bottom = if (nested) 8.dp else 10.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (nested) 4.dp else 6.dp),
             ) {
                 if (source != null) {
                     Row(
@@ -447,10 +491,10 @@ private fun RichBlock(
                         Text(
                             stringResource(Res.string.richtext_quote_source, source.name, source.floor.removePrefix("#")),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        PlazaIcon(PlazaIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        PlazaIcon(PlazaIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = scheme.onSurfaceVariant)
                     }
                 }
                 node.children.forEach { child ->
@@ -470,11 +514,12 @@ private fun RichBlock(
                         textStyle =
                         textStyle.copy(
                             fontSize = textStyle.fontSize * 0.94f,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                         ),
                         voteContent = voteContent,
                         codeBlockContent = codeBlockContent,
                         stardustContent = stardustContent,
+                        quoteDepth = quoteDepth + 1,
                     )
                 }
             }

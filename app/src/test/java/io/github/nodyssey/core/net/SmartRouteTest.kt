@@ -2,8 +2,15 @@ package io.github.nodyssey.core.net
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.nodyssey.data.dns.ConnectionFailure
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.DohProvider
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.nodyssey.data.dns.OkHttpDnsResolutionTester
+import io.github.nodyssey.data.dns.SmartRouteRegion
+import io.github.plaza.core.AppClock
+import io.github.plaza.core.AppDispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -13,8 +20,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.Address
+import okhttp3.Call
 import okhttp3.Connection
 import okhttp3.Dns
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -30,7 +39,6 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.UnknownHostException
 
 @RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -96,7 +104,13 @@ class SmartRouteTest {
             delay(10)
             listOf(second, metadata)
         }
-        assertEquals(listOf(second, metadata), dns.newCall(request).awaitRecords())
+        lateinit var path: AppDns.Path
+        assertEquals(listOf(second, metadata), dns.newCall(request) { path = it }.awaitRecords())
+        assertEquals(SmartRouteRegion.JAPAN, path.route)
+        assertFalse(path.cached)
+        dns.newCall(request) { path = it }.awaitRecords()
+        assertEquals(SmartRouteRegion.JAPAN, path.route)
+        assertTrue(path.cached)
         assertEquals(listOf(first), dns.newCall(Dns.Request(host, 8443)).awaitRecords())
         assertEquals(listOf(first), dns.newCall(Dns.Request("other.example")).awaitRecords())
         config.value = config.value.copy(smartRoute = false)
@@ -108,7 +122,38 @@ class SmartRouteTest {
     fun `strict DNS rejects combining IP and ECH from different providers`() = runTest {
         val (dns, _) = dns { url -> if (url == DohProvider.WEISHIAIR.url) listOf(first) else listOf(metadata) }
         val error = runCatching { dns.newCall(request).awaitRecords() }.exceptionOrNull()
-        assertTrue(error is UnknownHostException)
+        assertTrue(error is SmartRoute.MissingEchConfig)
+    }
+
+    @Test
+    fun `connection probe preserves the forum listener and distinguishes missing ECH from no DNS reply`() = runTest {
+        var hasAddress = true
+        val (dns, route) = dns {
+            if (!hasAddress) throw IOException("resolver unavailable")
+            listOf(Dns.Record.IpAddress(host, InetAddress.getLoopbackAddress()))
+        }
+        val failures = mutableListOf<String>()
+        val observer = object : EventListener() {
+            override fun callFailed(call: Call, ioe: IOException) {
+                failures += call.request().url.encodedPath
+            }
+        }
+        val forum = client.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .eventListenerFactory { route.create(it) + observer }
+            .build()
+        val tester = OkHttpDnsResolutionTester({ dns }, { forum }, "https://$host", AppDispatchers(), AppClock.System)
+        val missing = tester.resolve().getOrThrow()
+        assertEquals(DnsSource.DOH, missing.source)
+        assertEquals(ConnectionFailure.ECH_CONFIG, missing.failure)
+        assertEquals(false, missing.echConfig)
+        assertEquals(EchStatus.NOT_ESTABLISHED, missing.ech)
+
+        hasAddress = false
+        val failed = tester.resolve().getOrThrow()
+        assertEquals(ConnectionFailure.DNS, failed.failure)
+        assertEquals(null, failed.echConfig)
+        assertEquals(listOf("/cdn-cgi/trace", "/cdn-cgi/trace"), failures)
     }
 
     @Test

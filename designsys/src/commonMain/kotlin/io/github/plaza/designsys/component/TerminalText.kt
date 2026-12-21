@@ -30,11 +30,11 @@ val TerminalInk = Color(0xFFE6E6E6)
 
 /** The ground the current theme's terminal should sit on. */
 @Composable
-fun terminalGround(): Color = if (terminalIsDark()) TerminalGround else LightGround
+fun terminalGround(dark: Boolean = terminalIsDark()): Color = if (dark) TerminalGround else LightGround
 
 /** The default ink for the current theme's terminal. */
 @Composable
-fun terminalInk(): Color = if (terminalIsDark()) TerminalInk else LightInk
+fun terminalInk(dark: Boolean = terminalIsDark()): Color = if (dark) TerminalInk else LightInk
 
 @Composable
 private fun terminalIsDark(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -46,7 +46,7 @@ private fun terminalIsDark(): Boolean = MaterialTheme.colorScheme.surface.lumina
  * colour — is a different job, and belongs to the app that knows what the report says. This is the
  * other one: the output as posted, drawn with a terminal palette.
  *
- * The palette follows the theme: a dark ground in a dark theme, and a paper ground in a light one.
+ * By default the palette follows the theme: a dark ground in a dark theme, and a paper ground in a light one.
  * An ANSI stream has no way to say "and my background is light", so the light theme gets its own
  * darker foreground colours and tinted fills rather than the same escapes on a white surface, where
  * white-on-green verdict chips would disappear.
@@ -55,8 +55,9 @@ private fun terminalIsDark(): Boolean = MaterialTheme.colorScheme.surface.lumina
 fun rememberTerminalText(
     text: String,
     spans: List<AnsiSpan>,
+    dark: Boolean = terminalIsDark(),
 ): AnnotatedString {
-    val palette = if (terminalIsDark()) DarkTerminalPalette else LightTerminalPalette
+    val palette = if (dark) DarkTerminalPalette else LightTerminalPalette
     return remember(text, spans, palette) {
         if (spans.isEmpty()) {
             AnnotatedString(text)

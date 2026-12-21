@@ -42,7 +42,7 @@ internal class ProbeTraceRecorder(
                     original.enqueue(object : Dns.Callback {
                         override fun onRecords(call: Dns.Call, last: Boolean, records: List<Dns.Record>) {
                             allRecords += records
-                            recordAnswers(request.hostname, allRecords)
+                            recordAnswers(request, allRecords)
                             callback.onRecords(observed, last, records)
                         }
 
@@ -57,9 +57,9 @@ internal class ProbeTraceRecorder(
     }
 
     @Synchronized
-    private fun recordAnswers(hostname: String, records: List<Dns.Record>) {
+    private fun recordAnswers(request: Dns.Request, records: List<Dns.Record>) {
         val metadata = records.filterIsInstance<Dns.Record.ServiceMetadata>()
-        val ech = metadata.lastOrNull { it.hostname == hostname }?.echConfigList
+        val ech = metadata.lastOrNull { it.hostname == hostname && it.port == request.port }?.echConfigList
         answers[hostname] = ProbeDnsAnswer(
             hostname = hostname,
             addresses = records.filterIsInstance<Dns.Record.IpAddress>()

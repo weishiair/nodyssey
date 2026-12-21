@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,18 +47,25 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.nodyssey.data.settings.ReportTheme
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_copy
 import io.github.nodyssey.ui.resources.post_code_copied
 import io.github.nodyssey.ui.resources.report_open_fullscreen
+import io.github.nodyssey.ui.resources.report_theme
+import io.github.nodyssey.ui.resources.report_theme_follow_app
 import io.github.nodyssey.ui.resources.report_zoom_actual_size
 import io.github.nodyssey.ui.resources.report_zoom_fit
 import io.github.nodyssey.ui.resources.report_zoom_hint
 import io.github.nodyssey.ui.resources.report_zoom_in
 import io.github.nodyssey.ui.resources.report_zoom_out
 import io.github.nodyssey.ui.resources.report_zoom_percent
+import io.github.nodyssey.ui.resources.settings_theme_dark
+import io.github.nodyssey.ui.resources.settings_theme_light
 import io.github.plaza.core.ansi.AnsiSpan
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.rememberClipboardCopy
@@ -65,9 +73,21 @@ import io.github.plaza.designsys.component.rememberTerminalText
 import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
+import io.github.plaza.designsys.theme.LocalEinkMode
+import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.Spacing
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
+
+@Composable
+private fun reportIsDark(): Boolean {
+    if (LocalEinkMode.current) return false
+    return when (LocalReportTheme.current.mode) {
+        ReportTheme.FOLLOW_APP -> LocalPlazaDarkTheme.current
+        ReportTheme.LIGHT -> false
+        ReportTheme.DARK -> true
+    }
+}
 
 /** The posted terminal output, with a fixed toolbar while the report scrolls and zooms. */
 @Composable
@@ -78,6 +98,7 @@ fun ReportSourceDialog(
     onDismiss: () -> Unit,
     target: String? = null,
 ) {
+    val dark = reportIsDark()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -85,17 +106,22 @@ fun ReportSourceDialog(
         // A dialog is a separate layout root. Its text must not join the post's selection manager:
         // a long press during a pinch would otherwise map coordinates across different hierarchies.
         DisableSelection {
-            Surface(color = terminalGround(), contentColor = terminalInk()) {
-                Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            // System bar icons follow the host, so only paint the report inside the insets.
+            Surface(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).systemBarsPadding(),
+                color = terminalGround(dark),
+                contentColor = terminalInk(dark),
+            ) {
+                Column {
                     TerminalHeader(title, target, source, onDismiss = onDismiss)
                     TerminalDivider()
                     Text(
                         text = stringResource(Res.string.report_zoom_hint),
                         style = MaterialTheme.typography.labelSmall,
-                        color = terminalInk().copy(alpha = 0.65f),
+                        color = LocalContentColor.current.copy(alpha = 0.65f),
                         modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
                     )
-                    TerminalBody(source, spans, fullscreen = true, modifier = Modifier.weight(1f))
+                    TerminalBody(source, spans, dark = dark, fullscreen = true, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -112,19 +138,20 @@ fun ReportSourceBlock(
     modifier: Modifier = Modifier,
     target: String? = null,
 ) {
+    val dark = reportIsDark()
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = terminalGround(),
-        contentColor = terminalInk(),
-        border = BorderStroke(1.dp, terminalInk().copy(alpha = 0.12f)),
+        color = terminalGround(dark),
+        contentColor = terminalInk(dark),
+        border = BorderStroke(1.dp, terminalInk(dark).copy(alpha = 0.12f)),
     ) {
         // Selection competes with pinching; the header's copy action always copies the whole source.
         DisableSelection {
             Column {
                 TerminalHeader(title, target, source, onExpand = onExpand)
                 TerminalDivider()
-                TerminalBody(source, spans, fullscreen = false)
+                TerminalBody(source, spans, dark = dark, fullscreen = false)
             }
         }
     }
@@ -143,7 +170,7 @@ private fun TerminalHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(terminalInk().copy(alpha = 0.04f))
+            .background(LocalContentColor.current.copy(alpha = 0.04f))
             .padding(start = Spacing.md, end = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -158,12 +185,13 @@ private fun TerminalHeader(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = terminalInk().copy(alpha = 0.7f),
+                    color = LocalContentColor.current.copy(alpha = 0.7f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+        if (!LocalEinkMode.current) ReportThemeMenu()
         IconButton(onClick = { copy("report", source, confirmation) }) {
             PlazaIcon(PlazaIcons.ContentCopy, stringResource(Res.string.action_copy), Modifier.size(18.dp))
         }
@@ -181,13 +209,42 @@ private fun TerminalHeader(
 }
 
 @Composable
+private fun ReportThemeMenu() {
+    val preference = LocalReportTheme.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            PlazaIcon(PlazaIcons.Contrast, stringResource(Res.string.report_theme), Modifier.size(20.dp))
+        }
+        GlassDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            actions = ReportTheme.entries.map { mode ->
+                val label = when (mode) {
+                    ReportTheme.FOLLOW_APP -> Res.string.report_theme_follow_app
+                    ReportTheme.LIGHT -> Res.string.settings_theme_light
+                    ReportTheme.DARK -> Res.string.settings_theme_dark
+                }
+                val selected = preference.mode == mode
+                GlassMenuAction(
+                    label = stringResource(label),
+                    selected = selected,
+                    onClick = { if (!selected) preference.onSelect(mode) },
+                )
+            },
+        )
+    }
+}
+
+@Composable
 private fun TerminalBody(
     source: String,
     spans: List<AnsiSpan>,
+    dark: Boolean,
     fullscreen: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val coloured = rememberTerminalText(source, spans)
+    val coloured = rememberTerminalText(source, spans, dark)
     val terminalStyle = ReportTerminalStyle.copy(fontFamily = terminalFontFamily())
     val autoSize = remember { TextAutoSize.StepBased(minFontSize = 1.sp, maxFontSize = terminalStyle.fontSize, stepSize = 0.1.sp) }
     var fitted by remember(source) { mutableFloatStateOf(1f) }
@@ -216,7 +273,7 @@ private fun TerminalBody(
                         text = coloured,
                         modifier = if (selectedScale == null) Modifier.fillMaxWidth() else Modifier,
                         style = terminalStyle.scaledBy(if (selectedScale == null) 1f else scale),
-                        color = terminalInk(),
+                        color = LocalContentColor.current,
                         softWrap = false,
                         autoSize = if (selectedScale == null) autoSize else null,
                         onTextLayout = { result ->
@@ -243,14 +300,14 @@ private fun TerminalZoomControls(
     onFit: () -> Unit,
     onScale: (Float) -> Unit,
 ) {
-    val colours = ButtonDefaults.textButtonColors(contentColor = terminalInk())
+    val colours = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
     val actualSize = stringResource(Res.string.report_zoom_actual_size)
     val smaller = stringResource(Res.string.report_zoom_out)
     val larger = stringResource(Res.string.report_zoom_in)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(terminalInk().copy(alpha = 0.04f))
+            .background(LocalContentColor.current.copy(alpha = 0.04f))
             .padding(horizontal = Spacing.xs),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -279,7 +336,7 @@ private fun TerminalZoomControls(
 }
 
 @Composable
-private fun TerminalDivider() = HorizontalDivider(color = terminalInk().copy(alpha = 0.1f))
+private fun TerminalDivider() = HorizontalDivider(color = LocalContentColor.current.copy(alpha = 0.1f))
 
 private fun TextStyle.scaledBy(scale: Float): TextStyle =
     copy(fontSize = fontSize * scale)

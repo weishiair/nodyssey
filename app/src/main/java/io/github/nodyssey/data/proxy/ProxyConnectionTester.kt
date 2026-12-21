@@ -1,21 +1,56 @@
 package io.github.nodyssey.data.proxy
 
-import io.github.nodyssey.core.net.JsonSource
+import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.net.NodeSeekJsonClient
+import io.github.nodyssey.core.net.WebViewProxyTunnel
+import io.github.plaza.core.AppDispatchers
+import io.github.plaza.core.net.BrowserHeadersInterceptor
+import io.github.plaza.core.net.OkHttpTransport
+import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.runCatchingExceptCancellation
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-/** 分类列表 needs no session and no signature, which makes it the cheapest real answer the site gives. */
+/**
+ * Android sockets use the process-wide SOCKS authenticator, which knows only the saved credentials.
+ * Keep using the CONNECT adapter until per-socket SOCKS credentials are supported.
+ */
 class NetworkProxyConnectionTester(
-    private val jsonSource: JsonSource,
+    private val userAgent: String,
+    private val acceptLanguage: String,
+    private val dispatchers: AppDispatchers,
 ) : ProxyConnectionTester {
-    override suspend fun test(): Result<Unit> =
-        runCatchingExceptCancellation { jsonSource.getJson(NodeSeekJsonClient.PATH_CATEGORIES) }.map {}
+    override suspend fun test(config: ProxyConfig): Result<Unit> = runCatchingExceptCancellation {
+        withContext(dispatchers.io) {
+            WebViewProxyTunnel(config, onlyHost = URI(NodeSeekSite.BASE_URL).host).use { tunnel ->
+                val client = OkHttpClient
+                    .Builder()
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", tunnel.port)))
+                    .addInterceptor(BrowserHeadersInterceptor(userAgent, acceptLanguage))
+                    .followRedirects(false)
+                    .build()
+                try {
+                    NodeSeekJsonClient(OkHttpTransport(client), dispatchers)
+                        .getJson(NodeSeekJsonClient.PATH_CATEGORIES)
+                    Unit
+                } catch (failure: SiteException) {
+                    throw tunnel.connectionFailure ?: failure
+                } finally {
+                    client.connectionPool.evictAll()
+                    client.dispatcher.executorService.shutdown()
+                }
+            }
+        }
+    }
 
     override fun classify(failure: Throwable): ProxyConnectionFailure = failure.toProxyConnectionFailure()
 }

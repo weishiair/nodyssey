@@ -17,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,8 +51,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,11 +64,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.nodyssey.data.diagnostics.formatMillis
+import io.github.nodyssey.data.dns.ConnectionFailure
 import io.github.nodyssey.data.dns.DnsResolution
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfigProblem
 import io.github.nodyssey.data.dns.DohProvider
 import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.dns.DohServerProblem
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.nodyssey.data.dns.SmartRouteRegion
 import io.github.nodyssey.ui.account.AccountMessageSnackbar
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.PlazaSheet
@@ -112,18 +118,52 @@ import io.github.nodyssey.ui.resources.doh_servers_title_ordered
 import io.github.nodyssey.ui.resources.doh_smart_route_hint
 import io.github.nodyssey.ui.resources.doh_smart_route_title
 import io.github.nodyssey.ui.resources.doh_test
+import io.github.nodyssey.ui.resources.doh_test_accepted
+import io.github.nodyssey.ui.resources.doh_test_addresses
+import io.github.nodyssey.ui.resources.doh_test_cache
+import io.github.nodyssey.ui.resources.doh_test_certificate_failed
+import io.github.nodyssey.ui.resources.doh_test_config
+import io.github.nodyssey.ui.resources.doh_test_config_failed
+import io.github.nodyssey.ui.resources.doh_test_dns_failed
+import io.github.nodyssey.ui.resources.doh_test_failed
 import io.github.nodyssey.ui.resources.doh_test_failure
+import io.github.nodyssey.ui.resources.doh_test_fallback
+import io.github.nodyssey.ui.resources.doh_test_handshake
+import io.github.nodyssey.ui.resources.doh_test_http_failed
+import io.github.nodyssey.ui.resources.doh_test_japan
+import io.github.nodyssey.ui.resources.doh_test_last
+import io.github.nodyssey.ui.resources.doh_test_missing
+import io.github.nodyssey.ui.resources.doh_test_not_established
+import io.github.nodyssey.ui.resources.doh_test_not_used
+import io.github.nodyssey.ui.resources.doh_test_received
+import io.github.nodyssey.ui.resources.doh_test_rejected
+import io.github.nodyssey.ui.resources.doh_test_resolved
 import io.github.nodyssey.ui.resources.doh_test_result
+import io.github.nodyssey.ui.resources.doh_test_route
+import io.github.nodyssey.ui.resources.doh_test_site
+import io.github.nodyssey.ui.resources.doh_test_system
+import io.github.nodyssey.ui.resources.doh_test_tcp_failed
+import io.github.nodyssey.ui.resources.doh_test_tls_failed
+import io.github.nodyssey.ui.resources.doh_test_unknown
+import io.github.nodyssey.ui.resources.doh_test_us_west
 import io.github.nodyssey.ui.resources.doh_title
 import io.github.nodyssey.ui.resources.doh_url_invalid
 import io.github.nodyssey.ui.resources.doh_url_label
 import io.github.nodyssey.ui.resources.doh_url_placeholder
 import io.github.nodyssey.ui.resources.doh_url_required
 import io.github.nodyssey.ui.resources.doh_webview_hint
+import io.github.nodyssey.ui.resources.network_check_dns
+import io.github.nodyssey.ui.resources.network_check_egress_failure_timeout
+import io.github.nodyssey.ui.resources.network_check_no
+import io.github.nodyssey.ui.resources.network_check_rerun
+import io.github.nodyssey.ui.resources.network_check_status_code
+import io.github.nodyssey.ui.resources.network_check_yes
 import io.github.nodyssey.ui.resources.network_web_compat_hint
 import io.github.nodyssey.ui.resources.network_web_compat_title
+import io.github.nodyssey.ui.resources.proxy_test_success
 import io.github.nodyssey.ui.resources.web_recovery_hint
 import io.github.nodyssey.ui.resources.web_recovery_title
+import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
@@ -365,20 +405,12 @@ fun DohSettingsScreen(
                     }
                 }
 
-                // The answer itself — the addresses, so the reader can tell a real one from what
-                // their network said.
-                state.resolution?.let { resolution ->
-                    InlineBanner(
-                        text = stringResource(
-                            Res.string.doh_test_result,
-                            resolution.host,
-                            resolution.addresses.joinToString("、"),
-                            resolution.elapsedMillis.toString(),
-                        ),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        icon = Icons.Default.CheckCircle,
-                        announce = true,
-                    )
+                state.testedAtMillis?.let { testedAt ->
+                    val lastTest = stringResource(Res.string.doh_test_last, TimeFormat.absolute(testedAt).substringAfter(' '))
+                    SectionLabel(listOfNotNull(lastTest, state.resolution?.host).joinToString(" · "))
+                }
+                state.resolution?.let { result ->
+                    ConnectionReport(result, canFallBack)
                 }
                 state.testFailure?.let { failure ->
                     InlineBanner(
@@ -388,7 +420,7 @@ fun DohSettingsScreen(
                     )
                 }
                 SettingsTestSaveButtons(
-                    testLabel = stringResource(Res.string.doh_test),
+                    testLabel = stringResource(if (state.testedAtMillis == null) Res.string.doh_test else Res.string.network_check_rerun),
                     saveLabel = stringResource(Res.string.doh_save),
                     testing = state.testing,
                     enabled = active,
@@ -412,6 +444,85 @@ fun DohSettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun ConnectionReport(result: DnsResolution, canFallBack: Boolean) {
+    val handshake = stringResource(
+        when (result.ech) {
+            EchStatus.ACCEPTED -> Res.string.doh_test_accepted
+            EchStatus.NOT_USED -> Res.string.doh_test_not_used
+            EchStatus.REJECTED -> Res.string.doh_test_rejected
+            EchStatus.NOT_ESTABLISHED -> Res.string.doh_test_not_established
+            EchStatus.UNKNOWN -> Res.string.doh_test_unknown
+        },
+    )
+    val source = when (result.source) {
+        DnsSource.DOH -> when {
+            result.cached -> stringResource(Res.string.doh_test_cache)
+            result.addresses.isNotEmpty() || result.echConfig != null -> stringResource(Res.string.doh_test_resolved)
+            else -> "DoH"
+        }
+
+        DnsSource.SYSTEM_FALLBACK, DnsSource.SYSTEM -> stringResource(Res.string.doh_test_system)
+
+        DnsSource.UNKNOWN -> stringResource(Res.string.doh_test_unknown)
+    }
+    val lines = buildList {
+        add(CheckLine(stringResource(Res.string.doh_test_handshake), handshake, alert = true))
+        add(
+            CheckLine(
+                stringResource(Res.string.doh_test_site),
+                stringResource(Res.string.doh_test_result, result.siteResult(), formatMillis(result.elapsedMillis)),
+                alert = result.failure != null,
+            ),
+        )
+        val lookup = result.dnsMillis?.let { stringResource(Res.string.doh_test_result, source, formatMillis(it)) }
+        add(CheckLine(stringResource(Res.string.network_check_dns), lookup ?: source))
+        if (canFallBack && result.source != DnsSource.UNKNOWN) {
+            val fallback = result.source == DnsSource.SYSTEM_FALLBACK
+            val value = stringResource(if (fallback) Res.string.network_check_yes else Res.string.network_check_no)
+            add(CheckLine(stringResource(Res.string.doh_test_fallback), value, alert = fallback))
+        }
+        result.provider?.let { add(CheckLine(stringResource(Res.string.doh_provider_title), dohProviderLabel(it))) }
+        result.route?.let { region ->
+            val route = stringResource(
+                when (region) {
+                    SmartRouteRegion.JAPAN -> Res.string.doh_test_japan
+                    SmartRouteRegion.US_WEST -> Res.string.doh_test_us_west
+                },
+            )
+            add(CheckLine(stringResource(Res.string.doh_test_route), route))
+        }
+        result.echConfig?.let { received ->
+            val config = stringResource(if (received) Res.string.doh_test_received else Res.string.doh_test_missing)
+            add(CheckLine(stringResource(Res.string.doh_test_config), config))
+        }
+        if (result.addresses.isNotEmpty()) {
+            add(CheckLine(stringResource(Res.string.doh_test_addresses), result.addresses.joinToString("\n")))
+        }
+    }
+    SettingsGroup(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        lines.forEachIndexed { index, line -> CheckLineRow(line, first = index == 0) }
+    }
+}
+
+@Composable
+private fun DnsResolution.siteResult(): String {
+    httpCode?.let { return stringResource(Res.string.network_check_status_code, it) }
+    return stringResource(
+        when (failure) {
+            ConnectionFailure.DNS -> Res.string.doh_test_dns_failed
+            ConnectionFailure.ECH_CONFIG -> Res.string.doh_test_config_failed
+            ConnectionFailure.TCP -> Res.string.doh_test_tcp_failed
+            ConnectionFailure.TLS -> Res.string.doh_test_tls_failed
+            ConnectionFailure.CERTIFICATE -> Res.string.doh_test_certificate_failed
+            ConnectionFailure.HTTP -> Res.string.doh_test_http_failed
+            ConnectionFailure.TIMEOUT -> Res.string.network_check_egress_failure_timeout
+            ConnectionFailure.OTHER -> Res.string.doh_test_failed
+            null -> Res.string.proxy_test_success
+        },
+    )
 }
 
 /**
@@ -772,10 +883,18 @@ private fun DohSettingsPreview() {
         DohSettingsScreen(
             state = DohSettingsUiState(
                 enabled = true,
+                testedAtMillis = 1_797_316_328_000,
                 resolution = DnsResolution(
                     host = "www.nodeseek.com",
                     addresses = listOf("104.21.32.1", "172.67.140.1"),
-                    elapsedMillis = 86,
+                    elapsedMillis = 213,
+                    source = DnsSource.DOH,
+                    ech = EchStatus.ACCEPTED,
+                    provider = DohProvider.WEISHIAIR,
+                    route = SmartRouteRegion.JAPAN,
+                    echConfig = true,
+                    httpCode = 200,
+                    dnsMillis = 86,
                 ),
             ),
             snackbarHostState = remember { SnackbarHostState() },

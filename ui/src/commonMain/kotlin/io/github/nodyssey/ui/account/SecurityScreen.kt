@@ -336,7 +336,7 @@ private fun PasswordField(
         supportingText = supportingText?.let { { Text(it) } },
         textObfuscationMode = TextObfuscationMode.RevealLastTyped,
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
         // Naming the field's content type is what lets a password manager recognise this as a change-
         // password form: `Password` for the credential it already holds, `NewPassword` for the two it
         // should offer to generate and then save. Without it the manager sees three anonymous boxes.

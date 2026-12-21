@@ -52,6 +52,7 @@ import io.github.nodyssey.ui.resources.vote_compose_question
 import io.github.nodyssey.ui.resources.vote_compose_remove_option
 import io.github.nodyssey.ui.resources.vote_compose_title
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -112,7 +113,8 @@ fun VoteComposeDialog(
                     onValueChange = { title = it },
                     label = { Text(stringResource(Res.string.vote_compose_question)) },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = PlazaFieldDefaults.shape,
+                    colors = PlazaFieldDefaults.colors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -123,7 +125,8 @@ fun VoteComposeDialog(
                             onValueChange = { options[index] = it },
                             label = { Text(stringResource(Res.string.vote_compose_option, index + 1)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
+                            shape = PlazaFieldDefaults.shape,
+                            colors = PlazaFieldDefaults.colors(),
                             modifier = Modifier.weight(1f),
                         )
                         // Two is the floor: a vote with one option is not a question. Below it the

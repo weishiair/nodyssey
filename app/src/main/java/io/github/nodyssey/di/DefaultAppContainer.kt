@@ -203,7 +203,6 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.brotli.BrotliInterceptor
 import java.io.File
@@ -382,8 +381,12 @@ class DefaultAppContainer(
     private val dohSettings: DohSettings by lazy { DataStoreDohSettings(appContext.dnsDataStore) }
 
     private val effectiveDohConfig = MutableStateFlow<DohConfig?>(null)
+    private val networkGeneration = MutableStateFlow(0L)
     private val externalProxy by lazy {
-        AndroidProxyMonitor(appContext, appScope, site.origin, onNetworkChanged = connectionPool::evictAll)
+        AndroidProxyMonitor(appContext, appScope, site.origin) {
+            networkGeneration.value++
+            connectionPool.evictAll()
+        }
     }
     private val dohPolicy by lazy {
         ProxyAwareDoh(
@@ -474,8 +477,9 @@ class DefaultAppContainer(
         DohSupport(
             settings = dohSettings,
             tester = OkHttpDnsResolutionTester(
-                dns = { appDns },
-                host = site.origin.toHttpUrl().host,
+                dns = { appDns.also { it.awaitApplied(dohPolicy.currentConfig()) } },
+                client = { okHttpClient },
+                origin = site.origin,
                 dispatchers = dispatchers,
                 clock = clock,
             ),
@@ -484,6 +488,7 @@ class DefaultAppContainer(
                 canFallBackToSystem = true,
                 triesServersInOrder = true,
             ),
+            networkGeneration = networkGeneration,
             pausedForProxy = dohPolicy.pausedForProxy,
             webAssist = webAssistSettings,
         )
@@ -717,7 +722,7 @@ class DefaultAppContainer(
     }
 
     override val proxyConnectionTester: ProxyConnectionTester by lazy {
-        NetworkProxyConnectionTester(jsonClient)
+        NetworkProxyConnectionTester(userAgent.value, acceptLanguage, dispatchers)
     }
 
     /** The offline-first SSOT. Everything below reads from it; only the data sources write to it. */

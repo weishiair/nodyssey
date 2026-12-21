@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilledTonalButton
@@ -72,6 +71,7 @@ import io.github.nodyssey.data.mail.MailError
 import io.github.nodyssey.data.mail.MailMessage
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.ui.common.FabOverlayBottomClearance
+import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.resources.Res
@@ -879,15 +879,12 @@ private fun MailConnectOnboarding(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(Spacing.xs))
-                    Button(
+                    MediumButton(
                         onClick = onAuthorize,
                         enabled = !state.connecting,
+                        busy = state.connecting,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (state.connecting) {
-                            PlazaSpinner(Modifier.size(18.dp))
-                            Spacer(Modifier.width(Spacing.sm))
-                        }
                         Text(stringResource(if (state.connecting) Res.string.mail_connecting else Res.string.mail_authorize))
                     }
                     if (state.connecting) {

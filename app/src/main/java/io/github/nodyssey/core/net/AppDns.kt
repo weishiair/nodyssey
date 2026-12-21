@@ -1,12 +1,17 @@
 package io.github.nodyssey.core.net
 
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfig
+import io.github.nodyssey.data.dns.DohProvider
+import io.github.nodyssey.data.dns.SmartRouteRegion
 import io.github.nodyssey.data.dns.isIpLiteral
 import io.github.nodyssey.data.dns.resolvesOverHttps
+import io.github.nodyssey.data.dns.smartRouteRegion
 import io.github.plaza.core.AppClock
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import okhttp3.Dns
@@ -74,7 +79,12 @@ internal class AppDns(
         val smartSpecs: List<DohResolverSpec>,
     )
 
-    private val configured = CompletableDeferred<Unit>()
+    private val applied = MutableStateFlow<DohConfig?>(null)
+
+    /** A save completes before the settings collector necessarily sees the new resolver chain. */
+    suspend fun awaitApplied(config: DohConfig) {
+        applied.first { it == config }
+    }
 
     @Volatile
     private var active: Active? = null
@@ -133,24 +143,40 @@ internal class AppDns(
      * OkHttp 5.5 connects using this API, including HTTPS records carrying ECH configuration.
      * Delegating through lookup() strips those records and silently disables Android 17 ECH.
      */
-    override fun newCall(request: Dns.Request): Dns.Call {
-        if (proxyActive()) return system.newCall(request)
-        if (!isResolvableName(request.hostname)) return system.newCall(request)
-        if (configured.isCompleted && active == null) return system.newCall(request)
+    override fun newCall(request: Dns.Request): Dns.Call = newCall(request, null)
+
+    class Path(
+        val source: DnsSource,
+        val provider: DohProvider? = null,
+        val route: SmartRouteRegion? = null,
+        val cached: Boolean = false,
+    )
+
+    /** The observer belongs to one probe, never to the shared resolver or an unrelated lookup. */
+    fun newCall(request: Dns.Request, observe: ((Path) -> Unit)?): Dns.Call {
+        fun systemCall(source: DnsSource = DnsSource.SYSTEM): Dns.Call {
+            observe?.invoke(Path(source))
+            return system.newCall(request)
+        }
+        if (proxyActive() || !isResolvableName(request.hostname)) return systemCall()
+        if (applied.value != null && active == null) return systemCall()
         return AppDnsCall(scope, request) {
             // A cold launch must not race the first DataStore read and pool a system-DNS connection.
-            configured.await()
-            val active = active ?: return@AppDnsCall system.newCall(request).awaitRecords()
-            if (proxyActive()) return@AppDnsCall system.newCall(request).awaitRecords()
+            if (applied.value == null) applied.first { it != null }
+            val active = active ?: return@AppDnsCall systemCall().awaitRecords()
+            if (proxyActive()) return@AppDnsCall systemCall().awaitRecords()
+            observe?.invoke(Path(DnsSource.DOH))
             if (smartRoute != null && active.smartSpecs.isNotEmpty() && request.hostname == SmartRoute.HOST && request.port == 443) {
                 val result = try {
                     smartRoute.resolve(active.smartSpecs)
                 } catch (failure: IOException) {
-                    if (!proxyActive() && !active.fallbackToSystem) throw failure
-                    return@AppDnsCall system.newCall(request).awaitRecords()
+                    if (proxyActive()) return@AppDnsCall systemCall().awaitRecords()
+                    if (!active.fallbackToSystem) throw failure
+                    return@AppDnsCall systemCall(DnsSource.SYSTEM_FALLBACK).awaitRecords()
                 }
-                if (proxyActive()) return@AppDnsCall system.newCall(request).awaitRecords()
-                return@AppDnsCall result
+                if (proxyActive()) return@AppDnsCall systemCall().awaitRecords()
+                observe?.invoke(Path(DnsSource.DOH, DohProvider.WEISHIAIR, smartRouteRegion(result.source), result.cached))
+                return@AppDnsCall result.records
             }
             val now = clock.nowMillis()
             val order = active.chain.sortedBy { (now - it.passedOverAt) in 0 until RECENT_FAILURE_MILLIS }
@@ -158,7 +184,7 @@ internal class AppDns(
             var failure: IOException? = null
             for (server in order) {
                 // A call can wait before enqueue, or a proxy can connect while a server fails.
-                if (proxyActive()) return@AppDnsCall system.newCall(request).awaitRecords()
+                if (proxyActive()) return@AppDnsCall systemCall().awaitRecords()
                 try {
                     // Keep records from one resolver together: a failed server's HTTPS records
                     // must not be combined with another server's IP addresses or ECH config.
@@ -166,6 +192,7 @@ internal class AppDns(
                     val answeredAt = clock.nowMillis()
                     failed.forEach { it.passedOverAt = answeredAt }
                     server.passedOverAt = NEVER
+                    observe?.invoke(Path(DnsSource.DOH, DohProvider.entries.find { it.url == server.spec.url }))
                     return@AppDnsCall answer
                 } catch (e: IOException) {
                     failed += server
@@ -173,8 +200,9 @@ internal class AppDns(
                     if (first == null) failure = e else first.addSuppressed(e)
                 }
             }
-            if (!proxyActive() && !active.fallbackToSystem) throw failure ?: UnknownHostException(request.hostname)
-            system.newCall(request).awaitRecords()
+            if (proxyActive()) return@AppDnsCall systemCall().awaitRecords()
+            if (!active.fallbackToSystem) throw failure ?: UnknownHostException(request.hostname)
+            systemCall(DnsSource.SYSTEM_FALLBACK).awaitRecords()
         }
     }
 
@@ -197,7 +225,7 @@ internal class AppDns(
         val routeChanged = previous?.smartSpecs.orEmpty() != next?.smartSpecs.orEmpty()
         if (routeChanged) smartRoute?.reset()
         active = next
-        configured.complete(Unit)
+        applied.value = config
         if (routeChanged || previous?.chain?.map { it.spec } != next?.chain?.map { it.spec }) onResolverChanged()
     }
 

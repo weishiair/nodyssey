@@ -4,14 +4,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -19,9 +24,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ReportTheme
 import io.github.plaza.core.ansi.AnsiDecoder
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.theme.PlazaTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -125,6 +132,35 @@ class ReportCardTest {
             "原文 was drawn without any of the report's colour runs",
             drawn.spanStyles.any { it.item.color.isSpecified || it.item.background.isSpecified },
         )
+    }
+
+    @Test
+    fun `a full screen palette choice reaches the inline report and reselecting it does not write again`() {
+        val changes = mutableListOf<ReportTheme>()
+        var mode by mutableStateOf(ReportTheme.FOLLOW_APP)
+        val decoded = AnsiDecoder.decode(report())
+        val node = RichNode.CodeBlock(decoded.text, "ansi", decoded.spans, decoded.columns)
+        compose.setContent {
+            PlazaTheme(darkTheme = false) {
+                val preference = ReportThemePreference(mode) {
+                    changes += it
+                    mode = it
+                }
+                CompositionLocalProvider(LocalReportTheme provides preference) {
+                    PostRichContent(nodes = listOf(node), onLinkClick = {}, onImageClick = {})
+                }
+            }
+        }
+
+        compose.onNodeWithContentDescription("全屏查看").performClick()
+        compose.onAllNodesWithContentDescription("报告配色").onLast().performClick()
+        compose.onNodeWithText("深色").performClick()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithContentDescription("报告配色").performClick()
+        compose.onNodeWithText("深色").assertIsSelected().performClick()
+        compose.onNodeWithContentDescription("报告配色").performClick()
+        compose.onNodeWithText("跟随应用").performClick()
+        compose.runOnIdle { assertEquals(listOf(ReportTheme.DARK, ReportTheme.FOLLOW_APP), changes) }
     }
 
     /**

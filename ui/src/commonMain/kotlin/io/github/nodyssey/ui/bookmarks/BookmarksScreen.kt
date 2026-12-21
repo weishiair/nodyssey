@@ -17,13 +17,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -103,6 +100,7 @@ import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
@@ -547,6 +545,7 @@ internal fun bookmarksTopBarActions(
     val searchLabel = stringResource(Res.string.bookmarks_search)
     val sortLabel = stringResource(Res.string.action_sort)
     val sortLabels = BookmarkSort.entries.associateWith { stringResource(it.labelRes) }
+    val sortMenu = bookmarkSortMenuActions(sort, sortLabels::getValue, onSort)
     val selectLabel = stringResource(Res.string.bookmarks_select_action)
     val manageLabel = stringResource(Res.string.offline_manage)
     return buildList {
@@ -576,9 +575,9 @@ internal fun bookmarksTopBarActions(
                     label = sortLabel,
                     onClick = {},
                     symbol = "arrow.up.arrow.down",
-                    menu = bookmarkSortMenuActions(sort, sortLabels::getValue, onSort),
+                    menu = sortMenu,
                 ),
-                compose = { SortMenu(current = sort, onSort = onSort) },
+                compose = { SortMenu(sortMenu) },
             ),
         )
         if (hasEntries) {
@@ -717,10 +716,7 @@ private fun BookmarkSearchField(
 
 /** ⇅ — three orderings of a list that is entirely in memory. See [BookmarkSort]. */
 @Composable
-private fun SortMenu(
-    current: BookmarkSort,
-    onSort: (BookmarkSort) -> Unit,
-) {
+private fun SortMenu(menu: List<GlassMenuAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.size(Sizes.minTouchTarget)) {
@@ -730,18 +726,7 @@ private fun SortMenu(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            BookmarkSort.entries.forEach { sort ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(sort.labelRes)) },
-                    leadingIcon = { RadioButton(selected = sort == current, onClick = null) },
-                    onClick = {
-                        expanded = false
-                        onSort(sort)
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = menu)
     }
 }
 

@@ -349,6 +349,8 @@ private fun ReplyEditorSheet(
     val fillNativeSheet = nativeChrome && !asCard
     val layers = LocalPlazaLayers.current
     val darkTheme = LocalPlazaDarkTheme.current
+    val glassSheetBase = if (darkTheme) lerp(layers.card, layers.raised, 0.35f) else Color.White
+    val solidInput = layers.backdropGlass && !asCard
     val glassIconCircle: @Composable (@Composable () -> Unit) -> Unit = { icon ->
         if (layers.backdropGlass) {
             val fill = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (darkTheme) 0.56f else 0.82f)
@@ -504,9 +506,25 @@ private fun ReplyEditorSheet(
                     .readableWidth()
                     .then(editorWeight)
                     .then(editorHeight)
+                    .then(
+                        if (solidInput) {
+                            val shape = MaterialTheme.shapes.large
+                            Modifier
+                                .padding(start = Spacing.sm, end = Spacing.sm, top = Spacing.xs)
+                                .background(glassSheetBase, shape)
+                                .then(layers.glassSheetRimBorderStroke(darkTheme)?.let { Modifier.border(it, shape) } ?: Modifier)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .focusRequester(bodyFocus)
                     .onFocusChanged { if (it.isFocused) handoff.onFieldFocused() }
-                    .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = Spacing.sm),
+                    .padding(
+                        start = if (solidInput) Spacing.sm else Spacing.lg,
+                        end = if (solidInput) Spacing.sm else Spacing.lg,
+                        top = if (solidInput) Spacing.sm else Spacing.md,
+                        bottom = Spacing.sm,
+                    ),
             )
             AttachmentTray(
                 attachments = state.attachments,
@@ -595,11 +613,7 @@ private fun ReplyEditorSheet(
     } else {
         val sheetContainerColor =
             if (layers.backdropGlass) {
-                if (darkTheme) {
-                    lerp(layers.card, layers.raised, 0.35f).copy(alpha = 0.90f)
-                } else {
-                    Color.White.copy(alpha = 0.90f)
-                }
+                glassSheetBase.copy(alpha = 0.90f)
             } else {
                 layers.card
             }
