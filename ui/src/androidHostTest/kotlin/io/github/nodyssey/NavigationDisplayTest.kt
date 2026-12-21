@@ -1,5 +1,6 @@
 package io.github.nodyssey
 
+import androidx.activity.ComponentDialog
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
@@ -58,6 +61,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 class NavigationDisplayTest {
@@ -71,11 +75,13 @@ class NavigationDisplayTest {
     private var detailClicks = 0
     private lateinit var sharedScope: SharedTransitionScope
 
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun show(
         entryFade: Boolean = false,
         shared: Boolean = false,
         initiallyPredictive: Boolean = false,
         settleEntrance: Boolean = true,
+        conversation: Boolean = false,
     ) {
         predictive.value = initiallyPredictive
         val dispatcher = NavigationEventDispatcher().apply { addInput(input) }
@@ -97,6 +103,15 @@ class NavigationDisplayTest {
                         emptyMap()
                     },
                 ) {
+                    if (conversation && key is PostDetailKey && stack.topPage() === key) {
+                        ModalBottomSheet(onDismissRequest = { error("Back dismissed the conversation") }) {
+                            Text("Conversation")
+                        }
+                    }
+                    if (key is ImageViewerKey) {
+                        Box(Modifier.fillMaxSize().clickable { error("Viewer intercepted the tap") })
+                        return@NavEntry
+                    }
                     if (key == PostListKey) {
                         LazyColumn(Modifier.fillMaxSize(), state = list) {
                             items(100) { index ->
@@ -158,6 +173,83 @@ class NavigationDisplayTest {
             advanceSceneFrames()
         }
         compose.mainClock.autoAdvance = false
+    }
+
+    @Test
+    fun `closing a picture keeps the original conversation window and pops only the viewer`() {
+        show(conversation = true)
+        compose.mainClock.autoAdvance = true
+        val sheet = compose.runOnIdle { ShadowDialog.getLatestDialog() }
+        val thread = stack.last()
+        repeat(2) {
+            compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+            val viewer = compose.runOnIdle { ShadowDialog.getLatestDialog() as ComponentDialog }
+            compose.runOnIdle {
+                assertTrue(viewer !== sheet && viewer.isShowing && sheet.isShowing)
+                // A second back before the next frame must not pop the thread underneath.
+                repeat(2) { viewer.onBackPressedDispatcher.onBackPressed() }
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(PostListKey, thread), stack.toList())
+                assertTrue(sheet.isShowing && !viewer.isShowing)
+            }
+        }
+    }
+
+    @Test
+    fun `back in the same frame as closing a conversation picture leaves the thread intact`() {
+        show(conversation = true)
+        compose.mainClock.autoAdvance = true
+        val thread = stack.last()
+        compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+        compose.runOnIdle {
+            val viewer = ShadowDialog.getLatestDialog() as ComponentDialog
+            stack.closeViewer(stack.last() as ImageViewerKey)
+            viewer.onBackPressedDispatcher.onBackPressed()
+            assertEquals(listOf(PostListKey, thread), stack.toList())
+        }
+    }
+
+    @Test
+    fun `reopening a picture during exit gives the new viewer its own back action`() {
+        show(conversation = true)
+        val thread = stack.last()
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+        val first = compose.runOnIdle { ShadowDialog.getLatestDialog() as ComponentDialog }
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { first.onBackPressedDispatcher.onBackPressed() }
+        advanceSceneFrames()
+        compose.runOnIdle {
+            assertTrue(first.isShowing)
+            assertEquals(thread, stack.last())
+            stack.add(ImageViewerKey(listOf("image"), overConversation = true))
+        }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            val reopened = ShadowDialog.getLatestDialog() as ComponentDialog
+            assertTrue(reopened.isShowing)
+            reopened.onBackPressedDispatcher.onBackPressed()
+            assertEquals(listOf(PostListKey, thread), stack.toList())
+        }
+    }
+
+    @Test
+    fun `closing a regular picture without predictive back releases input to the thread`() {
+        show()
+        compose.mainClock.autoAdvance = true
+        val viewer = ImageViewerKey(listOf("image"))
+        compose.runOnIdle { stack.add(viewer) }
+        compose.runOnIdle {
+            stack.closeViewer(viewer)
+            input.completeGesture()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("screen").performTouchInput { click() }
+        compose.runOnIdle {
+            assertTrue(stack.last() is PostDetailKey)
+            assertEquals(1, detailClicks)
+        }
     }
 
     private fun assertImmediateScroll() {

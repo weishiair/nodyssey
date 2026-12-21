@@ -315,14 +315,15 @@ fun MainNavigation(
     // so the tab root is still on screen and the bar still belongs to it. The question is therefore
     // whether the top of the stack is part of a pane scene at all, not which tab it belongs to —
     // 首页, 搜索, 通知 and a user's space all pair with a detail.
-    val atTabRoot = TopLevelDestination.forKey(backStack.lastOrNull()) != null
+    val topPage = backStack.topPage()
+    val atTabRoot = TopLevelDestination.forKey(topPage) != null
     // Scroll-to-hide assumes the same gesture brings the bar back, which is only true of direct
     // touch: a screen reader's swipes move accessibility focus, so for TalkBack/VoiceOver a hidden
     // bar is not tucked away, it is gone. Under touch exploration the bar stays put.
     val touchExploration = rememberTouchExplorationEnabled()
     val showNavigationSuite =
         (atTabRoot && (!tabBarHiddenByScroll || isListDetailExpanded || touchExploration)) ||
-            (isListDetailExpanded && paneRoleOf(backStack.lastOrNull()) != null)
+            (isListDetailExpanded && paneRoleOf(topPage) != null)
     val navigationSuiteState = rememberNavigationSuiteScaffoldState()
     LaunchedEffect(showNavigationSuite) {
         if (showNavigationSuite) navigationSuiteState.show() else navigationSuiteState.hide()
@@ -1245,7 +1246,7 @@ internal fun emptyDetailTextOf(key: NavKey): StringResource =
 internal fun stackScopedEntryProvider(
     destination: TopLevelDestination,
     provider: (NavKey) -> NavEntry<NavKey>,
-    backStack: List<NavKey>,
+    backStack: MutableList<NavKey>,
     predictiveBack: () -> Boolean = { true },
     // Scope floating bar clearance to each entry rather than the active route: when a tab root
     // exits beneath an entering thread or child screen, its FAB and page rail must keep their
@@ -1258,22 +1259,26 @@ internal fun stackScopedEntryProvider(
     NavEntry(
         key = key,
         contentKey = "${destination.name}:${entry.contentKey}",
-        // Entry metadata wins over NavDisplay defaults, including stationary thread/viewer backgrounds.
+        // Entry metadata wins over NavDisplay defaults, including stationary thread backgrounds.
         // Read the live setting inside the spec: these providers outlive changes in Settings.
         metadata = entry.metadata + paneMetadataOf(key, destination) + metadata {
             put(TabDestinationKey, destination)
             if (key is PostDetailKey) put(ThreadReturnKey, key)
             if (key is WebKey) put(WebPageKey, true)
+            if (key is ImageViewerKey) {
+                // Bind dismissal to this entry's tab, not the tab active when the display was composed.
+                put(ViewerKey, ViewerPresentation(key.dialogProperties) { backStack.closeViewer(key) })
+            }
         } + NavDisplay.transitionSpec {
             if (isTabSwitch()) SNAP_CONTENT_TRANSFORM else transition?.invoke(this)
         } + NavDisplay.popTransitionSpec {
-            if (isTabSwitch() || !predictiveBack()) SNAP_CONTENT_TRANSFORM else popTransition?.invoke(this)
+            if (isTabSwitch() || (!predictiveBack() && key !is ImageViewerKey)) SNAP_CONTENT_TRANSFORM else popTransition?.invoke(this)
         },
     ) {
         // NavDisplay's None pop and SharedContentConfig.isEnabled cannot synchronously dispose a
         // scene interrupted mid-entrance. Omit removed content so it cannot intercept input; remove
         // this guard when NavDisplay can finish an interrupted non-animated pop immediately.
-        if (predictiveBack() || backStack.any { it === key }) {
+        if (key is ImageViewerKey || predictiveBack() || backStack.any { it === key }) {
             CompositionLocalProvider(
                 LocalFloatingBottomBarHeight provides floatingBottomBarHeight(key),
             ) {

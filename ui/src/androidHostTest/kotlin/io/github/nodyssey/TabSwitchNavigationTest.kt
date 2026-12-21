@@ -1,5 +1,6 @@
 package io.github.nodyssey
 
+import androidx.activity.ComponentDialog
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +43,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 class TabSwitchNavigationTest {
@@ -97,6 +99,7 @@ class TabSwitchNavigationTest {
                     val home = entries(TopLevelDestination.HOME)
                     val notifications = entries(TopLevelDestination.NOTIFICATIONS)
                     val profile = entries(TopLevelDestination.PROFILE)
+                    val stack = stacks.getValue(selected.value)
                     val active = when (selected.value) {
                         TopLevelDestination.HOME -> home
                         TopLevelDestination.NOTIFICATIONS -> home + notifications
@@ -108,7 +111,13 @@ class TabSwitchNavigationTest {
                             predictiveBack = true,
                             eink = false,
                             sharedTransitionScope = this,
-                            onBack = { selected.value = TopLevelDestination.HOME },
+                            onBack = back@{
+                                if (stack.size > 1) {
+                                    stack.removeLastOrNull()
+                                    return@back
+                                }
+                                selected.value = TopLevelDestination.HOME
+                            },
                         )
                     }
                 }
@@ -128,6 +137,24 @@ class TabSwitchNavigationTest {
     private fun select(destination: TopLevelDestination) {
         compose.runOnIdle { selected.value = destination }
         advanceSceneFrames()
+    }
+
+    @Test
+    fun `back from a conversation picture after a tab switch only pops the active viewer`() {
+        show()
+        select(TopLevelDestination.NOTIFICATIONS)
+        compose.mainClock.autoAdvance = true
+        val notifications = stacks.getValue(TopLevelDestination.NOTIFICATIONS)
+        val thread = PostDetailKey(1L)
+        compose.runOnIdle { notifications.add(thread) }
+        compose.runOnIdle { notifications.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+        compose.runOnIdle {
+            val viewer = ShadowDialog.getLatestDialog() as ComponentDialog
+            viewer.onBackPressedDispatcher.onBackPressed()
+            assertEquals(TopLevelDestination.NOTIFICATIONS, selected.value)
+            assertEquals(listOf(NotificationsKey, thread), notifications.toList())
+            assertEquals(listOf(PostListKey), stacks.getValue(TopLevelDestination.HOME).toList())
+        }
     }
 
     @Test

@@ -5,6 +5,7 @@ import io.github.nodyssey.data.composer.PostEditTarget
 import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.sticker.StickerAddTab
 import kotlinx.serialization.Serializable
+import kotlin.uuid.Uuid
 
 /** The four bottom-navigation destinations. */
 @Serializable
@@ -400,6 +401,11 @@ data object ReportCompareKey : NavKey
 data class ImageViewerKey(
     val urls: List<String>,
     val index: Int = 0,
+    // Restore the viewer window even when process death has discarded the in-memory sheet.
+    val overConversation: Boolean = false,
+    // NavDisplay retains outgoing content during exit. A second tap on the same image needs a
+    // distinct content key so it cannot inherit that window's animation or drag offset.
+    private val instanceId: String = Uuid.random().toString(),
 ) : NavKey
 
 /**
