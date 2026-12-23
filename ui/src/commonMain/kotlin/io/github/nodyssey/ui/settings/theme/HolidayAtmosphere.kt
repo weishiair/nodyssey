@@ -191,9 +191,9 @@ internal fun HolidayHeaderPill(
     holiday: Holiday,
     compact: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     onLongClickEasterEgg: () -> Unit = {},
     ambientActive: Boolean = true,
-    modifier: Modifier = Modifier,
 ) {
     val label = stringResource(holiday.label)
     val scheme = MaterialTheme.colorScheme
@@ -346,10 +346,10 @@ internal fun HolidayHeaderPill(
 internal fun InteractiveHolidayMedallion(
     holiday: Holiday,
     darkTheme: Boolean,
+    modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     onTapBurst: () -> Unit = {},
     staticBurstOverride: Float? = null,
-    modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotionEnabled() || LocalEinkMode.current
     val atmosphere = remember(holiday, darkTheme) { holiday.atmosphere(darkTheme) }

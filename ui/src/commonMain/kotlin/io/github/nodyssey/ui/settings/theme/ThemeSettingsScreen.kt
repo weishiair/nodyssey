@@ -107,8 +107,8 @@ import org.jetbrains.compose.resources.stringResource
 fun ThemeSettingsRoute(
     viewModel: ThemeSettingsViewModel,
     onBack: () -> Unit,
-    onOpenPreferences: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenPreferences: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ThemeSettingsScreen(
