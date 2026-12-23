@@ -2054,6 +2054,61 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(5, withRootState.firstIndexOfPage(2, withRootIndex))
     }
 
+    @Test
+    fun `pending page scroll in tree mode expands collapsed ancestors hiding the target page before scrolling`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+        val expandedRequests = mutableListOf<Int>()
+        var scrollHandled = 0
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "collapsed page jump",
+                body = content("opening"),
+                comments = listOf(floor1, floor11, floor21),
+                commentPages = listOf(1, 2, 3),
+                firstLoadedPage = 1,
+                lastLoadedPage = 3,
+                totalPages = 3,
+                nestedReplyMode = NestedReplyMode.TREE,
+                collapsedTreeFloors = setOf(1),
+                pendingScroll = PendingScroll(page = 2, floor = null),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onExpandTreeAncestors = { floor ->
+                        expandedRequests += floor
+                        val ancestors = ReadingIndex(state).nestedGraph.ancestorFloorsOf(floor).toSet()
+                        state = state.copy(collapsedTreeFloors = state.collapsedTreeFloors - ancestors)
+                    },
+                    onScrollHandled = {
+                        scrollHandled++
+                        state = state.copy(pendingScroll = null)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(11), expandedRequests)
+        assertEquals(emptySet<Int>(), state.collapsedTreeFloors)
+        assertEquals(1, scrollHandled)
+        composeRule.onNodeWithText("reply p2").assertIsDisplayed()
+    }
+
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
     private fun jumpedState(
         floors: List<Int> = (121..130).toList(),

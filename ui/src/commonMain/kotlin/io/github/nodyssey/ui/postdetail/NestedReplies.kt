@@ -488,6 +488,14 @@ private class PendingTreeRow(
     val sourcePage: Int,
 )
 
+private class TreeVisitFrame(
+    val commentIndex: Int,
+    val floor: Int?,
+    val depth: Int,
+    val directParentFloor: Int?,
+    val replyToAuthor: String?,
+)
+
 private fun buildTreeProjection(
     comments: List<PostContent>,
     commentSourcePages: List<Int>,
@@ -502,25 +510,65 @@ private fun buildTreeProjection(
 ): TreeProjection {
     val attachedChildIndices = HashSet<Int>()
     val loadedChildrenByParentFloor = HashMap<Int, MutableList<Int>>()
+    val nearestLoadedForUnloaded = HashMap<Int, Int>()
+    val loadedRootByFloor = HashMap<Int, Int>(loadedIndexByFloor.size)
 
     fun nearestLoadedParentFloor(floor: Int): Int? {
-        val visited = HashSet<Int>(4).apply { add(floor) }
-        var parent = directParentByFloor[floor]
-        while (parent != null && visited.add(parent)) {
-            if (parent in loadedIndexByFloor) return parent
-            parent = directParentByFloor[parent]
+        val firstParent = directParentByFloor[floor] ?: return null
+        if (firstParent in loadedIndexByFloor) return firstParent
+        nearestLoadedForUnloaded[firstParent]?.let { cached ->
+            return cached.takeIf { it > 0 }
         }
-        return null
+        var current: Int = firstParent
+        var path: MutableList<Int>? = null
+        val visited = HashSet<Int>(4).apply { add(floor) }
+        var resolved = 0
+        while (visited.add(current)) {
+            if (current in loadedIndexByFloor) {
+                resolved = current
+                break
+            }
+            val cached = nearestLoadedForUnloaded[current]
+            if (cached != null) {
+                resolved = cached
+                break
+            }
+            if (path == null) path = mutableListOf(current) else path.add(current)
+            current = directParentByFloor[current] ?: break
+        }
+        path?.forEach { node -> nearestLoadedForUnloaded[node] = resolved }
+        return resolved.takeIf { it > 0 }
     }
 
+    // Path-compressed resolution guarantees amortized O(n) work even on deep linear reply chains.
     fun loadedRootFloorOf(startLoadedFloor: Int): Int {
+        loadedRootByFloor[startLoadedFloor]?.let { return it }
+        val firstParent = nearestLoadedParentFloor(startLoadedFloor)
+            ?: run {
+                loadedRootByFloor[startLoadedFloor] = startLoadedFloor
+                return startLoadedFloor
+            }
+        loadedRootByFloor[firstParent]?.let { cachedRoot ->
+            loadedRootByFloor[startLoadedFloor] = cachedRoot
+            return cachedRoot
+        }
+        var current: Int = firstParent
+        var path: MutableList<Int>? = null
         val visited = HashSet<Int>(4).apply { add(startLoadedFloor) }
-        var current = startLoadedFloor
         while (true) {
-            val next = nearestLoadedParentFloor(current) ?: return current
-            if (!visited.add(next)) return current
+            loadedRootByFloor[current]?.let { cachedRoot ->
+                current = cachedRoot
+                break
+            }
+            if (!visited.add(current)) break
+            val next = nearestLoadedParentFloor(current) ?: break
+            if (path == null) path = mutableListOf(current) else path.add(current)
             current = next
         }
+        loadedRootByFloor[startLoadedFloor] = current
+        loadedRootByFloor[current] = current
+        path?.forEach { node -> loadedRootByFloor[node] = current }
+        return current
     }
 
     for (index in comments.indices) {
@@ -530,6 +578,7 @@ private fun buildTreeProjection(
         // root (e.g. #1 while reading page 2's #11 -> #12) never detaches #12 from #11.
         val loadedParent = nearestLoadedParentFloor(floor) ?: continue
         val loadedRootFloor = loadedRootFloorOf(loadedParent)
+        loadedRootByFloor[floor] = loadedRootFloor
         val loadedRootContent = floorContentByNumber[loadedRootFloor]?.content
         val rootIsHiddenBlocked = loadedRootContent?.isBlocked == true && !showBlockedContent
         if (rootIsHiddenBlocked) continue
@@ -542,17 +591,38 @@ private fun buildTreeProjection(
     }
 
     val descendantCounts = HashMap<Int, Int>(loadedChildrenByParentFloor.size)
-    fun countDescendants(floor: Int): Int {
-        descendantCounts[floor]?.let { return it }
-        val children = loadedChildrenByParentFloor[floor] ?: return 0
-        var total = 0
-        for (childIndex in children) {
-            total += 1
-            val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
-            if (childFloor != null) total += countDescendants(childFloor)
+    fun countDescendants(startFloor: Int): Int {
+        descendantCounts[startFloor]?.let { return it }
+        val pending = ArrayDeque<Int>()
+        val order = ArrayList<Int>()
+        pending.addLast(startFloor)
+        while (pending.isNotEmpty()) {
+            val floor = pending.removeLast()
+            if (floor in descendantCounts) continue
+            val children = loadedChildrenByParentFloor[floor]
+            if (children == null) {
+                descendantCounts[floor] = 0
+                continue
+            }
+            order += floor
+            for (childIndex in children) {
+                val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                if (childFloor != null && childFloor !in descendantCounts) {
+                    pending.addLast(childFloor)
+                }
+            }
         }
-        descendantCounts[floor] = total
-        return total
+        for (i in order.lastIndex downTo 0) {
+            val floor = order[i]
+            var total = 0
+            for (childIndex in loadedChildrenByParentFloor[floor].orEmpty()) {
+                total += 1
+                val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                if (childFloor != null) total += descendantCounts[childFloor] ?: 0
+            }
+            descendantCounts[floor] = total
+        }
+        return descendantCounts[startFloor] ?: 0
     }
 
     val visibleIndices = ArrayList<Int>(comments.size)
@@ -583,70 +653,69 @@ private fun buildTreeProjection(
             ?: rootFloor?.let(NodeSeekSite::pageOfFloor)
             ?: 1
         val treeBuffer = ArrayList<PendingTreeRow>()
-
-        fun visit(
-            commentIndex: Int,
-            floor: Int?,
-            depth: Int,
-            directParentFloor: Int?,
-            replyToAuthor: String?,
-        ) {
+        val visitStack = ArrayDeque<TreeVisitFrame>()
+        visitStack.addLast(
+            TreeVisitFrame(
+                commentIndex = rootIndex,
+                floor = rootFloor,
+                depth = 0,
+                directParentFloor = null,
+                replyToAuthor = null,
+            ),
+        )
+        while (visitStack.isNotEmpty()) {
+            val frame = visitStack.removeLast()
             val children =
-                if (!isHotCopy && floor != null) {
-                    loadedChildrenByParentFloor[floor].orEmpty()
+                if (!isHotCopy && frame.floor != null) {
+                    loadedChildrenByParentFloor[frame.floor].orEmpty()
                 } else {
                     emptyList()
                 }
             val hasChildren = children.isNotEmpty()
-            val isCollapsed = hasChildren && floor != null && floor in collapsedTreeFloors
-            val totalDescendants = if (hasChildren && floor != null) countDescendants(floor) else 0
-            val commentPage = commentSourcePages.getOrNull(commentIndex)
-                ?: floor?.let(NodeSeekSite::pageOfFloor)
+            val isCollapsed = hasChildren && frame.floor != null && frame.floor in collapsedTreeFloors
+            val totalDescendants = if (hasChildren && frame.floor != null) countDescendants(frame.floor) else 0
+            val commentPage = commentSourcePages.getOrNull(frame.commentIndex)
+                ?: frame.floor?.let(NodeSeekSite::pageOfFloor)
                 ?: rootPage
             treeBuffer +=
                 PendingTreeRow(
-                    commentIndex = commentIndex,
-                    floorNumber = floor,
+                    commentIndex = frame.commentIndex,
+                    floorNumber = frame.floor,
                     rootFloor = rootFloor,
-                    directParentFloor = directParentFloor,
-                    replyToAuthor = replyToAuthor,
-                    depth = depth,
-                    visualDepth = depth.coerceAtMost(MAX_TREE_INDENT_DEPTH),
+                    directParentFloor = frame.directParentFloor,
+                    replyToAuthor = frame.replyToAuthor,
+                    depth = frame.depth,
+                    visualDepth = frame.depth.coerceAtMost(MAX_TREE_INDENT_DEPTH),
                     hasChildren = hasChildren,
                     isCollapsed = isCollapsed,
                     totalDescendantCount = totalDescendants,
-                    isCrossPage = depth > 0 && commentPage != rootPage,
+                    isCrossPage = frame.depth > 0 && commentPage != rootPage,
                     sourcePage = commentPage,
                 )
-            if (hasChildren && floor != null) {
+            if (hasChildren && frame.floor != null) {
                 if (isCollapsed) {
-                    recordCollapsedSubtree(floor, anchorFloor = floor)
+                    recordCollapsedSubtree(frame.floor, anchorFloor = frame.floor)
                 } else {
-                    for (childIndex in children) {
+                    for (i in children.lastIndex downTo 0) {
+                        val childIndex = children[i]
                         val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
-                        val trueParent = childFloor?.let(directParentByFloor::get) ?: floor
+                        val trueParent = childFloor?.let(directParentByFloor::get) ?: frame.floor
                         val targetAuthor =
                             childFloor?.let(directAuthorByFloor::get)
                                 ?: floorContentByNumber[trueParent]?.content?.authorName
-                        visit(
-                            commentIndex = childIndex,
-                            floor = childFloor,
-                            depth = depth + 1,
-                            directParentFloor = trueParent,
-                            replyToAuthor = targetAuthor,
+                        visitStack.addLast(
+                            TreeVisitFrame(
+                                commentIndex = childIndex,
+                                floor = childFloor,
+                                depth = frame.depth + 1,
+                                directParentFloor = trueParent,
+                                replyToAuthor = targetAuthor,
+                            ),
                         )
                     }
                 }
             }
         }
-
-        visit(
-            commentIndex = rootIndex,
-            floor = rootFloor,
-            depth = 0,
-            directParentFloor = null,
-            replyToAuthor = null,
-        )
 
         val outgoingMasks = IntArray(treeBuffer.size)
         var activeBelow = 0

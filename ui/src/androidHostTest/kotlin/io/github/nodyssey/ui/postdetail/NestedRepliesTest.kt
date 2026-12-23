@@ -610,4 +610,67 @@ class NestedRepliesTest {
         assertEquals(listOf(0, 1), afterPeekExpanded.treeRows.map { it.depth })
         assertEquals(11, afterPeekExpanded.treeRows[1].directParentFloor)
     }
+
+    @Test
+    fun `deep linear reply chain resolves roots with path compression and preserves collapsed and blocked behavior`() {
+        val chainLength = 2_000
+        val comments = ArrayList<PostContent>(chainLength)
+        comments += reply(1, "u1", listOf(paragraph(InlineNode.Text("root"))))
+        for (floor in 2..chainLength) {
+            comments += reply(
+                floor = floor,
+                author = "u$floor",
+                nodes = listOf(paragraph(ref("u${floor - 1}", floor - 1), InlineNode.Text(" reply $floor"))),
+            )
+        }
+        val pages = List(chainLength) { index -> (index / 10) + 1 }
+
+        val expanded = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = pages,
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+        )
+        assertEquals(chainLength, expanded.treeRows.size)
+        assertEquals(0, expanded.treeRows.first().depth)
+        assertEquals(chainLength - 1, expanded.treeRows.first().totalDescendantCount)
+        assertEquals(chainLength - 1, expanded.treeRows.last().depth)
+        assertEquals(MAX_TREE_INDENT_DEPTH, expanded.treeRows.last().visualDepth)
+        assertEquals(chainLength - 1, expanded.treeRows.last().directParentFloor)
+
+        val collapsed = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = pages,
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+            collapsedTreeFloors = setOf(1),
+        )
+        assertEquals(listOf(1), collapsed.treeRows.map { it.floorNumber })
+        assertEquals(chainLength - 1, collapsed.foldedCommentIndices.size)
+
+        // Blocked root protection must keep the whole descendant chain top-level when showBlockedContent=false.
+        val blockedChain = listOf(
+            comments[0].copy(isBlocked = true),
+            comments[1],
+            comments[2],
+        )
+        val blockedGraph = buildNestedReplyGraph(
+            comments = blockedChain,
+            commentSourcePages = listOf(1, 1, 1),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            showBlockedContent = false,
+            postId = 1L,
+        )
+        assertEquals(listOf(1, 2, 3), blockedGraph.treeRows.map { it.floorNumber })
+        assertEquals(listOf(0, 0, 0), blockedGraph.treeRows.map { it.depth })
+    }
 }

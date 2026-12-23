@@ -842,15 +842,9 @@ fun PostDetailScreen(
         val floor = NodeSeekSite.parseFloorNumber(target.floor)
         val openingPostReady = floor == 0 && state.body != null && !state.onlyAuthor
         if (!openingPostReady && state.commentPages.none { it >= target.page }) return@LaunchedEffect
-        if (
-            floor != null &&
-            floor > 0 &&
-            state.nestedReplyMode == NestedReplyMode.TREE &&
-            floor in readingIndex.foldedFloors &&
-            onExpandTreeAncestors != null &&
-            readingIndex.nestedGraph.ancestorFloorsOf(floor).any { it in state.collapsedTreeFloors }
-        ) {
-            onExpandTreeAncestors(floor)
+        val blockingFloor = state.collapsedTreeFloorForPendingScroll(target, readingIndex)
+        if (blockingFloor != null && onExpandTreeAncestors != null) {
+            onExpandTreeAncestors(blockingFloor)
             return@LaunchedEffect
         }
         // The floor when the site named one and it is on the page; otherwise the page's own start.
