@@ -370,6 +370,7 @@ fun PostDetailRoute(
         onToggleNestedReplies = viewModel::toggleNestedReplies,
         onSelectNestedReplyMode = viewModel::setNestedReplyMode,
         onToggleTreeBranchCollapsed = viewModel::toggleTreeBranchCollapsed,
+        onExpandTreeAncestors = viewModel::expandTreeAncestorsOf,
         onPeekQuote = viewModel::peekQuoteRef,
         onRetryQuotePeek = viewModel::retryQuotePeek,
         onDismissQuotePeek = viewModel::dismissQuotePeek,
@@ -473,6 +474,8 @@ fun PostDetailScreen(
     onSelectNestedReplyMode: ((NestedReplyMode) -> Unit)? = null,
     /** Collapses or expands a subtree branch in [NestedReplyMode.TREE]. */
     onToggleTreeBranchCollapsed: (Int) -> Unit = {},
+    /** Uncollapses any ancestor branches hiding a floor targeted by a scroll once loaded. */
+    onExpandTreeAncestors: ((Int) -> Unit)? = null,
     /** Opens the in-place quote preview card; null falls back directly to [onJumpToFloor]. */
     onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
     onRetryQuotePeek: () -> Unit = {},
@@ -785,6 +788,7 @@ fun PostDetailScreen(
         state.isAppending,
         state.error,
         state.body != null,
+        state.collapsedTreeFloors,
     ) {
         if (state.isLoading) return@LaunchedEffect
 
@@ -801,11 +805,21 @@ fun PostDetailScreen(
                 if (state.isAppending || state.lastLoadedPage < requestedLatest || state.comments.isEmpty()) {
                     return@LaunchedEffect
                 }
-                val targetIndex = state.latestFloorItemIndex(readingIndex)
                 val latestFloor = readingIndex.loadedFloor
+                if (
+                    state.nestedReplyMode == NestedReplyMode.TREE &&
+                    latestFloor > 0 &&
+                    latestFloor in readingIndex.foldedFloors &&
+                    onExpandTreeAncestors != null &&
+                    readingIndex.nestedGraph.ancestorFloorsOf(latestFloor).any { it in state.collapsedTreeFloors }
+                ) {
+                    onExpandTreeAncestors(latestFloor)
+                    return@LaunchedEffect
+                }
+                val targetIndex = state.latestFloorItemIndex(readingIndex)
                 listState.scrollToItem(targetIndex)
-                if (latestFloor in readingIndex.foldedFloors) {
-                    highlightedFloor = FloorHighlight(latestFloor)
+                if (latestFloor in readingIndex.foldedFloors || targetIndex != state.lastItemIndex(readingIndex)) {
+                    if (latestFloor > 0) highlightedFloor = FloorHighlight(latestFloor)
                 }
                 latestOnReadingPositionChange(requestedLatest, latestFloor.takeIf { it > 0 }?.let { "#$it" })
                 pendingLatestPage = null
@@ -828,6 +842,17 @@ fun PostDetailScreen(
         val floor = NodeSeekSite.parseFloorNumber(target.floor)
         val openingPostReady = floor == 0 && state.body != null && !state.onlyAuthor
         if (!openingPostReady && state.commentPages.none { it >= target.page }) return@LaunchedEffect
+        if (
+            floor != null &&
+            floor > 0 &&
+            state.nestedReplyMode == NestedReplyMode.TREE &&
+            floor in readingIndex.foldedFloors &&
+            onExpandTreeAncestors != null &&
+            readingIndex.nestedGraph.ancestorFloorsOf(floor).any { it in state.collapsedTreeFloors }
+        ) {
+            onExpandTreeAncestors(floor)
+            return@LaunchedEffect
+        }
         // The floor when the site named one and it is on the page; otherwise the page's own start.
         // A floor can be missing from the page it was computed for — it was deleted, or the thread
         // was renumbered under it — and landing on the right page beats not moving at all.
@@ -4552,22 +4577,22 @@ private fun PostDetailUiState.indexOfFloor(number: Int, reading: ReadingIndex): 
  * and the opening post sit above every page, and a reader who asked for page 12 asked for its floors,
  * not for the post they have already read. Page 1 keeps the whole top, which is where it begins.
  */
-private fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex): Int? {
+internal fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex): Int? {
     if (page <= firstLoadedPage) return if (firstLoadedPage > 1) headerItemCount else 0
-    val rootSlot =
-        if (reading.treeRows.isNotEmpty()) {
-            reading.visibleIndices.indices.firstOrNull { slot ->
-                reading.treeRows.getOrNull(slot)?.depth == 0 &&
-                    (commentPages.getOrNull(reading.visibleIndices[slot]) ?: firstLoadedPage) >= page
-            }
-        } else {
-            null
-        }
     val slot =
-        rootSlot
-            ?: reading.visibleIndices.indexOfFirst { (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
-    if (slot < 0) return null
-    return headerItemCount + slot
+        if (reading.treeRows.isNotEmpty()) {
+            fun pageAt(slotIndex: Int): Int =
+                commentPages.getOrNull(reading.visibleIndices[slotIndex]) ?: firstLoadedPage
+            val slots = reading.visibleIndices.indices
+            slots.firstOrNull { reading.treeRows.getOrNull(it)?.depth == 0 && pageAt(it) == page }
+                ?: slots.firstOrNull { pageAt(it) == page }
+                ?: slots.firstOrNull { reading.treeRows.getOrNull(it)?.depth == 0 && pageAt(it) > page }
+                ?: slots.firstOrNull { pageAt(it) > page }
+        } else {
+            reading.visibleIndices.indexOfFirst { (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
+                .takeIf { it >= 0 }
+        }
+    return slot?.plus(headerItemCount)
 }
 
 /**

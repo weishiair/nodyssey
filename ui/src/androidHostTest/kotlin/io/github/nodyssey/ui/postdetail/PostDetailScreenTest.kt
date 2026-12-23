@@ -2014,6 +2014,46 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(listOf(NestedReplyMode.GROUPED), selectedModes)
     }
 
+    @Test
+    fun `firstIndexOfPage in tree mode prefers target page root, then target page child, before later pages`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor12 = content("page 2 second child", author = "u12", floor = "#12").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2b")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+
+        // When every reply on page 2 is nested under page 1's #1, jumping to page 2 must land on #11
+        // (index 2 + 1 = 3) rather than overshooting to page 3's root #21 (index 2 + 3 = 5).
+        val allChildrenState = PostDetailUiState(
+            postId = 1,
+            title = "page jump tree",
+            body = content("opening"),
+            comments = listOf(floor1, floor11, floor12, floor21),
+            commentPages = listOf(1, 2, 2, 3),
+            firstLoadedPage = 1,
+            lastLoadedPage = 3,
+            totalPages = 3,
+            nestedReplyMode = NestedReplyMode.TREE,
+        )
+        val allChildrenIndex = ReadingIndex(allChildrenState)
+        assertEquals(listOf(1, 11, 12, 21), allChildrenIndex.treeRows.map { it.floorNumber })
+        assertEquals(3, allChildrenState.firstIndexOfPage(2, allChildrenIndex))
+
+        // When page 2 also has its own root #15, jumping to page 2 lands on #15 (slot 3 -> item 5)
+        // rather than hoisted child #11 inside page 1's tree.
+        val floor15 = content("page 2 root", author = "u15", floor = "#15")
+        val withRootState = allChildrenState.copy(
+            comments = listOf(floor1, floor11, floor12, floor15, floor21),
+            commentPages = listOf(1, 2, 2, 2, 3),
+        )
+        val withRootIndex = ReadingIndex(withRootState)
+        assertEquals(listOf(1, 11, 12, 15, 21), withRootIndex.treeRows.map { it.floorNumber })
+        assertEquals(5, withRootState.firstIndexOfPage(2, withRootIndex))
+    }
+
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
     private fun jumpedState(
         floors: List<Int> = (121..130).toList(),

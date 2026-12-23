@@ -561,4 +561,53 @@ class NestedRepliesTest {
             nodesWithoutDirectParentQuote(bareRef, directParentFloor = 1, currentPostId = 1L),
         )
     }
+
+    @Test
+    fun `peeking an unloaded cross-page root keeps loaded tree branches intact and preserves collapse state`() {
+        val floor1 = reply(1, "u1", listOf(paragraph(InlineNode.Text("第一页根楼"))))
+        val floor11 = reply(11, "u11", listOf(paragraph(ref("u1", 1), InlineNode.Text(" 第二页回复一楼"))))
+        val floor12 = reply(12, "u12", listOf(paragraph(ref("u11", 11), InlineNode.Text(" 回复十一楼"))))
+
+        val beforePeek = buildNestedReplyGraph(
+            comments = listOf(floor11, floor12),
+            commentSourcePages = listOf(2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+            collapsedTreeFloors = setOf(11),
+        )
+        assertEquals(listOf(11), beforePeek.treeRows.map { it.floorNumber })
+        assertEquals(setOf(1), beforePeek.foldedCommentIndices)
+
+        val afterPeekCollapsed = buildNestedReplyGraph(
+            comments = listOf(floor11, floor12),
+            commentSourcePages = listOf(2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+            peekedFloors = mapOf(1 to PeekedFloor(floor1, page = 1)),
+            collapsedTreeFloors = setOf(11),
+        )
+        assertEquals(listOf(11), afterPeekCollapsed.treeRows.map { it.floorNumber })
+        assertEquals(setOf(1), afterPeekCollapsed.foldedCommentIndices)
+        assertTrue(afterPeekCollapsed.treeRows.single().isCollapsed)
+
+        val afterPeekExpanded = buildNestedReplyGraph(
+            comments = listOf(floor11, floor12),
+            commentSourcePages = listOf(2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+            peekedFloors = mapOf(1 to PeekedFloor(floor1, page = 1)),
+        )
+        assertEquals(listOf(11, 12), afterPeekExpanded.treeRows.map { it.floorNumber })
+        assertEquals(listOf(0, 1), afterPeekExpanded.treeRows.map { it.depth })
+        assertEquals(11, afterPeekExpanded.treeRows[1].directParentFloor)
+    }
 }

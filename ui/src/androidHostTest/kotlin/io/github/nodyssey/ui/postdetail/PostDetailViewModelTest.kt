@@ -2657,6 +2657,90 @@ class PostDetailViewModelTest {
             assertEquals(PendingScroll(page = 1, floor = "#5"), afterJump.pendingScroll)
         }
 
+    @Test
+    fun `publishing a reply under a collapsed tree root expands that root after reload and lands on the new floor`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+                commentId = 2,
+                floor = "#2",
+                authorName = "u2",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 旧回复")))),
+            )
+            val floor3 = FakePostRemoteDataSource.content("三楼").copy(
+                commentId = 3,
+                floor = "#3",
+                authorName = "me",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 刚发的回复")))),
+            )
+            var published = false
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                    comments = if (published) listOf(floor1, floor2, floor3) else listOf(floor1, floor2),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(listOf(1), requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber })
+
+            // Publish #3 replying to collapsed #1: #3 is unknown until the page reloads.
+            published = true
+            vm.showPublishedReply(3)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 2, 3), index.treeRows.map { it.floorNumber })
+            assertEquals(2, index.floorPositions[3])
+            assertEquals(PendingScroll(page = 1, floor = "#3"), state.pendingScroll)
+        }
+
+    @Test
+    fun `cross-page jump to an unloaded child of a collapsed root expands the root once the page arrives`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+                commentId = 2,
+                floor = "#2",
+                authorName = "u2",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 同页子回复")))),
+            )
+            val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+                commentId = 11,
+                floor = "#11",
+                authorName = "u11",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 跨页子回复")))),
+            )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1, floor2) else listOf(floor11),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(setOf(1), vm.uiState.value.collapsedTreeFloors)
+
+            // Jump to unloaded #11 on page 2 while #1 is collapsed.
+            vm.jumpToFloor("#11")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 2, 11), index.treeRows.map { it.floorNumber })
+            assertEquals(2, index.floorPositions[11])
+            assertEquals(PendingScroll(page = 2, floor = "#11"), state.pendingScroll)
+        }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

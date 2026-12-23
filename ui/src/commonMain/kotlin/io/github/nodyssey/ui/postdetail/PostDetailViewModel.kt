@@ -155,6 +155,26 @@ class PostDetailViewModel(
                 }
             }
         }
+        // Uncollapse any tree ancestors hiding an explicit jump or just-published reply once the
+        // target floor has actually arrived in the loaded graph (before publishing the snapshot).
+        val pendingFloor = projected.pendingScroll?.floor?.let(NodeSeekSite::parseFloorNumber)
+        if (
+            pendingFloor != null &&
+            pendingFloor > 0 &&
+            projected.nestedReplyMode == NestedReplyMode.TREE &&
+            projected.collapsedTreeFloors.isNotEmpty()
+        ) {
+            val ancestorsToExpand =
+                projected.readingIndex?.nestedGraph?.ancestorFloorsOf(pendingFloor)
+                    ?.filter { it in projected.collapsedTreeFloors }
+                    .orEmpty()
+            if (ancestorsToExpand.isNotEmpty()) {
+                sourceState.update { current ->
+                    current.copy(collapsedTreeFloors = current.collapsedTreeFloors - ancestorsToExpand.toSet())
+                }
+                projected = readingViews.viewOf(sourceState.value)
+            }
+        }
         _uiState.value = projected
     }
 

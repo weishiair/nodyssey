@@ -425,7 +425,6 @@ internal fun buildNestedReplyGraph(
                 isCrossPageHotCopy = isCrossPageHotCopy,
                 loadedIndexByFloor = loadedIndexByFloor,
                 floorContentByNumber = floorContentByNumber,
-                resolvedRootByFloor = resolvedRootByFloor,
                 directParentByFloor = directParentByFloor,
                 directAuthorByFloor = directAuthorByFloor,
                 sortedChildrenByRoot = sortedChildren,
@@ -495,7 +494,6 @@ private fun buildTreeProjection(
     isCrossPageHotCopy: (Int) -> Boolean,
     loadedIndexByFloor: Map<Int, Int>,
     floorContentByNumber: Map<Int, PeekedFloor>,
-    resolvedRootByFloor: Map<Int, Int>,
     directParentByFloor: Map<Int, Int>,
     directAuthorByFloor: Map<Int, String>,
     sortedChildrenByRoot: Map<Int, List<NestedReplyEntry>>,
@@ -515,15 +513,26 @@ private fun buildTreeProjection(
         return null
     }
 
+    fun loadedRootFloorOf(startLoadedFloor: Int): Int {
+        val visited = HashSet<Int>(4).apply { add(startLoadedFloor) }
+        var current = startLoadedFloor
+        while (true) {
+            val next = nearestLoadedParentFloor(current) ?: return current
+            if (!visited.add(next)) return current
+            current = next
+        }
+    }
+
     for (index in comments.indices) {
         if (isCrossPageHotCopy(index)) continue
         val floor = NodeSeekSite.parseFloorNumber(comments[index].floor) ?: continue
-        val rootFloor = resolvedRootByFloor[floor] ?: continue
-        if (rootFloor !in loadedIndexByFloor) continue
-        val rootContent = floorContentByNumber[rootFloor]?.content
-        val rootIsHiddenBlocked = rootContent?.isBlocked == true && !showBlockedContent
-        if (rootIsHiddenBlocked) continue
+        // Build the on-screen tree strictly from loaded ancestors so peeking an unloaded cross-page
+        // root (e.g. #1 while reading page 2's #11 -> #12) never detaches #12 from #11.
         val loadedParent = nearestLoadedParentFloor(floor) ?: continue
+        val loadedRootFloor = loadedRootFloorOf(loadedParent)
+        val loadedRootContent = floorContentByNumber[loadedRootFloor]?.content
+        val rootIsHiddenBlocked = loadedRootContent?.isBlocked == true && !showBlockedContent
+        if (rootIsHiddenBlocked) continue
         attachedChildIndices += index
         loadedChildrenByParentFloor.getOrPut(loadedParent) { mutableListOf() }.add(index)
     }
