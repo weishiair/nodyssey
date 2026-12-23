@@ -2608,6 +2608,55 @@ class PostDetailViewModelTest {
             assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
         }
 
+    @Test
+    fun `switching to tree mode collapses branches and auto-expands ancestors when jumping to a hidden descendant`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "路远湖平")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(commentId = 2, floor = "#2", authorName = "feelym")
+            val floor3 = FakePostRemoteDataSource.content("三楼").copy(
+                commentId = 3,
+                floor = "#3",
+                authorName = "kyrie",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("路远湖平", "#1", "/post-42-1#1"), InlineNode.Text(" 回复一楼")))),
+            )
+            val floor5 = FakePostRemoteDataSource.content("五楼").copy(
+                commentId = 5,
+                floor = "#5",
+                authorName = "路远湖平",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("kyrie", "#3", "/post-42-1#3"), InlineNode.Text(" 回复三楼")))),
+            )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                    comments = listOf(floor1, floor2, floor3, floor5),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            advanceUntilIdle()
+            val expanded = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(NestedReplyMode.TREE, vm.uiState.value.nestedReplyMode)
+            assertEquals(listOf(1, 3, 5, 2), expanded.treeRows.map { it.floorNumber })
+
+            vm.toggleTreeBranchCollapsed(3)
+            advanceUntilIdle()
+            val collapsed = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(listOf(1, 3, 2), collapsed.treeRows.map { it.floorNumber })
+            assertEquals(setOf(5), collapsed.foldedFloors)
+            assertEquals(1, collapsed.floorPositions[5])
+
+            // Jumping to hidden #5 expands its collapsed ancestor #3 and targets #5 directly.
+            vm.jumpToFloor("#5")
+            advanceUntilIdle()
+            val afterJump = vm.uiState.value
+            assertTrue(afterJump.collapsedTreeFloors.isEmpty())
+            val restored = requireNotNull(afterJump.readingIndex)
+            assertEquals(listOf(1, 3, 5, 2), restored.treeRows.map { it.floorNumber })
+            assertEquals(2, restored.floorPositions[5])
+            assertEquals(PendingScroll(page = 1, floor = "#5"), afterJump.pendingScroll)
+        }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(

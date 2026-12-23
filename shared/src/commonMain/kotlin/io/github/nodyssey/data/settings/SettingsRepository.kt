@@ -1276,11 +1276,12 @@ enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
  * How replies quoting an earlier floor are organised in the thread view.
  *
  * Stored by name on disk, so constants may be added but never renamed. [GROUPED] embeds replies
- * under their root floor and hides the duplicate top-level rows in the loaded window; [INLINE]
- * embeds the same preview pod while keeping every floor in its original linear position; [OFF]
- * restores the site's flat numbered floor stream.
+ * under their root floor and hides the duplicate top-level rows in the loaded window; [TREE]
+ * expands replies inline under their direct parent as a collapsible multi-level thread tree;
+ * [INLINE] embeds the same preview pod while keeping every floor in its original linear position;
+ * [OFF] restores the site's flat numbered floor stream.
  */
-enum class NestedReplyMode { OFF, GROUPED, INLINE }
+enum class NestedReplyMode { OFF, GROUPED, TREE, INLINE }
 
 /**
  * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]

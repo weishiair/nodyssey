@@ -377,4 +377,188 @@ class NestedRepliesTest {
         assertEquals((2..200).toList(), graph.conversationChildren(1).map { it.floorNumber })
         assertEquals(1, graph.rootOf(200))
     }
+
+    @Test
+    fun `tree mode orders branches in pre-order DFS and tracks continuous outgoing rail masks across siblings`() {
+        val comments = listOf(
+            reply(1, "路远湖平", listOf(paragraph(InlineNode.Text("一楼根回复")))),
+            reply(2, "feelym", listOf(paragraph(InlineNode.Text("二楼根回复")))),
+            reply(3, "kyrie", listOf(paragraph(ref("路远湖平", 1), InlineNode.Text(" 回复一楼")))),
+            reply(4, "kyrie", listOf(paragraph(ref("feelym", 2), InlineNode.Text(" 回复二楼")))),
+            reply(6, "momo", listOf(paragraph(ref("路远湖平", 1), InlineNode.Text(" 一楼第二个子回复")))),
+            reply(13, "路远湖平", listOf(paragraph(ref("kyrie", 3), InlineNode.Text(" 回复三楼")))),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1, 1, 1, 1, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+        )
+
+        // Pre-order DFS: (#1 -> #3 -> #13, #6), then (#2 -> #4).
+        assertEquals(listOf(0, 2, 5, 4, 1, 3), graph.visibleCommentIndices)
+        assertEquals(listOf(1, 3, 13, 6, 2, 4), graph.treeRows.map { it.floorNumber })
+        assertEquals(listOf(0, 1, 2, 1, 0, 1), graph.treeRows.map { it.depth })
+        assertEquals(listOf(true, false, false, false, true, false), graph.treeRows.map { it.isTreeStart })
+        assertEquals(listOf(false, false, false, true, false, true), graph.treeRows.map { it.isTreeEnd })
+        assertTrue(graph.inlinePodChildren(1).isEmpty())
+
+        // #1 has child #3 below -> rail 0 exits bottom.
+        assertTrue(graph.treeRows[0].hasOutgoingRail(0))
+        // #3 has child #13 below (rail 1) AND uncle sibling #6 later (rail 0).
+        assertTrue(graph.treeRows[1].hasOutgoingRail(0))
+        assertTrue(graph.treeRows[1].hasOutgoingRail(1))
+        // #13 is last child of #3 (rail 1 stops), while #1's sibling #6 still needs rail 0.
+        assertTrue(graph.treeRows[2].hasOutgoingRail(0))
+        assertFalse(graph.treeRows[2].hasOutgoingRail(1))
+        assertTrue(graph.treeRows[2].isCrossPage)
+        assertEquals(2, graph.treeRows[2].sourcePage)
+        // #6 finishes #1's tree -> no outgoing rails.
+        assertEquals(0, graph.treeRows[3].outgoingRailsMask)
+        // #2 -> #4.
+        assertTrue(graph.treeRows[4].hasOutgoingRail(0))
+        assertEquals(0, graph.treeRows[5].outgoingRailsMask)
+    }
+
+    @Test
+    fun `tree mode clamps indentation beyond max depth while preserving rail continuity to uncle branches`() {
+        val comments = listOf(
+            reply(1, "u1", listOf(paragraph(InlineNode.Text("d0")))),
+            reply(2, "u2", listOf(paragraph(ref("u1", 1), InlineNode.Text(" d1")))),
+            reply(3, "u3", listOf(paragraph(ref("u2", 2), InlineNode.Text(" d2")))),
+            reply(4, "u4", listOf(paragraph(ref("u3", 3), InlineNode.Text(" d3")))),
+            reply(5, "u5", listOf(paragraph(ref("u4", 4), InlineNode.Text(" d4")))),
+            reply(6, "u6", listOf(paragraph(ref("u5", 5), InlineNode.Text(" d5")))),
+            reply(7, "u7", listOf(paragraph(ref("u2", 2), InlineNode.Text(" sibling of #3")))),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = List(comments.size) { 1 },
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+        )
+
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7), graph.treeRows.map { it.floorNumber })
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 2), graph.treeRows.map { it.depth })
+        assertEquals(listOf(0, 1, 2, 3, 3, 3, 2), graph.treeRows.map { it.visualDepth })
+        assertEquals("u5", graph.treeRows[5].replyToAuthor)
+        assertEquals(5, graph.treeRows[5].directParentFloor)
+
+        // While walking clamped nodes #4 -> #5 -> #6, rail 2 connects them down to #6 and rail 1
+        // stays continuously alive down to uncle sibling #7.
+        assertTrue(graph.treeRows[3].hasOutgoingRail(1))
+        assertTrue(graph.treeRows[3].hasOutgoingRail(2))
+        assertTrue(graph.treeRows[4].hasOutgoingRail(1))
+        assertTrue(graph.treeRows[4].hasOutgoingRail(2))
+        // #6 finishes the depth>=3 run (rail 2 stops) while rail 1 continues into #7.
+        assertTrue(graph.treeRows[5].hasOutgoingRail(1))
+        assertFalse(graph.treeRows[5].hasOutgoingRail(2))
+        assertEquals(0, graph.treeRows[6].outgoingRailsMask)
+    }
+
+    @Test
+    fun `collapsing a tree branch hides its descendants and anchors them to the collapsed floor`() {
+        val comments = listOf(
+            reply(1, "u1", listOf(paragraph(InlineNode.Text("root")))),
+            reply(3, "u3", listOf(paragraph(ref("u1", 1), InlineNode.Text(" mid")))),
+            reply(5, "u5", listOf(paragraph(ref("u3", 3), InlineNode.Text(" child")))),
+            reply(6, "u6", listOf(paragraph(ref("u1", 1), InlineNode.Text(" sibling")))),
+            reply(8, "u8", listOf(paragraph(ref("u5", 5), InlineNode.Text(" grandchild")))),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = List(comments.size) { 1 },
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            postId = 1L,
+            collapsedTreeFloors = setOf(3),
+        )
+
+        assertEquals(listOf(1, 3, 6), graph.treeRows.map { it.floorNumber })
+        assertEquals(setOf(2, 4), graph.foldedCommentIndices)
+        assertEquals(3, graph.foldedAnchorFloor(2))
+        assertEquals(3, graph.foldedAnchorFloor(4))
+        assertEquals(listOf(5, 3, 1), graph.ancestorFloorsOf(8))
+
+        val collapsedRow = graph.treeRows[1]
+        assertTrue(collapsedRow.isCollapsed)
+        assertTrue(collapsedRow.hasChildren)
+        assertEquals(2, collapsedRow.totalDescendantCount)
+        // Rail 1 stops because #3 is collapsed; rail 0 continues to sibling #6.
+        assertFalse(collapsedRow.hasOutgoingRail(1))
+        assertTrue(collapsedRow.hasOutgoingRail(0))
+    }
+
+    @Test
+    fun `tree mode keeps normal children visible when root is blocked and surfaces extra peeked cross-page count`() {
+        val blockedRoot = reply(1, "blocked", listOf(paragraph(InlineNode.Text("blocked")))).copy(isBlocked = true)
+        val childOfBlocked = reply(2, "normal", listOf(paragraph(ref("blocked", 1), InlineNode.Text(" reply"))))
+        val openRoot = reply(3, "open", listOf(paragraph(InlineNode.Text("open root"))))
+        val peekedCrossPage = reply(15, "later", listOf(paragraph(ref("open", 3), InlineNode.Text(" page 2 reply"))))
+
+        val graph = buildNestedReplyGraph(
+            comments = listOf(blockedRoot, childOfBlocked, openRoot),
+            commentSourcePages = listOf(1, 1, 1),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.TREE,
+            onlyAuthor = false,
+            showBlockedContent = false,
+            postId = 1L,
+            peekedFloors = mapOf(15 to PeekedFloor(peekedCrossPage, page = 2)),
+        )
+
+        // Child of hidden blocked root stays top-level (depth 0).
+        assertEquals(listOf(1, 2, 3), graph.treeRows.map { it.floorNumber })
+        assertEquals(listOf(0, 0, 0), graph.treeRows.map { it.depth })
+        // Open root surfaces the out-of-band cross-page reply count on its tree end row.
+        assertEquals(1, graph.treeRows[2].extraCrossPageCount)
+    }
+
+    @Test
+    fun `nodesWithoutDirectParentQuote strips redundant direct parent quote and leading ref without blanking bodies`() {
+        val leadRefOnly = listOf(paragraph(ref("路远湖平", 1), InlineNode.Text(" 有现成的肯定用现成的")))
+        assertEquals(
+            listOf(paragraph(InlineNode.Text("有现成的肯定用现成的"))),
+            nodesWithoutDirectParentQuote(leadRefOnly, directParentFloor = 1, currentPostId = 1L),
+        )
+
+        val quoteAndLeadRef = listOf(
+            RichNode.Quote(listOf(paragraph(ref("路远湖平", 1), InlineNode.Text(" 原话")))),
+            paragraph(ref("路远湖平", 1), InlineNode.Text(" 同意")),
+        )
+        assertEquals(
+            listOf(paragraph(InlineNode.Text("同意"))),
+            nodesWithoutDirectParentQuote(quoteAndLeadRef, directParentFloor = 1, currentPostId = 1L),
+        )
+
+        val differentFloorRef = listOf(paragraph(ref("momo", 2), InlineNode.Text(" 顺便看二楼")))
+        assertEquals(
+            differentFloorRef,
+            nodesWithoutDirectParentQuote(differentFloorRef, directParentFloor = 1, currentPostId = 1L),
+        )
+
+        val midSentenceRef = listOf(paragraph(InlineNode.Text("我赞同 "), ref("路远湖平", 1), InlineNode.Text(" 的看法")))
+        assertEquals(
+            midSentenceRef,
+            nodesWithoutDirectParentQuote(midSentenceRef, directParentFloor = 1, currentPostId = 1L),
+        )
+
+        val bareRef = listOf(paragraph(ref("路远湖平", 1)))
+        assertEquals(
+            bareRef,
+            nodesWithoutDirectParentQuote(bareRef, directParentFloor = 1, currentPostId = 1L),
+        )
+    }
 }

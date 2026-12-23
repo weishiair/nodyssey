@@ -42,6 +42,7 @@ import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.size.Size
 import io.github.nodyssey.ThreadPreview
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
@@ -107,6 +108,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         onLoadPrevious: () -> Unit = {},
         onJumpToFloor: (String) -> Unit = {},
         onToggleNestedReplies: (() -> Unit)? = null,
+        onSelectNestedReplyMode: ((NestedReplyMode) -> Unit)? = null,
+        onToggleTreeBranchCollapsed: (Int) -> Unit = {},
         onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
         onJumpFromQuotePeek: () -> Unit = {},
         onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
@@ -131,6 +134,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                     onLoadPrevious = onLoadPrevious,
                     onJumpToFloor = onJumpToFloor,
                     onToggleNestedReplies = onToggleNestedReplies,
+                    onSelectNestedReplyMode = onSelectNestedReplyMode,
+                    onToggleTreeBranchCollapsed = onToggleTreeBranchCollapsed,
                     onPeekQuote = onPeekQuote,
                     onJumpFromQuotePeek = onJumpFromQuotePeek,
                     onOpenConversation = onOpenConversation,
@@ -1918,6 +1923,95 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         }
         composeRule.onNodeWithText("第二页唯一一条最新回复").assertIsDisplayed()
         assertEquals(2 to "#11", reported.lastOrNull())
+    }
+
+    @Test
+    fun `tree mode renders inline descendants without duplicate parent refs, collapses branches, and switches mode`() {
+        val selectedModes = mutableListOf<NestedReplyMode>()
+        val floor1 = content("现在不用模板了", author = "路远湖平", floor = "#1")
+        val floor3 = content("有现成的肯定用现成的", author = "kyrie", floor = "#3").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("路远湖平", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" 有现成的肯定用现成的"),
+                    ),
+                ),
+            ),
+        )
+        val floor13 = content("不一定模板很多功能用不上", author = "路远湖平", floor = "#13").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("kyrie", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 不一定模板很多功能用不上"),
+                    ),
+                ),
+            ),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "tree thread",
+                body = content("opening"),
+                comments = listOf(floor1, floor3, floor13),
+                commentPages = listOf(1, 1, 1),
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 1,
+                hasNextPage = false,
+                nestedReplyMode = NestedReplyMode.TREE,
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onSelectNestedReplyMode = { mode ->
+                        selectedModes += mode
+                        state = state.copy(nestedReplyMode = mode)
+                    },
+                    onToggleTreeBranchCollapsed = { floor ->
+                        val next =
+                            if (floor in state.collapsedTreeFloors) {
+                                state.collapsedTreeFloors - floor
+                            } else {
+                                state.collapsedTreeFloors + floor
+                            }
+                        state = state.copy(collapsedTreeFloors = next)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("有现成的肯定用现成的").assertIsDisplayed()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Collapse #3's branch (the second collapse button after #1's).
+        composeRule.onAllNodesWithContentDescription("收起回复")[1].performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("不一定模板很多功能用不上").assertCountEquals(0)
+        composeRule.onNodeWithText("展开 1 条回复").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Switch mode right from the comments header dropdown.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("树状").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("归组").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(NestedReplyMode.GROUPED), selectedModes)
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
