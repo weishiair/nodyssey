@@ -54,12 +54,12 @@ fun themeSummary(settings: UserSettings): String {
                     ?.takeIf { it.isNotBlank() }
                     ?: Color(settings.seedColor).toHexString()
         }
-    val base =
-        if (activePreset(settings)?.hasFixedColors == true) {
-            colour
-        } else {
-            colour + " · " + stringResource(paletteStyleLabel(settings.paletteStyle))
-        }
+    val holiday = LocalActiveHoliday.current
+    val base = when {
+        holiday != null -> stringResource(holiday.label)
+        activePreset(settings)?.hasFixedColors == true -> colour
+        else -> colour + " · " + stringResource(paletteStyleLabel(settings.paletteStyle))
+    }
     return if (frostedGlassConfigurable && settings.effectiveFrostedGlass && !settings.einkMode) {
         base + " · " + stringResource(Res.string.settings_frosted_glass)
     } else {
@@ -98,6 +98,15 @@ fun ThemeSummaryDot(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    LocalActiveHoliday.current?.let { holiday ->
+        HolidayEmblem(
+            holiday = holiday,
+            modifier = modifier
+                .size(24.dp)
+                .alpha(if (enabled) 1f else DISABLED_ALPHA),
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val preset = activePreset(settings)
     val avatar = preset?.avatar

@@ -3,6 +3,7 @@ package io.github.plaza.designsys.theme
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.LocalTonalElevationEnabled
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -132,15 +133,17 @@ fun PlazaTheme(
     einkMode: Boolean = false,
     /** 毛玻璃质感; see [LocalFrostedGlass]. Also forced on where UIKit draws the controls; ignored when [einkMode] is active. */
     frostedGlass: Boolean = false,
+    /** A temporary palette (e.g. holiday theme) takes precedence over saved colours, except on e-ink. */
+    schemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val neutralSurfaces = pureWhite && !einkMode
+    val neutralSurfaces = pureWhite && !einkMode && schemeOverride == null
     val activeFrostedGlass = frostedGlassInForce(frostedGlass, einkMode)
     // Asked for only when it could win: 角色预设 beats it, and building a scheme that is about to be
     // discarded is work on every recomposition of the whole app. Null means this platform — or this
     // Android version — has no system palette; see [platformSystemColorScheme].
     val systemColorScheme =
-        if (useSystemPalette && characterPalette == null && softPalette == null && !einkMode && !neutralSurfaces) {
+        if (useSystemPalette && schemeOverride == null && characterPalette == null && softPalette == null && !einkMode && !neutralSurfaces) {
             platformSystemColorScheme(darkTheme)
         } else {
             null
@@ -148,6 +151,8 @@ fun PlazaTheme(
     val baseScheme =
         when {
             einkMode -> EInkColorScheme
+
+            schemeOverride != null -> schemeOverride
 
             neutralSurfaces -> if (darkTheme) NeutralDarkColorScheme else PureWhiteColorScheme
 
@@ -164,9 +169,9 @@ fun PlazaTheme(
                     plazaSeedColorScheme(seedColor, darkTheme, paletteStyle)
                 }
         }
-    val layers = remember(baseScheme, darkTheme, einkMode, neutralSurfaces, softPalette, characterPalette, activeFrostedGlass) {
+    val layers = remember(baseScheme, darkTheme, einkMode, neutralSurfaces, softPalette, characterPalette, activeFrostedGlass, schemeOverride) {
         val layers = plazaLayers(baseScheme, darkTheme, einkMode, pureWhite = neutralSurfaces, frostedGlass = activeFrostedGlass)
-        if (softPalette != null && characterPalette == null && !einkMode && !neutralSurfaces) {
+        if (softPalette != null && schemeOverride == null && characterPalette == null && !einkMode && !neutralSurfaces) {
             layers.copy(inset = softPalette.inset(darkTheme))
         } else {
             layers
