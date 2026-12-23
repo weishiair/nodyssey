@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -37,7 +38,13 @@ import io.github.plaza.designsys.theme.PlazaPaletteStyle
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun readMarkColorItem(color: Int?, onPick: (Int?) -> Unit, onPickCustom: () -> Unit): SettingsItem {
+internal fun readMarkColorItem(
+    color: Int?,
+    onPick: (Int?) -> Unit,
+    onPickCustom: () -> Unit,
+    enabled: Boolean = true,
+    disabledHint: String? = null,
+): SettingsItem {
     val customColor = color?.takeUnless { it in MarkColors }
     val colors = listOf<Int?>(null) + MarkColors + listOfNotNull(customColor)
     val options = colors.map { argb ->
@@ -54,7 +61,10 @@ internal fun readMarkColorItem(color: Int?, onPick: (Int?) -> Unit, onPickCustom
         options = options,
         selectedIndex = colors.indexOf(color),
         presentation = SettingsChoicePresentation.Menu,
+        description = disabledHint.takeIf { !enabled },
+        enabled = enabled,
         onSelect = { index ->
+            if (!enabled) return@Choice
             if (index == colors.size || (customColor != null && colors[index] == customColor)) {
                 onPickCustom()
             } else {
@@ -63,7 +73,13 @@ internal fun readMarkColorItem(color: Int?, onPick: (Int?) -> Unit, onPickCustom
         },
     )
     return SettingsItem.Custom(choice) {
-        ReadMarkColorRow(color = color, onPick = onPick, onPickCustom = onPickCustom)
+        ReadMarkColorRow(
+            color = color,
+            onPick = onPick,
+            onPickCustom = onPickCustom,
+            enabled = enabled,
+            disabledHint = disabledHint,
+        )
     }
 }
 
@@ -82,15 +98,19 @@ private fun ReadMarkColorRow(
     color: Int?,
     onPick: (Int?) -> Unit,
     onPickCustom: () -> Unit,
+    enabled: Boolean = true,
+    disabledHint: String? = null,
 ) {
     SettingsBlock(
         title = stringResource(Res.string.settings_read_mark_color),
-        value = if (color == null) stringResource(Res.string.settings_read_mark_color_theme) else null,
+        subtitle = disabledHint.takeIf { !enabled },
+        value = if (enabled && color == null) stringResource(Res.string.settings_read_mark_color_theme) else null,
+        enabled = enabled,
     ) {
         // Wrapped rather than scrolled sideways: 跟随主题, ten presets and 自定义 is eleven dots, and a
         // row that hides the last of them behind a swipe hides the only way to pick an arbitrary colour.
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -98,19 +118,21 @@ private fun ReadMarkColorRow(
             Swatch(
                 color = MaterialTheme.colorScheme.primary,
                 selected = color == null,
+                enabled = enabled,
                 onClick = { onPick(null) },
             )
             MarkColors.forEach { argb ->
                 Swatch(
                     color = Color(argb),
                     selected = color == argb,
+                    enabled = enabled,
                     onClick = { onPick(argb) },
                 )
             }
             // A colour that came out of the picker rather than off this row keeps its place on it,
             // so the answer is never a row of dots none of which is ticked.
             if (color != null && color !in MarkColors) {
-                Swatch(color = Color(color), selected = true, onClick = onPickCustom)
+                Swatch(color = Color(color), selected = true, enabled = enabled, onClick = onPickCustom)
             }
             // 自定义… — the same picker 主题 uses, minus the theme half of it: this is a colour, not
             // a palette to keep.
@@ -118,6 +140,7 @@ private fun ReadMarkColorRow(
                 Swatch(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     selected = false,
+                    enabled = enabled,
                     glyph = { Glyph(Icons.Default.Add, MaterialTheme.colorScheme.onSurfaceVariant) },
                     onClick = onPickCustom,
                 )
@@ -166,6 +189,7 @@ private val SwatchSize = 30.dp
 private fun Swatch(
     color: Color,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     glyph: (@Composable () -> Unit)? = null,
 ) {
@@ -184,7 +208,7 @@ private fun Swatch(
                     Modifier
                 },
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         when {

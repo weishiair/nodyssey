@@ -348,6 +348,7 @@
     <string name="settings_read_mark_color_theme">Follow the theme</string>
     <string name="settings_read_mark_color_more">Custom…</string>
     <string name="settings_read_mark_color_apply">Use this colour</string>
+    <string name="settings_read_mark_color_eink_hint">E-ink mode always uses light grey</string>
 
     <string name="settings_language">Language</string>
     <string name="settings_language_system">Follow the system language</string>
@@ -360,6 +361,7 @@
 
     <string name="settings_preset_graphite">Graphite teal</string>
     <string name="settings_preset_pure_white">Pure white</string>
+    <string name="settings_preset_ink_paper">Ink Paper</string>
     <string name="settings_preset_miku">Teal × grey × pink</string>
     <string name="settings_preset_twins">Yellow × orange × charcoal</string>
     <string name="settings_preset_tianyi">Blue × white × pink</string>

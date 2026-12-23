@@ -49,6 +49,13 @@ private const val MARK_TINT_TONE_LIGHT = 88f
 
 private const val MARK_TINT_TONE_DARK = 26f
 
+/**
+ * Darker tint step for 纸墨 dark mode, whose ground is near-black (#0A0A0A) rather than charcoal:
+ * tone 26 (#3E3E3E) jumps too brightly next to #0A0A0A, whereas tone 16 (~#272727) stays legible
+ * and grounded under crisp 1dp borders.
+ */
+private const val MARK_TINT_TONE_INK_DARK = 16f
+
 /** Whether [isRead] rows are the half this style paints. */
 private fun ReadMarkPaint.tints(isRead: Boolean): Boolean =
     when (style) {
@@ -60,16 +67,23 @@ private fun ReadMarkPaint.tints(isRead: Boolean): Boolean =
 /**
  * The fill for a card, given its read state: the theme's card colour, or the mark's.
  *
- * Pass the answer to `LayerCard(containerColor = …)`. 墨水屏模式 gets the plain card back — a colour
- * difference is what that mode exists to remove, and [readMarkDimsTitle] takes over as the mark there.
+ * Pass the answer to `LayerCard(containerColor = …)`. 墨水屏模式 uses `surfaceContainer` (`#E8E8E8`),
+ * the one dither-free light grey in `EInkColorScheme`, so block read marks stay readable without
+ * introducing colour or extra grey levels.
  */
 @Composable
 fun readMarkCardColor(isRead: Boolean): Color {
     val paint = LocalReadMarkPaint.current
-    val card = LocalPlazaLayers.current.card
-    if (!paint.tints(isRead) || LocalEinkMode.current) return card
+    val layers = LocalPlazaLayers.current
+    if (!paint.tints(isRead)) return layers.card
+    if (LocalEinkMode.current) return MaterialTheme.colorScheme.surfaceContainer
     val source = (paint.color ?: MaterialTheme.colorScheme.primary).toPlazaSeedHct()
-    val tone = if (LocalPlazaDarkTheme.current) MARK_TINT_TONE_DARK else MARK_TINT_TONE_LIGHT
+    val tone =
+        when {
+            !LocalPlazaDarkTheme.current -> MARK_TINT_TONE_LIGHT
+            layers.cardBorder != null -> MARK_TINT_TONE_INK_DARK
+            else -> MARK_TINT_TONE_DARK
+        }
     return PlazaSeedHct(hue = source.hue, chroma = min(source.chroma, MARK_TINT_CHROMA), tone = tone).toColor()
 }
 
@@ -89,20 +103,22 @@ fun readMarkDimsTitle(isRead: Boolean): Boolean =
         // The unread half is the one painted, so the read half keeps this as its mark.
         ReadMarkStyle.UNREAD_BLOCK -> isRead
 
-        // Never drawn beside the tint — this is 墨水屏模式's substitute for it.
-        ReadMarkStyle.BLOCK -> isRead && LocalEinkMode.current
-
-        ReadMarkStyle.OFF -> false
+        ReadMarkStyle.BLOCK, ReadMarkStyle.OFF -> false
     }
 
 /**
  * A title's ink: the state is drawn, so the title keeps its contrast; in [ReadMarkStyle.DIM] the
- * read half drops to the scheme's secondary ink, which is the whole of what that style does.
+ * read half drops to secondary ink — and on 墨水屏模式 to `outlineVariant` (#5A5A5A, 6.9:1 on paper),
+ * since `onSurfaceVariant` (#3D3D3D, 10.9:1) reads nearly identical to black ink in a scrolling list.
  */
 @Composable
 fun readMarkTitleColor(isRead: Boolean): Color =
     if (readMarkDimsTitle(isRead)) {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        if (LocalEinkMode.current) {
+            MaterialTheme.colorScheme.outlineVariant
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
     } else {
         MaterialTheme.colorScheme.onSurface
     }
@@ -111,8 +127,14 @@ fun readMarkTitleColor(isRead: Boolean): Color =
  * A title's weight. 未读粗、已读淡 — the half of the original spec that never reached the feed, where
  * `SemiBold` was written once and applied to both states.
  *
- * Only while the title is the one carrying the state; a painted card keeps its bold title.
+ * Only while the title is the one carrying the state; a painted card keeps its bold title. On
+ * 墨水屏模式, dimmed titles drop to [FontWeight.Normal] so the contrast against [FontWeight.SemiBold]
+ * survives on monochrome panels.
  */
 @Composable
 fun readMarkTitleWeight(isRead: Boolean): FontWeight =
-    if (readMarkDimsTitle(isRead)) FontWeight.Medium else FontWeight.SemiBold
+    when {
+        !readMarkDimsTitle(isRead) -> FontWeight.SemiBold
+        LocalEinkMode.current -> FontWeight.Normal
+        else -> FontWeight.Medium
+    }

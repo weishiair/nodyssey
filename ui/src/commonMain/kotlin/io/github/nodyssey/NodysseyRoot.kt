@@ -263,6 +263,7 @@ internal fun NodysseyChrome(
             characterPalette = activeCharacterPalette(settings),
             softPalette = activePreset(settings)?.softPalette,
             pureWhite = activePreset(settings)?.pureWhite == true,
+            inkPaper = activePreset(settings)?.inkPaper == true,
             useSystemPalette =
             settings.colorSource == ColorSource.WALLPAPER && settings.wallpaperSystemPalette,
             fontScale = settings.fontScale,

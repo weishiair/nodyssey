@@ -124,6 +124,20 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `e ink mode disables read mark color swatches and shows light grey hint`() {
+        var pickedColor = false
+        showSettings(
+            state = { SettingsUiState(UserSettings(einkMode = true, readMarkStyle = ReadMarkStyle.BLOCK)) },
+            onReadMarkColorChange = { pickedColor = true },
+        )
+
+        composeRule.onNodeWithText("标记颜色").performScrollTo().assertExists()
+        composeRule.onNodeWithText("墨水屏模式固定使用浅灰底色").performScrollTo().assertExists()
+        composeRule.onNodeWithText("跟随主题").assertDoesNotExist()
+        assertTrue(!pickedColor)
+    }
+
+    @Test
     fun `disabling uniform stickers hides their size slider`() {
         val state = mutableStateOf(SettingsUiState(UserSettings(stickerUniformSize = false)))
         showSettings(state = { state.value })
@@ -231,6 +245,7 @@ class SettingsScreenTest {
         attendanceConfig: AutoAttendanceConfig = AutoAttendanceConfig(),
         onDisplayDensityChange: (DisplayDensity) -> Unit = {},
         onReadMarkStyleChange: (ReadMarkStyle) -> Unit = {},
+        onReadMarkColorChange: (Int?) -> Unit = {},
         onReportFormatChange: (ReportFormat) -> Unit = {},
         onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
         onClearCache: () -> Unit = {},
@@ -247,7 +262,7 @@ class SettingsScreenTest {
                     onThemeModeChange = {},
                     onDisplayDensityChange = onDisplayDensityChange,
                     onReadMarkStyleChange = onReadMarkStyleChange,
-                    onReadMarkColorChange = {},
+                    onReadMarkColorChange = onReadMarkColorChange,
                     onOneHandModeChange = {},
                     onFontScaleChange = {},
                     onStickerUniformSizeChange = {},

@@ -1391,7 +1391,7 @@ private fun threadPageColor(style: PostReplyStyle = PostReplyStyle.CARDS): Color
     val layers = LocalPlazaLayers.current
     if (style == PostReplyStyle.ORIGINAL) return layers.page
     if (style == PostReplyStyle.FLAT) return layers.card
-    return if (layers.page == layers.card && !LocalEinkMode.current) layers.inset else layers.page
+    return if (layers.page == layers.card && layers.cardBorder == null) layers.inset else layers.page
 }
 
 /** A new landing restarts the highlight timer even when the same floor is tapped twice. */

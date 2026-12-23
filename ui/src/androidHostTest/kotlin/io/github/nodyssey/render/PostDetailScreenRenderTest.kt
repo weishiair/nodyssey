@@ -66,6 +66,7 @@ class PostDetailScreenRenderTest {
         state: PostDetailUiState = STATE,
         fontScale: Float = 1f,
         pureWhite: Boolean = false,
+        inkPaper: Boolean = false,
         softPalette: PlazaSoftPalette? = null,
         frostedGlass: Boolean = false,
         einkMode: Boolean = false,
@@ -76,6 +77,7 @@ class PostDetailScreenRenderTest {
             darkTheme = darkTheme,
             fontScale = fontScale,
             pureWhite = pureWhite,
+            inkPaper = inkPaper,
             softPalette = softPalette,
             frostedGlass = frostedGlass,
             einkMode = einkMode,
@@ -293,6 +295,20 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = false, state = NESTED_REPLIES, einkMode = true, showNestedToggle = true) }
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         composeRule.onRoot().captureRender("post-detail-nested-eink")
+    }
+
+    @Test
+    fun `the thread in ink paper light`() {
+        composeRule.setContent { Screen(darkTheme = false, inkPaper = true) }
+
+        composeRule.onRoot().captureRender("post-detail-ink-paper-light")
+    }
+
+    @Test
+    fun `the thread in ink paper dark`() {
+        composeRule.setContent { Screen(darkTheme = true, inkPaper = true) }
+
+        composeRule.onRoot().captureRender("post-detail-ink-paper-dark")
     }
 
     @Test

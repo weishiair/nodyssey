@@ -342,6 +342,7 @@
     <string name="settings_read_mark_color_theme">跟隨主題</string>
     <string name="settings_read_mark_color_more">自訂…</string>
     <string name="settings_read_mark_color_apply">用這個顏色</string>
+    <string name="settings_read_mark_color_eink_hint">電子紙模式固定使用淺灰底色</string>
 
     <string name="settings_language">語言</string>
     <string name="settings_language_system">跟隨系統語言</string>
@@ -354,6 +355,7 @@
 
     <string name="settings_preset_graphite">石墨青</string>
     <string name="settings_preset_pure_white">純白</string>
+    <string name="settings_preset_ink_paper">紙墨</string>
     <string name="settings_preset_miku">青×灰×粉</string>
     <string name="settings_preset_twins">黃×橙×黑灰</string>
     <string name="settings_preset_tianyi">藍×白×粉</string>
