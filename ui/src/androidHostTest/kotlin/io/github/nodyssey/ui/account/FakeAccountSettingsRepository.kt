@@ -40,6 +40,8 @@ internal class FakeAccountSettingsRepository(
     var boardHiddenWrites = mutableListOf<Pair<String, Boolean>>()
     var enrolmentUri: String = "otpauth://totp/NodeSeek:tester?secret=ABC"
     var enrolmentPassword: String? = null
+    var onRemotePreferences: (suspend () -> RemoteAccountPreferences)? = null
+    var onSetHolidayTheme: (suspend (Boolean) -> Unit)? = null
 
     private fun record(name: String) {
         calls += name
@@ -90,11 +92,17 @@ internal class FakeAccountSettingsRepository(
 
     override suspend fun remotePreferences(): RemoteAccountPreferences {
         record("remotePreferences")
-        return remotePreferences
+        return onRemotePreferences?.invoke() ?: remotePreferences
+    }
+
+    override suspend fun holidayTheme(): Boolean {
+        record("holidayTheme")
+        return remotePreferences.holidayTheme
     }
 
     override suspend fun setHolidayTheme(enabled: Boolean) {
         record("setHolidayTheme")
+        onSetHolidayTheme?.invoke(enabled)
     }
 
     override suspend fun setHomeBoardHidden(slug: String, hidden: Boolean) {

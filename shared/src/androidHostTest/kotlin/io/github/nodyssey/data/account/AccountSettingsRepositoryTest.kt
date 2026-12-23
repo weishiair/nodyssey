@@ -269,6 +269,28 @@ class AccountSettingsRepositoryTest {
         }
 
     @Test
+    fun `holidayTheme reads only the preference endpoint without fetching homepage boards`() =
+        runTest {
+            val source =
+                FakeSettingsJsonSource(
+                    response = """{"success":true}""",
+                    getResponses = mapOf(NodeSeekJsonClient.PATH_HOMEPAGE to "not json"),
+                    postResponses =
+                    mapOf(
+                        NodeSeekJsonClient.PATH_PREFERENCE_LIST to
+                            """{"success":true,"data":{"enable_festivous_style":true}}""",
+                    ),
+                )
+
+            assertTrue(repository(source).holidayTheme())
+            assertJsonEquals(
+                """{"keys":["enable_festivous_style"]}""",
+                source.posts.single().body,
+            )
+            assertEquals(null, source.requestedPath)
+        }
+
+    @Test
     fun `writes inverse hidden state for a home board`() =
         runTest {
             val source = FakeSettingsJsonSource("""{"success":true}""")

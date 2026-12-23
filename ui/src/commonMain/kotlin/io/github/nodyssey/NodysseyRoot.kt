@@ -9,8 +9,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +25,7 @@ import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.account.AccountMessage
 import io.github.nodyssey.ui.common.ApplyDisplayRefreshRate
 import io.github.nodyssey.ui.common.LocalAppName
 import io.github.nodyssey.ui.common.LocalBottomBarPosition
@@ -51,9 +54,21 @@ import io.github.nodyssey.ui.settings.ApplyAppLanguage
 import io.github.nodyssey.ui.settings.ProvideAppLanguage
 import io.github.nodyssey.ui.settings.rememberAppLinkHandlingEnabled
 import io.github.nodyssey.ui.settings.rememberAppLinkSettingsLauncher
+import io.github.nodyssey.ui.settings.theme.HolidayActions
+import io.github.nodyssey.ui.settings.theme.HolidaySyncResult
+import io.github.nodyssey.ui.settings.theme.LocalActiveHoliday
+import io.github.nodyssey.ui.settings.theme.LocalHolidayActions
+import io.github.nodyssey.ui.settings.theme.LocalHolidayDate
 import io.github.nodyssey.ui.settings.theme.activeCharacterPalette
+import io.github.nodyssey.ui.settings.theme.activeHoliday
 import io.github.nodyssey.ui.settings.theme.activePreset
+import io.github.nodyssey.ui.settings.theme.collectHolidayAccountSync
+import io.github.nodyssey.ui.settings.theme.colorScheme
+import io.github.nodyssey.ui.settings.theme.holidayOn
+import io.github.nodyssey.ui.settings.theme.occurrence
 import io.github.nodyssey.ui.settings.theme.rememberActiveSeed
+import io.github.nodyssey.ui.settings.theme.rememberHolidayDate
+import io.github.nodyssey.ui.settings.theme.saveHolidayThemePreference
 import io.github.nodyssey.ui.settings.theme.toPlaza
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.plaza.designsys.component.LocalLinkPrefetcher
@@ -64,6 +79,8 @@ import io.github.plaza.designsys.richtext.DismissTextSelectionOnTap
 import io.github.plaza.designsys.richtext.LocalStickerSizing
 import io.github.plaza.designsys.richtext.StickerSizing
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /** Uses the current theme while the Android shell disposes the previous site's navigation. */
@@ -178,6 +195,22 @@ internal fun NodysseyChrome(
     val storedSettings: UserSettings? by container.settingsRepository.settings
         .collectAsStateWithLifecycle(initialValue = initialSettings)
     val settings = storedSettings ?: UserSettings()
+    val session by container.sessionRepository.state.collectAsStateWithLifecycle()
+    val today = rememberHolidayDate(container.clock)
+    val holiday = remember(today, settings.holidayTheme, settings.skippedHolidays, settings.einkMode) {
+        settings.activeHoliday(today)
+    }
+
+    // Pull the signed-in account's remote holiday preference once per sign-in or account switch,
+    // waiting until any active AccountRepository transition has resumed AccountRequestGate.
+    LaunchedEffect(container) {
+        collectHolidayAccountSync(
+            sessionState = container.sessionRepository.state,
+            accountsState = container.accountRepository?.state ?: flowOf(null),
+            settings = container.settingsRepository,
+            fetchRemoteHolidayTheme = { container.accountSettingsRepository.holidayTheme() },
+        )
+    }
 
     ApplyDisplayRefreshRate(if (settings.einkMode) 0 else settings.displayRefreshRate)
 
@@ -220,6 +253,7 @@ internal fun NodysseyChrome(
     ProvideAppLanguage(storedSettings?.appLanguage) {
         PlazaTheme(
             darkTheme = darkTheme,
+            schemeOverride = holiday?.colorScheme(darkTheme),
             // The three sources differ only in where the seed came from; 动态取色 is the one that can
             // also skip the generator and take the OS's palette whole.
             seedColor = Color(rememberActiveSeed(settings)),
@@ -271,7 +305,73 @@ internal fun NodysseyChrome(
                     scope.launch { container.settingsRepository.setReportTheme(theme) }
                 }
             }
+            var holidaySyncError by remember(session.isSignedIn, session.accountFingerprint) {
+                mutableStateOf<AccountMessage?>(null)
+            }
+            val holidayActions = remember(
+                settings.holidayTheme,
+                settings.einkMode,
+                settings.skippedHolidays,
+                session.isSignedIn,
+                holidaySyncError,
+                today,
+                container,
+                scope,
+            ) {
+                HolidayActions(
+                    holidayThemeEnabled = settings.holidayTheme,
+                    einkMode = settings.einkMode,
+                    isSignedIn = session.isSignedIn,
+                    skippedHolidays = settings.skippedHolidays,
+                    syncError = holidaySyncError,
+                    onToggleHolidayTheme = { enabled ->
+                        holidaySyncError = null
+                        scope.launch {
+                            when (
+                                val result = saveHolidayThemePreference(
+                                    enabled = enabled,
+                                    signedIn = session.isSignedIn,
+                                    settings = container.settingsRepository,
+                                    account = container.accountSettingsRepository,
+                                    accountFingerprint = session.accountFingerprint,
+                                )
+                            ) {
+                                HolidaySyncResult.Synced -> holidaySyncError = null
+                                HolidaySyncResult.Superseded -> Unit
+                                is HolidaySyncResult.Failed -> holidaySyncError = result.message
+                            }
+                        }
+                    },
+                    onRetryHolidaySync = {
+                        holidaySyncError = null
+                        scope.launch {
+                            val latest = container.settingsRepository.settings.first().holidayTheme
+                            when (
+                                val result = saveHolidayThemePreference(
+                                    enabled = latest,
+                                    signedIn = session.isSignedIn,
+                                    settings = container.settingsRepository,
+                                    account = container.accountSettingsRepository,
+                                    accountFingerprint = session.accountFingerprint,
+                                )
+                            ) {
+                                HolidaySyncResult.Synced -> holidaySyncError = null
+                                HolidaySyncResult.Superseded -> Unit
+                                is HolidaySyncResult.Failed -> holidaySyncError = result.message
+                            }
+                        }
+                    },
+                    onDismissSyncError = { holidaySyncError = null },
+                    onHolidayPaused = { paused ->
+                        val period = holidayOn(today) ?: return@HolidayActions
+                        scope.launch { container.settingsRepository.setHolidaySkipped(period.occurrence, paused) }
+                    },
+                )
+            }
             CompositionLocalProvider(
+                LocalHolidayDate provides today,
+                LocalActiveHoliday provides holiday,
+                LocalHolidayActions provides holidayActions,
                 LocalUriHandler provides browserLinks.uriHandler,
                 LocalBottomBarStyle provides settings.bottomBarStyle,
                 LocalBottomBarPosition provides settings.bottomBarPosition,

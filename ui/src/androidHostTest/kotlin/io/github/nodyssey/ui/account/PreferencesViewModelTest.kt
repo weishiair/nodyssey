@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.account
 import io.github.nodyssey.data.account.RemoteAccountPreferences
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.testSettingsRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -117,6 +119,33 @@ class PreferencesViewModelTest {
 
             settings.awaitHiddenBoards(setOf("life"))
             withTimeout(STORE_TIMEOUT_MILLIS) { settings.settings.first { it.holidayTheme } }
+        }
+
+    @Test
+    fun `stale remotePreferences fetch does not overwrite a manual holidayTheme toggle`() =
+        runTest(dispatcher) {
+            val settings = testSettingsRepository(backgroundScope)
+            val fetchGate = CompletableDeferred<RemoteAccountPreferences>()
+            val repository = FakeAccountSettingsRepository().apply {
+                onRemotePreferences = { fetchGate.await() }
+            }
+            val vm = viewModel(repository, settings)
+            collectState(vm)
+            advanceUntilIdle()
+
+            // User enables holiday theme while the initial remotePreferences read is still in flight.
+            vm.setHolidayTheme(true)
+            advanceUntilIdle()
+            withTimeout(STORE_TIMEOUT_MILLIS) { settings.settings.first { it.holidayTheme } }
+
+            // The slow read returns with the old server value (false); it must not undo the toggle,
+            // while still applying the unrelated home-board preference.
+            fetchGate.complete(RemoteAccountPreferences(holidayTheme = false, hiddenBoards = setOf("life")))
+            advanceUntilIdle()
+
+            settings.awaitHiddenBoards(setOf("life"))
+            assertTrue(settings.settings.first().holidayTheme)
+            assertNull(vm.uiState.value.message)
         }
 
     private companion object {

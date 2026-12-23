@@ -70,6 +70,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -176,6 +177,11 @@ import io.github.nodyssey.ui.resources.site_switch_signed_in_as
 import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.rememberSiteSwitch
 import io.github.nodyssey.ui.settings.siteSwitchRestartsApp
+import io.github.nodyssey.ui.settings.theme.HolidayAtmosphereBackdrop
+import io.github.nodyssey.ui.settings.theme.HolidayGallerySheet
+import io.github.nodyssey.ui.settings.theme.HolidayHeaderPill
+import io.github.nodyssey.ui.settings.theme.LocalActiveHoliday
+import io.github.nodyssey.ui.settings.theme.LocalHolidayActions
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
@@ -506,6 +512,7 @@ fun PostListScreen(
         refreshCoordinators[slug to state.sort]?.cancel()
     }
 
+    var holidayReplayKey by remember { mutableIntStateOf(0) }
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -515,6 +522,7 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
+            holidayReplayKey += 1
             markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
@@ -569,6 +577,7 @@ fun PostListScreen(
     val pressHaptics = rememberPlatformHaptics()
     val refreshFeed: () -> Unit = {
         pressHaptics.refreshTriggered()
+        holidayReplayKey += 1
         val resetToFirstPage = state.startPage > FIRST_PAGE
         manualRefreshPending = true
         awaitingFirstPageReset = resetToFirstPage
@@ -658,6 +667,7 @@ fun PostListScreen(
      * 管理记录 use, and the reason the control is shared with them rather than written again here.
      */
     var showPageSheet by remember { mutableStateOf(false) }
+    var showHolidaySheet by remember { mutableStateOf(false) }
     val showPageBar = state.pageBarEnabled && state.totalPages > 1 && posts.itemCount > 0
 
     /*
@@ -773,35 +783,86 @@ fun PostListScreen(
             }
         },
         topBar = { wide ->
-            Column {
-                HomeHeader(
-                    sort = currentState.sort,
-                    onSortChange = onSortChange,
-                    onSearch = onSearch,
-                    account = currentState.account,
-                    onAccountClick = onAccountClick,
-                    scrollBehavior = topBarScrollBehavior,
-                    wide = wide,
-                )
-                BoardStrip(
-                    boards = currentState.boards,
-                    parkedBoards = currentState.parkedBoards,
-                    selectedSlug = currentState.categorySlug,
-                    // The pill follows the finger: the page the pager is heading for, which moves on
-                    // once a drag has gone a short way towards it (the pager's positional threshold,
-                    // not halfway) and is the destination at once for a tap. The selection itself
-                    // only lands when the swipe settles — see above — and the strip waiting for it
-                    // lit the new pill a beat after the page had arrived. 综合 is a page whose slug
-                    // is null, so only a page that does not exist falls back to the selection.
-                    highlightedSlug =
-                    if (pagerState.targetPage in currentState.boards.indices) {
-                        currentState.boards[pagerState.targetPage].slug
-                    } else {
-                        currentState.categorySlug
-                    },
-                    onBoardClick = onBoardClick,
-                    onArrangementChange = onArrangementChange,
-                )
+            val activeHoliday = LocalActiveHoliday.current
+            if (activeHoliday == null) {
+                Column {
+                    HomeHeader(
+                        sort = currentState.sort,
+                        onSortChange = onSortChange,
+                        onSearch = onSearch,
+                        account = currentState.account,
+                        onAccountClick = onAccountClick,
+                        onHolidayClick = { showHolidaySheet = true },
+                        onHolidayEasterEgg = { holidayReplayKey += 1 },
+                        ambientActive = false,
+                        scrollBehavior = topBarScrollBehavior,
+                        wide = wide,
+                    )
+                    BoardStrip(
+                        boards = currentState.boards,
+                        parkedBoards = currentState.parkedBoards,
+                        selectedSlug = currentState.categorySlug,
+                        highlightedSlug =
+                        if (pagerState.targetPage in currentState.boards.indices) {
+                            currentState.boards[pagerState.targetPage].slug
+                        } else {
+                            currentState.categorySlug
+                        },
+                        onBoardClick = onBoardClick,
+                        onArrangementChange = onArrangementChange,
+                    )
+                }
+            } else {
+                // Only observe header collapse when a holiday is active; derivedStateOf flips at the
+                // threshold rather than recomposing on every scroll pixel, and alpha reads in the layer.
+                val headerAtTop by remember(topBarScrollBehavior) {
+                    derivedStateOf { topBarScrollBehavior.state.collapsedFraction < 0.08f }
+                }
+                Box(Modifier.fillMaxWidth()) {
+                    HolidayAtmosphereBackdrop(
+                        holiday = activeHoliday,
+                        ambientActive = headerAtTop,
+                        replayKey = holidayReplayKey,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                alpha = (1f - topBarScrollBehavior.state.collapsedFraction).coerceIn(0f, 1f)
+                            },
+                    )
+                    Column {
+                        HomeHeader(
+                            sort = currentState.sort,
+                            onSortChange = onSortChange,
+                            onSearch = onSearch,
+                            account = currentState.account,
+                            onAccountClick = onAccountClick,
+                            onHolidayClick = { showHolidaySheet = true },
+                            onHolidayEasterEgg = { holidayReplayKey += 1 },
+                            ambientActive = headerAtTop,
+                            scrollBehavior = topBarScrollBehavior,
+                            wide = wide,
+                        )
+                        BoardStrip(
+                            boards = currentState.boards,
+                            parkedBoards = currentState.parkedBoards,
+                            selectedSlug = currentState.categorySlug,
+                            // The pill follows the finger: the page the pager is heading for, which moves on
+                            // once a drag has gone a short way towards it (the pager's positional threshold,
+                            // not halfway) and is the destination at once for a tap. The selection itself
+                            // only lands when the swipe settles — see above — and the strip waiting for it
+                            // lit the new pill a beat after the page had arrived. 综合 is a page whose slug
+                            // is null, so only a page that does not exist falls back to the selection.
+                            highlightedSlug =
+                            if (pagerState.targetPage in currentState.boards.indices) {
+                                currentState.boards[pagerState.targetPage].slug
+                            } else {
+                                currentState.categorySlug
+                            },
+                            onBoardClick = onBoardClick,
+                            onArrangementChange = onArrangementChange,
+                        )
+                    }
+                }
             }
         },
         floatingActionButton = {
@@ -890,6 +951,7 @@ fun PostListScreen(
                     onRecoverInBrowser = onRecoverInBrowser,
                     onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
+                    onRefreshTriggered = { holidayReplayKey += 1 },
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
                     bottomInset = bottomInset,
@@ -928,6 +990,25 @@ fun PostListScreen(
                 }
             }
         }
+    }
+
+    if (showHolidaySheet) {
+        val actions = LocalHolidayActions.current
+        HolidayGallerySheet(
+            holidayThemeEnabled = actions.holidayThemeEnabled,
+            einkMode = actions.einkMode,
+            isSignedIn = actions.isSignedIn,
+            skippedHolidays = actions.skippedHolidays,
+            syncError = actions.syncError,
+            initialHoliday = LocalActiveHoliday.current,
+            onDismiss = {
+                showHolidaySheet = false
+                actions.onDismissSyncError()
+            },
+            onToggleHolidayTheme = actions.onToggleHolidayTheme,
+            onRetryHolidaySync = actions.onRetryHolidaySync,
+            onHolidayPaused = actions.onHolidayPaused,
+        )
     }
 
     if (showPageSheet) {
@@ -980,6 +1061,7 @@ private fun BoardFeed(
     onRecoverInBrowser: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
+    onRefreshTriggered: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
@@ -1054,6 +1136,7 @@ private fun BoardFeed(
                 isRefreshing = loadStates.refresh is LoadState.Loading,
                 onRefresh = {
                     pressHaptics.refreshTriggered()
+                    onRefreshTriggered()
                     refreshPosts()
                 },
             ) {
@@ -1272,6 +1355,9 @@ private fun HomeHeader(
     onSearch: () -> Unit,
     account: HomeAccount?,
     onAccountClick: () -> Unit,
+    onHolidayClick: () -> Unit,
+    onHolidayEasterEgg: () -> Unit,
+    ambientActive: Boolean,
     scrollBehavior: TopAppBarScrollBehavior,
     wide: Boolean,
 ) {
@@ -1289,7 +1375,21 @@ private fun HomeHeader(
                 SiteSwitcher(account = account)
                 SearchPill(onClick = onSearch)
                 SortButton(sort = sort, onSortChange = onSortChange)
-                AccountButton(account = account, onClick = onAccountClick)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    LocalActiveHoliday.current?.let { holiday ->
+                        HolidayHeaderPill(
+                            holiday = holiday,
+                            compact = !oneRow,
+                            onClick = onHolidayClick,
+                            onLongClickEasterEgg = onHolidayEasterEgg,
+                            ambientActive = ambientActive,
+                        )
+                    }
+                    AccountButton(account = account, onClick = onAccountClick)
+                }
             },
         ) { measurables, constraints ->
             val maxWidth = constraints.maxWidth
