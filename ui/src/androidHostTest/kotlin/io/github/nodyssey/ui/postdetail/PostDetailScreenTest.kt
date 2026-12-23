@@ -1920,6 +1920,80 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(2 to "#11", reported.lastOrNull())
     }
 
+    @Test
+    fun `nested multi-target preview peeks single other target from parent origin and opens thread for multiple`() {
+        val peeked = mutableListOf<Triple<String, Int, String?>>()
+        val opened = mutableListOf<Pair<Int, Int?>>()
+        val floor1 = content("一楼原文", author = "segukami", floor = "#1")
+        val floor2 = content("二楼原文", author = "Dream-Painter", floor = "#2")
+        val floor3 = content("三楼原文", author = "other", floor = "#3")
+        val replyTwo = content("共同回复正文", author = "okmomakz", floor = "#4").copy(
+            nodes = listOf(
+                RichNode.Paragraph(listOf(InlineNode.QuoteRef("segukami", "#1", "/post-1-1#1"))),
+                RichNode.Paragraph(listOf(InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"))),
+                RichNode.Paragraph(listOf(InlineNode.Text("共同回复正文"))),
+            ),
+        )
+        val replyOpAndTwo = content("同时回复主楼正文", author = "alice", floor = "#5").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("op", "#0", "/post-1-1#0"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"),
+                        InlineNode.Text(" 同时回复主楼正文"),
+                    ),
+                ),
+            ),
+        )
+        val replyThree = content("三目标回复正文", author = "bob", floor = "#6").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("segukami", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("other", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 三目标回复正文"),
+                    ),
+                ),
+            ),
+        )
+        setScreen(
+            PostDetailUiState(
+                postId = 1,
+                title = "multi-target preview",
+                body = content("主楼内容", author = "op", floor = "#0"),
+                comments = listOf(floor1, floor2, floor3, replyTwo, replyOpAndTwo, replyThree),
+                commentPages = listOf(1, 1, 1, 2, 2, 2),
+                commentSourcePages = listOf(1, 1, 1, 2, 2, 2),
+                firstLoadedPage = 1,
+                lastLoadedPage = 2,
+                totalPages = 2,
+                hasNextPage = false,
+            ),
+            onPeekQuote = { ref, originPage, originFloor -> peeked += Triple(ref.floor, originPage, originFloor) },
+            onOpenConversation = { root, highlight -> opened += root to highlight },
+        )
+
+        // Under #1, tapping "同时回复 #2" peeks #2 and records #1 (page 1) as the return origin.
+        composeRule.onNodeWithText("同时回复 #2").performClick()
+        assertEquals(listOf(Triple("#2", 1, "#1")), peeked)
+        assertEquals(emptyList<Pair<Int, Int?>>(), opened)
+
+        // Under #1, tapping the collapsed multi-target line opens #1's conversation focused on #6.
+        composeRule.onNodeWithText("同时回复另外 2 层").performClick()
+        assertEquals(listOf(1 to 6), opened)
+        assertEquals(1, peeked.size)
+
+        // Under #2, tapping "同时回复主楼" peeks #0 and records #2 (page 1) as the return origin.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("同时回复主楼").performClick()
+        assertEquals(Triple("#0", 1, "#2"), peeked.last())
+    }
+
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */
     private fun jumpedState(
         floors: List<Int> = (121..130).toList(),

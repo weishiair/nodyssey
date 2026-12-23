@@ -113,6 +113,203 @@ class NestedRepliesTest {
         assertEquals(listOf(3), graph.conversationChildren(1).map { it.floorNumber })
         assertEquals(listOf(3), graph.conversationChildren(2).map { it.floorNumber })
         assertTrue(graph.conversationChildren(1).single().isMultiTarget)
+        assertEquals(listOf(QuoteTarget(floor = 2, author = "momo")), graph.conversationChildren(1).single().otherTargets)
+        assertEquals(listOf(QuoteTarget(floor = 1, author = "轻舟")), graph.conversationChildren(2).single().otherTargets)
+    }
+
+    @Test
+    fun `multi-target otherTargets keeps opening post and unloaded floors while excluding its own root`() {
+        val comments = listOf(
+            reply(10, "segukami", listOf(paragraph(InlineNode.Text("十楼")))),
+            reply(11, "Dream-Painter", listOf(paragraph(ref("segukami", 10), InlineNode.Text("回复十楼")))),
+            reply(20, "轻舟", listOf(paragraph(InlineNode.Text("二十楼")))),
+            reply(
+                21,
+                "homelab_er",
+                listOf(paragraph(ref("op", 0), ref("轻舟", 20), InlineNode.Text(" 同时回复主帖和二十楼"))),
+            ),
+            reply(
+                22,
+                "alice",
+                listOf(paragraph(ref("early", 5), ref("轻舟", 20), InlineNode.Text(" 跨页关联未加载楼层"))),
+            ),
+            reply(
+                25,
+                "bob",
+                listOf(
+                    paragraph(
+                        ref("Dream-Painter", 11),
+                        InlineNode.Text(" "),
+                        ref("segukami", 10),
+                        InlineNode.Text(" "),
+                        ref("轻舟", 20),
+                        InlineNode.Text(" 同时回复子楼、根楼与另楼"),
+                    ),
+                ),
+            ),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 2, 2, 3, 3, 3),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+
+        // Single-target reply #11 has no otherTargets.
+        val floor11Under10 = graph.conversationChildren(10).first { it.floorNumber == 11 }
+        assertTrue(floor11Under10.otherTargets.isEmpty())
+
+        // #21 under #20 keeps #0 (opening post) even though #0 is not in floorContentByNumber.
+        val floor21Under20 = graph.conversationChildren(20).first { it.floorNumber == 21 }
+        assertEquals(listOf(QuoteTarget(floor = 0, author = "op")), floor21Under20.otherTargets)
+
+        // #22 under #20 keeps unloaded #5 so QuotePeek can fetch page 1 on demand.
+        val floor22Under20 = graph.conversationChildren(20).first { it.floorNumber == 22 }
+        assertEquals(listOf(QuoteTarget(floor = 5, author = "early")), floor22Under20.otherTargets)
+
+        // #25 targets #11 (child of #10), #10 (root), and #20. Under #10's pod it prefers #10 as
+        // directParentFloor regardless of quote order and exposes both #11 and #20 as otherTargets.
+        val floor25Under10 = graph.conversationChildren(10).first { it.floorNumber == 25 }
+        assertEquals(10, floor25Under10.directParentFloor)
+        assertEquals(
+            listOf(QuoteTarget(floor = 11, author = "Dream-Painter"), QuoteTarget(floor = 20, author = "轻舟")),
+            floor25Under10.otherTargets,
+        )
+
+        // Under #20's pod, #25 sees the other two targets (#11 and #10).
+        val floor25Under20 = graph.conversationChildren(20).first { it.floorNumber == 25 }
+        assertEquals(
+            listOf(QuoteTarget(floor = 11, author = "Dream-Painter"), QuoteTarget(floor = 10, author = "segukami")),
+            floor25Under20.otherTargets,
+        )
+    }
+
+    @Test
+    fun `quoting a root and its child yields identical directParentFloor and otherTargets in either order`() {
+        val base = listOf(
+            reply(10, "segukami", listOf(paragraph(InlineNode.Text("十楼")))),
+            reply(11, "Dream-Painter", listOf(paragraph(ref("segukami", 10), InlineNode.Text("回复十楼")))),
+        )
+        val rootFirst = reply(
+            12,
+            "okmomakz",
+            listOf(paragraph(ref("segukami", 10), InlineNode.Text(" "), ref("Dream-Painter", 11), InlineNode.Text(" 同意"))),
+        )
+        val childFirst = reply(
+            12,
+            "okmomakz",
+            listOf(paragraph(ref("Dream-Painter", 11), InlineNode.Text(" "), ref("segukami", 10), InlineNode.Text(" 同意"))),
+        )
+
+        val graphRootFirst = buildNestedReplyGraph(
+            comments = base + rootFirst,
+            commentSourcePages = listOf(1, 2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+        val graphChildFirst = buildNestedReplyGraph(
+            comments = base + childFirst,
+            commentSourcePages = listOf(1, 2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+
+        val entryRootFirst = graphRootFirst.conversationChildren(10).first { it.floorNumber == 12 }
+        val entryChildFirst = graphChildFirst.conversationChildren(10).first { it.floorNumber == 12 }
+        assertEquals(10, entryRootFirst.directParentFloor)
+        assertEquals(10, entryChildFirst.directParentFloor)
+        assertEquals(listOf(QuoteTarget(floor = 11, author = "Dream-Painter")), entryRootFirst.otherTargets)
+        assertEquals(listOf(QuoteTarget(floor = 11, author = "Dream-Painter")), entryChildFirst.otherTargets)
+    }
+
+    @Test
+    fun `otherTargets counts only stripped leading reply headers and ignores mid-body mentions`() {
+        val comments = listOf(
+            reply(5, "tester", listOf(paragraph(InlineNode.Text("测试结果")))),
+            reply(10, "segukami", listOf(paragraph(InlineNode.Text("十楼")))),
+            reply(11, "Dream-Painter", listOf(paragraph(InlineNode.Text("十一楼")))),
+            reply(
+                12,
+                "okmomakz",
+                listOf(
+                    paragraph(ref("segukami", 10)),
+                    paragraph(ref("Dream-Painter", 11)),
+                    paragraph(
+                        InlineNode.Text("我同意你们的看法，具体可以参考 "),
+                        ref("tester", 5),
+                        InlineNode.Text(" 的测试结果。"),
+                    ),
+                ),
+            ),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1, 2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+
+        // Under #10, mid-body #5 stays visible in the preview body, so otherTargets keeps only #11.
+        val under10 = graph.conversationChildren(10).single()
+        assertEquals(listOf(QuoteTarget(floor = 11, author = "Dream-Painter")), under10.otherTargets)
+
+        // Under #11, otherTargets keeps only #10.
+        val under11 = graph.conversationChildren(11).single()
+        assertEquals(listOf(QuoteTarget(floor = 10, author = "segukami")), under11.otherTargets)
+
+        // Graph attachment under #5 is preserved, and its otherTargets reflects the two stripped headers.
+        val under5 = graph.conversationChildren(5).single()
+        assertEquals(
+            listOf(QuoteTarget(floor = 10, author = "segukami"), QuoteTarget(floor = 11, author = "Dream-Painter")),
+            under5.otherTargets,
+        )
+    }
+
+    @Test
+    fun `mid-body mention of the root floor does not hijack directParentFloor from a leading child reply`() {
+        val comments = listOf(
+            reply(5, "other", listOf(paragraph(InlineNode.Text("五楼")))),
+            reply(10, "segukami", listOf(paragraph(InlineNode.Text("十楼")))),
+            reply(11, "Dream-Painter", listOf(paragraph(ref("segukami", 10), InlineNode.Text("回复十楼")))),
+            reply(
+                12,
+                "okmomakz",
+                listOf(
+                    paragraph(ref("Dream-Painter", 11)),
+                    paragraph(ref("other", 5)),
+                    paragraph(
+                        InlineNode.Text("我同意你们的观点，具体可以参考 "),
+                        ref("segukami", 10),
+                        InlineNode.Text(" 的数据。"),
+                    ),
+                ),
+            ),
+        )
+
+        val graph = buildNestedReplyGraph(
+            comments = comments,
+            commentSourcePages = listOf(1, 1, 2, 2),
+            isFeatured = { false },
+            isCrossPageHotCopy = { false },
+            mode = NestedReplyMode.GROUPED,
+            onlyAuthor = false,
+        )
+
+        // Under #10, #12 replied to leading #11 and only mentioned #10 mid-body: directParentFloor
+        // must stay #11 and otherTargets must keep only #5 (matching the no-mention case).
+        val under10 = graph.conversationChildren(10).first { it.floorNumber == 12 }
+        assertEquals(11, under10.directParentFloor)
+        assertEquals(listOf(QuoteTarget(floor = 5, author = "other")), under10.otherTargets)
     }
 
     @Test
@@ -226,6 +423,88 @@ class NestedRepliesTest {
 
         val imageOnly = reply(4, "momo", listOf(RichNode.BlockImage("https://img.example/a.png", null)))
         assertEquals(NestedReplySummary.Image, imageOnly.nestedPreviewSummary(stickerFallback, directParentFloor = 1))
+    }
+
+    @Test
+    fun `nested preview strips consecutive leading same-post headers while preserving mid-body and cross-post refs`() {
+        val multiParagraphLead = reply(
+            12,
+            "okmomakz",
+            listOf(
+                paragraph(ref("segukami", 10)),
+                paragraph(ref("Dream-Painter", 11)),
+                paragraph(InlineNode.Text("确实，贵点的家宽很多人不愿意买")),
+            ),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("确实，贵点的家宽很多人不愿意买")),
+            multiParagraphLead.nestedPreviewSummary(stickerFallback, directParentFloor = 10, currentPostId = 1L),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("确实，贵点的家宽很多人不愿意买")),
+            multiParagraphLead.nestedPreviewSummary(stickerFallback, directParentFloor = 11, currentPostId = 1L),
+        )
+
+        val lineBreakLeadWithMidBodyRef = reply(
+            12,
+            "okmomakz",
+            listOf(
+                paragraph(
+                    ref("segukami", 10),
+                    InlineNode.LineBreak,
+                    ref("Dream-Painter", 11),
+                    InlineNode.Text(" 同意前面说的，顺便补充 "),
+                    ref("other", 5),
+                    InlineNode.Text(" 的观点"),
+                ),
+            ),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("同意前面说的，顺便补充 @other #5 的观点")),
+            lineBreakLeadWithMidBodyRef.nestedPreviewSummary(stickerFallback, directParentFloor = 10, currentPostId = 1L),
+        )
+
+        val multiLeadingQuotes = reply(
+            12,
+            "okmomakz",
+            listOf(
+                RichNode.Quote(listOf(paragraph(ref("segukami", 10), InlineNode.Text("十楼旧话")))),
+                RichNode.Quote(listOf(paragraph(ref("Dream-Painter", 11), InlineNode.Text("十一楼旧话")))),
+                paragraph(InlineNode.Text("综合回应")),
+            ),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("综合回应")),
+            multiLeadingQuotes.nestedPreviewSummary(stickerFallback, directParentFloor = 10, currentPostId = 1L),
+        )
+
+        val samePostThenCrossPost = reply(
+            12,
+            "okmomakz",
+            listOf(
+                paragraph(
+                    ref("segukami", 10),
+                    InlineNode.Text(" "),
+                    InlineNode.QuoteRef("他帖作者", "#2", "/post-999-1#2"),
+                    InlineNode.Text(" 详见隔壁"),
+                ),
+            ),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("@他帖作者 #2 详见隔壁")),
+            samePostThenCrossPost.nestedPreviewSummary(stickerFallback, directParentFloor = 10, currentPostId = 1L),
+        )
+
+        // Opening post (#0) edited to mention a later floor must not lose that leading reference.
+        val openingPostMentioningReply = reply(
+            0,
+            "op",
+            listOf(paragraph(ref("alice", 5), InlineNode.Text(" 感谢提醒，已更新主帖"))),
+        )
+        assertEquals(
+            NestedReplySummary.Text(AnnotatedString("@alice #5 感谢提醒，已更新主帖")),
+            openingPostMentioningReply.nestedPreviewSummary(stickerFallback, directParentFloor = null, currentPostId = 1L),
+        )
     }
 
     @Test

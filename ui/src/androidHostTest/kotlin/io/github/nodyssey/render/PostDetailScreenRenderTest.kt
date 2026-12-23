@@ -311,6 +311,20 @@ class PostDetailScreenRenderTest {
     }
 
     @Test
+    fun `nested multi-target replies in light`() {
+        composeRule.setContent { Screen(darkTheme = false, state = NESTED_MULTI_TARGET, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-multi-target-light")
+    }
+
+    @Test
+    fun `nested multi-target replies in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, state = NESTED_MULTI_TARGET, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-multi-target-dark")
+    }
+
+    @Test
     fun `neutral dark opening post with replies`() {
         composeRule.setContent { Screen(darkTheme = true, state = SHORT_STATE, pureWhite = true) }
         composeRule.onRoot().captureRender("post-detail-neutral-dark-opening")
@@ -986,6 +1000,72 @@ class PostDetailScreenRenderTest {
                 originFloor = "#122",
             ),
             returnOrigin = ReturnOrigin(13, "#122"),
+        )
+
+        val NESTED_MULTI_TARGET = STATE.copy(
+            nestedReplyMode = NestedReplyMode.GROUPED,
+            replyCount = 15,
+            lastFloor = 15,
+            totalPages = 2,
+            hasNextPage = false,
+            replyAuthors = mapOf(
+                610L to ReplyAuthorInfo(5, 352),
+                611L to ReplyAuthorInfo(5, 131),
+                612L to ReplyAuthorInfo(4, 652),
+                613L to ReplyAuthorInfo(3, 95),
+            ),
+            comments = listOf(
+                floor(
+                    id = 610,
+                    author = "segukami",
+                    floor = "#10",
+                    createdAt = "9小时前",
+                    text = listOf("便宜家宽肯定有便宜的缺点，但个人用用够了，贵的家宽可以筛选掉低质用户。"),
+                    reactions = PostReactions(upvoteCount = 2),
+                ),
+                floor(
+                    id = 611,
+                    author = "Dream-Painter",
+                    floor = "#11",
+                    createdAt = "9小时前",
+                    text = listOf("高价本身也是一种筛选，家宽最主要的指标还是干净和稳定。"),
+                ),
+                floor(
+                    id = 612,
+                    author = "okmomakz",
+                    floor = "#12",
+                    createdAt = "9小时前",
+                    text = emptyList(),
+                    isOp = true,
+                    reactions = PostReactions(upvoteCount = 4),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(listOf(InlineNode.QuoteRef("segukami", "#10", "/post-100-1#10"))),
+                        RichNode.Paragraph(listOf(InlineNode.QuoteRef("Dream-Painter", "#11", "/post-100-2#11"))),
+                        RichNode.Paragraph(listOf(InlineNode.Text("确实，贵点的家宽很多人不愿意买，滥用的人大概率不会花大价钱买家宽。"))),
+                    ),
+                ),
+                floor(
+                    id = 613,
+                    author = "alice",
+                    floor = "#13",
+                    createdAt = "8小时前",
+                    text = emptyList(),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(
+                            listOf(
+                                InlineNode.QuoteRef("op", "#0", "/post-100-1#0"),
+                                InlineNode.Text(" "),
+                                InlineNode.QuoteRef("Dream-Painter", "#11", "/post-100-2#11"),
+                                InlineNode.Text(" 同意主帖和十一楼的看法，稳定确实更重要。"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            commentPages = listOf(1, 2, 2, 2),
+            commentSourcePages = listOf(1, 2, 2, 2),
         )
     }
 }

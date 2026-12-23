@@ -2628,6 +2628,11 @@
     <string name="post_nested_grouped_under">已归入 %1$d楼</string>
     <string name="post_nested_page_badge">第 %1$d 页</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <!-- 多目标回复在楼中楼内嵌预览下方显示的关联提示：单一目标可点击原地预览，多目标收敛并打开完整对话。 -->
+    <string name="post_nested_also_replied_floor">同时回复 %1$s</string>
+    <string name="post_nested_also_replied_op">同时回复%1$s</string>
+    <string name="post_nested_target_op">主楼</string>
+    <string name="post_nested_also_replied_more">同时回复另外 %1$d 层</string>
     <string name="post_nested_summary_image">[图片]</string>
     <string name="post_nested_summary_code">[代码块]</string>
     <string name="post_nested_summary_media">[媒体]</string>
