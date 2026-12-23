@@ -2371,6 +2371,10 @@
     <string name="post_nested_grouped_under">已歸入 %1$d樓</string>
     <string name="post_nested_page_badge">第 %1$d 頁</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_also_replied_floor">同時回覆 %1$s</string>
+    <string name="post_nested_also_replied_op">同時回覆%1$s</string>
+    <string name="post_nested_target_op">主樓</string>
+    <string name="post_nested_also_replied_more">同時回覆另外 %1$d 層</string>
     <string name="post_nested_summary_image">[圖片]</string>
     <string name="post_nested_summary_code">[程式碼]</string>
     <string name="post_nested_summary_media">[媒體]</string>

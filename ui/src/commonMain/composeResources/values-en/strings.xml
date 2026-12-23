@@ -2379,6 +2379,10 @@
     <string name="post_nested_grouped_under">In #%1$d</string>
     <string name="post_nested_page_badge">Page %1$d</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_also_replied_floor">Also replied to %1$s</string>
+    <string name="post_nested_also_replied_op">Also replied to %1$s</string>
+    <string name="post_nested_target_op">OP</string>
+    <string name="post_nested_also_replied_more">Also replied to %1$d other floors</string>
     <string name="post_nested_summary_image">[Image]</string>
     <string name="post_nested_summary_code">[Code]</string>
     <string name="post_nested_summary_media">[Media]</string>

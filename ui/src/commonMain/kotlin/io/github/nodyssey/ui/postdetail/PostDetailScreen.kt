@@ -3006,6 +3006,7 @@ private fun CommentRow(
                 showBlockedContent = showBlockedContent,
                 highlightedFloor = highlightedFloor,
                 onOpenConversation = onOpenConversation,
+                onQuoteRefClick = onQuoteRefClick,
                 modifier = Modifier.padding(bottom = if (compact) Spacing.xs else Spacing.md),
             )
         }
@@ -3162,6 +3163,7 @@ private fun OriginalCommentRow(
                         showBlockedContent = showBlockedContent,
                         highlightedFloor = highlightedFloor,
                         onOpenConversation = onOpenConversation,
+                        onQuoteRefClick = onQuoteRefClick,
                         modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.sm),
                     )
                 }
