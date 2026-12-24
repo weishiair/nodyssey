@@ -1,10 +1,14 @@
 package io.github.nodyssey.ui.settings
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertAll
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -134,7 +138,19 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("标记颜色").performScrollTo().assertExists()
         composeRule.onNodeWithText("墨水屏模式固定使用浅灰底色").performScrollTo().assertExists()
         composeRule.onNodeWithText("跟随主题").assertDoesNotExist()
+
+        val swatches = composeRule.onAllNodesWithTag(READ_MARK_COLOR_SWATCH_TAG)
+        swatches.assertCountEquals(11)
+        swatches.assertAll(isNotEnabled())
+        swatches[1].performClick()
+
+        val custom = composeRule.onNodeWithTag(READ_MARK_COLOR_CUSTOM_TAG)
+        custom.assertIsNotEnabled()
+        custom.performClick()
+
+        composeRule.waitForIdle()
         assertTrue(!pickedColor)
+        composeRule.onNodeWithText("用这个颜色").assertDoesNotExist()
     }
 
     @Test

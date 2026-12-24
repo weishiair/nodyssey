@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.settings_read_mark_color
@@ -103,10 +106,18 @@ private fun ReadMarkColorRow(
 ) {
     SettingsBlock(
         title = stringResource(Res.string.settings_read_mark_color),
-        subtitle = disabledHint.takeIf { !enabled },
         value = if (enabled && color == null) stringResource(Res.string.settings_read_mark_color_theme) else null,
         enabled = enabled,
     ) {
+        // Keep the explanation at full contrast rather than multiplying it by DISABLED_ALPHA,
+        // which would wash it out to ~2:1 on e-ink paper; only the title and swatches dim.
+        if (!enabled && !disabledHint.isNullOrBlank()) {
+            Text(
+                text = disabledHint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+        }
         // Wrapped rather than scrolled sideways: 跟随主题, ten presets and 自定义 is eleven dots, and a
         // row that hides the last of them behind a swipe hides the only way to pick an arbitrary colour.
         FlowRow(
@@ -120,6 +131,7 @@ private fun ReadMarkColorRow(
                 selected = color == null,
                 enabled = enabled,
                 onClick = { onPick(null) },
+                modifier = Modifier.testTag(READ_MARK_COLOR_SWATCH_TAG),
             )
             MarkColors.forEach { argb ->
                 Swatch(
@@ -127,12 +139,19 @@ private fun ReadMarkColorRow(
                     selected = color == argb,
                     enabled = enabled,
                     onClick = { onPick(argb) },
+                    modifier = Modifier.testTag(READ_MARK_COLOR_SWATCH_TAG),
                 )
             }
             // A colour that came out of the picker rather than off this row keeps its place on it,
             // so the answer is never a row of dots none of which is ticked.
             if (color != null && color !in MarkColors) {
-                Swatch(color = Color(color), selected = true, enabled = enabled, onClick = onPickCustom)
+                Swatch(
+                    color = Color(color),
+                    selected = true,
+                    enabled = enabled,
+                    onClick = onPickCustom,
+                    modifier = Modifier.testTag(READ_MARK_COLOR_SWATCH_TAG),
+                )
             }
             // 自定义… — the same picker 主题 uses, minus the theme half of it: this is a colour, not
             // a palette to keep.
@@ -143,6 +162,7 @@ private fun ReadMarkColorRow(
                     enabled = enabled,
                     glyph = { Glyph(Icons.Default.Add, MaterialTheme.colorScheme.onSurfaceVariant) },
                     onClick = onPickCustom,
+                    modifier = Modifier.testTag(READ_MARK_COLOR_CUSTOM_TAG),
                 )
             }
         }
@@ -185,17 +205,21 @@ private val MarkColors =
 /** 30dp: big enough to hit, small enough that eleven of them fit beside a scroll. */
 private val SwatchSize = 30.dp
 
+internal const val READ_MARK_COLOR_SWATCH_TAG = "read_mark_color_swatch"
+internal const val READ_MARK_COLOR_CUSTOM_TAG = "read_mark_color_custom"
+
 @Composable
 private fun Swatch(
     color: Color,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     glyph: (@Composable () -> Unit)? = null,
 ) {
     Box(
         modifier =
-        Modifier
+        modifier
             .size(SwatchSize)
             .clip(CircleShape)
             .background(color)

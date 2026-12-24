@@ -3,9 +3,11 @@ package io.github.plaza.designsys.theme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import io.github.plaza.designsys.component.layerCardBorder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -129,5 +131,26 @@ class CardShadowBudgetTest {
         assertTrue(scheme.background.red < 0.1f)
         assertTrue(scheme.onSurface.red > 0.9f)
         assertTrue(scheme.outline != Color.Unspecified)
+    }
+
+    @Test
+    fun `selected layer card gets a thicker border on eink and ink paper surfaces`() {
+        val einkLayers = plazaLayers(EInkColorScheme, darkTheme = false, einkMode = true)
+        val einkNormal = assertNotNull(layerCardBorder(einkLayers, selected = false, primary = EInkColorScheme.primary))
+        val einkSelected = assertNotNull(layerCardBorder(einkLayers, selected = true, primary = EInkColorScheme.primary))
+        assertNotEquals(einkNormal, einkSelected)
+        assertTrue(einkSelected.width > einkNormal.width)
+
+        val darkInkLayers = plazaLayers(InkPaperDarkColorScheme, darkTheme = true, einkMode = false, inkPaper = true)
+        val darkNormal = assertNotNull(layerCardBorder(darkInkLayers, selected = false, primary = InkPaperDarkColorScheme.primary))
+        val darkSelected = assertNotNull(layerCardBorder(darkInkLayers, selected = true, primary = InkPaperDarkColorScheme.primary))
+        assertNotEquals(darkNormal, darkSelected)
+        assertTrue(darkSelected.width > darkNormal.width)
+
+        val pureWhiteLayers = plazaLayers(PureWhiteColorScheme, darkTheme = false, einkMode = false, pureWhite = true)
+        assertEquals(
+            pureWhiteLayers.cardOutlineStroke,
+            layerCardBorder(pureWhiteLayers, selected = true, primary = PureWhiteColorScheme.primary),
+        )
     }
 }

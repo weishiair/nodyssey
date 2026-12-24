@@ -239,7 +239,11 @@ class PostListScreenRenderTest {
 
     @Test
     fun `eink feed shows grey read mark blocks`() {
-        composeRule.setContent { Screen(darkTheme = false, einkMode = true) }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSelectedPostId provides 5L) {
+                Screen(darkTheme = false, einkMode = true)
+            }
+        }
         composeRule.onRoot().captureRender("post-list-eink")
     }
 
