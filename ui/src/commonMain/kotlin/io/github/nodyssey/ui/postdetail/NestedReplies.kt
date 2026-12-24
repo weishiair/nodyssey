@@ -44,6 +44,8 @@ data class NestedReplyEntry(
     val isCrossPage: Boolean,
     /** Multi-target replies stay visible in the main stream and also appear in referenced drawers. */
     val isMultiTarget: Boolean = false,
+    /** Other same-post floors this multi-target reply addressed besides [directParentFloor] and [rootFloor]. */
+    val otherTargets: List<QuoteTarget> = emptyList(),
 )
 
 /**
@@ -242,6 +244,60 @@ internal fun extractDirectQuoteTargets(
 }
 
 /**
+ * Extracts consecutive leading same-post reply headers from [nodes] — the exact set of leading
+ * quote references and quoted blocks that [nestedPreviewSummary] strips before the first real body
+ * content, excluding mid-body mentions and cross-post references.
+ */
+internal fun extractLeadingQuoteTargets(
+    nodes: List<RichNode>,
+    selfFloor: Int?,
+    currentPostId: Long = 0L,
+): List<QuoteTarget> {
+    val result = mutableListOf<QuoteTarget>()
+    val seenFloors = HashSet<Int>()
+
+    fun recordIfHeader(ref: InlineNode.QuoteRef): Boolean {
+        if (!isSamePostQuoteRef(ref, currentPostId)) return false
+        val refFloor = NodeSeekSite.parseFloorNumber(ref.floor) ?: return false
+        if (selfFloor != null && refFloor !in 0 until selfFloor) return false
+        if (refFloor >= 0 && seenFloors.add(refFloor)) {
+            result += QuoteTarget(floor = refFloor, author = ref.name)
+        }
+        return true
+    }
+
+    for (node in nodes) {
+        when (node) {
+            is RichNode.Quote -> {
+                val quoteRef = node.children
+                    .filterIsInstance<RichNode.Paragraph>()
+                    .firstOrNull()
+                    ?.inlines
+                    ?.firstOrNull() as? InlineNode.QuoteRef
+                if (quoteRef != null && recordIfHeader(quoteRef)) continue
+                return result
+            }
+
+            is RichNode.Paragraph -> {
+                for (inline in node.inlines) {
+                    when (inline) {
+                        is InlineNode.Text -> if (inline.text.isNotBlank()) return result
+                        InlineNode.LineBreak -> Unit
+                        is InlineNode.QuoteRef -> if (!recordIfHeader(inline)) return result
+                        is InlineNode.Link -> if (inline.text.isNotBlank()) return result
+                        is InlineNode.Image -> if (!inline.alt.isNullOrBlank()) return result
+                        is InlineNode.Sticker -> return result
+                    }
+                }
+            }
+
+            else -> return result
+        }
+    }
+    return result
+}
+
+/**
  * Builds the two-level conversation graph over [comments] and any out-of-band [peekedFloors].
  *
  * Pinned replies, page-1 featured copies and multi-target replies are never folded away from the
@@ -387,26 +443,40 @@ internal fun buildNestedReplyGraph(
         } else {
             // Multi-target replies stay visible in the main stream, while also showing up inside
             // each referenced root's conversation so readers inspecting a thread do not miss them.
-            val attachedRoots = HashSet<Int>()
+            // Group by resolved root and prefer the root itself when both a root and its child are
+            // quoted so the attached entry does not depend on the author's quote order.
+            val targetsByRoot = LinkedHashMap<Int, MutableList<QuoteTarget>>()
             for (target in targets) {
                 if (target.floor <= 0 || target.floor !in floorContentByNumber) continue
                 val rootFloor = resolveRoot(target.floor) ?: target.floor
-                if (!attachedRoots.add(rootFloor)) continue
+                targetsByRoot.getOrPut(rootFloor) { mutableListOf() }.add(target)
+            }
+            val leadingTargets = extractLeadingQuoteTargets(
+                nodes = item.content.nodes,
+                selfFloor = floor,
+                currentPostId = postId,
+            )
+            val leadingFloors = leadingTargets.mapTo(HashSet(leadingTargets.size)) { it.floor }
+            for ((rootFloor, rootTargets) in targetsByRoot) {
+                val candidates = rootTargets.filter { it.floor in leadingFloors }.ifEmpty { rootTargets }
+                val primaryTarget = candidates.firstOrNull { it.floor == rootFloor } ?: candidates.first()
                 val rootSourcePage = floorContentByNumber[rootFloor]?.page ?: NodeSeekSite.pageOfFloor(rootFloor)
-                val parentAuthor = floorContentByNumber[target.floor]?.content?.authorName
+                val parentAuthor = floorContentByNumber[primaryTarget.floor]?.content?.authorName
                     ?.takeIf(String::isNotBlank)
-                    ?: target.author
+                    ?: primaryTarget.author
+                val otherTargets = leadingTargets.filter { it.floor != primaryTarget.floor && it.floor != rootFloor }
                 groupedByRoot.getOrPut(rootFloor) { mutableListOf() }.add(
                     NestedReplyEntry(
                         commentIndex = commentIndex,
                         comment = item.content,
                         floorNumber = floor,
                         sourcePage = item.page,
-                        directParentFloor = target.floor,
+                        directParentFloor = primaryTarget.floor,
                         rootFloor = rootFloor,
                         replyToAuthor = parentAuthor,
                         isCrossPage = item.page != rootSourcePage,
                         isMultiTarget = true,
+                        otherTargets = otherTargets,
                     ),
                 )
             }
@@ -872,17 +942,27 @@ private fun stripLeadingParentRef(
 }
 
 /**
- * Produces a concise summary for an inline nested-reply preview row, stripping the redundant
- * leading quote reference and quoted block that merely repeat the parent floor above it.
+ * Produces a concise summary for an inline nested-reply preview row, stripping leading same-post
+ * reply headers (consecutive quote references and quoted blocks) while preserving mid-body and
+ * cross-post references.
  */
 internal fun PostContent.nestedPreviewSummary(
     stickerFallback: String,
     directParentFloor: Int? = null,
     currentPostId: Long = 0L,
 ): NestedReplySummary {
+    val selfFloor = NodeSeekSite.parseFloorNumber(floor)
     val stickerUrls = mutableSetOf<String>()
+
+    fun isLeadingReplyRef(ref: InlineNode.QuoteRef): Boolean {
+        if (!isSamePostQuoteRef(ref, currentPostId)) return false
+        val refFloor = NodeSeekSite.parseFloorNumber(ref.floor) ?: return false
+        if (directParentFloor != null && refFloor == directParentFloor) return true
+        return selfFloor == null || refFloor in 0 until selfFloor
+    }
+
     val text = buildAnnotatedString {
-        var strippedLeadingRef = false
+        var inLeadingHeader = true
         val pending = StringBuilder()
 
         // Normalize whitespace before inserting each sticker so its inline range stays intact.
@@ -893,29 +973,43 @@ internal fun PostContent.nestedPreviewSummary(
             pending.clear()
         }
 
-        fun appendLine(inlines: List<InlineNode>, stripParent: Boolean = false) {
-            pending.append(' ')
+        fun appendLine(inlines: List<InlineNode>, stripLeadingRefs: Boolean = false) {
+            if (!inLeadingHeader) pending.append(' ')
             for (inline in inlines) {
                 when (inline) {
-                    is InlineNode.Text -> pending.append(inline.text)
+                    is InlineNode.Text -> {
+                        if (stripLeadingRefs && inLeadingHeader && inline.text.isBlank()) continue
+                        if (inline.text.isNotBlank()) inLeadingHeader = false
+                        pending.append(inline.text)
+                    }
 
-                    is InlineNode.Link -> pending.append(inline.text)
+                    is InlineNode.Link -> {
+                        if (inline.text.isNotBlank()) inLeadingHeader = false
+                        pending.append(inline.text)
+                    }
 
-                    is InlineNode.Image -> inline.alt?.let(pending::append)
+                    is InlineNode.Image -> {
+                        inline.alt?.let { alt ->
+                            if (alt.isNotBlank()) inLeadingHeader = false
+                            pending.append(alt)
+                        }
+                    }
 
-                    InlineNode.LineBreak -> pending.append(' ')
+                    InlineNode.LineBreak -> {
+                        if (stripLeadingRefs && inLeadingHeader) continue
+                        pending.append(' ')
+                    }
 
                     is InlineNode.QuoteRef -> {
-                        if (stripParent && !strippedLeadingRef && isSamePostQuoteRef(inline, currentPostId) &&
-                            (directParentFloor == null || NodeSeekSite.parseFloorNumber(inline.floor) == directParentFloor)
-                        ) {
-                            strippedLeadingRef = true
+                        if (stripLeadingRefs && inLeadingHeader && isLeadingReplyRef(inline)) {
                             continue
                         }
+                        inLeadingHeader = false
                         pending.append("@${inline.name} ${inline.floor}")
                     }
 
                     is InlineNode.Sticker -> {
+                        inLeadingHeader = false
                         val label = inline.alt?.trim().orEmpty().ifEmpty { stickerFallback }
                         if (inline.url.isBlank()) {
                             pending.append(label)
@@ -942,26 +1036,30 @@ internal fun PostContent.nestedPreviewSummary(
         for (node in nodes) {
             when (node) {
                 is RichNode.Quote -> {
-                    // Skip the outer blockquote when it repeats the parent we are already sitting under.
+                    // Skip leading blockquotes that quote earlier floors in this thread.
                     val quoteRef = node.children
                         .filterIsInstance<RichNode.Paragraph>()
                         .firstOrNull()
                         ?.inlines
                         ?.firstOrNull() as? InlineNode.QuoteRef
-                    val quoteFloor = quoteRef
-                        ?.takeIf { isSamePostQuoteRef(it, currentPostId) }
-                        ?.let { NodeSeekSite.parseFloorNumber(it.floor) }
-                    if (directParentFloor != null && quoteFloor == directParentFloor) continue
+                    if (inLeadingHeader && quoteRef != null && isLeadingReplyRef(quoteRef)) continue
+                    inLeadingHeader = false
                     appendParagraphs(node.children)
                 }
 
-                is RichNode.Paragraph -> appendLine(node.inlines, stripParent = true)
+                is RichNode.Paragraph -> appendLine(node.inlines, stripLeadingRefs = true)
 
-                is RichNode.Heading -> appendLine(node.inlines)
+                is RichNode.Heading -> {
+                    inLeadingHeader = false
+                    appendLine(node.inlines)
+                }
 
-                is RichNode.ListBlock -> node.items.firstOrNull()?.let(::appendParagraphs)
+                is RichNode.ListBlock -> {
+                    inLeadingHeader = false
+                    node.items.firstOrNull()?.let(::appendParagraphs)
+                }
 
-                else -> Unit
+                else -> inLeadingHeader = false
             }
         }
         flushText(last = true)

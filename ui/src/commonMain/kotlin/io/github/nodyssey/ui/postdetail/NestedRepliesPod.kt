@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -36,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,6 +56,9 @@ import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.notification_preview_sticker
 import io.github.nodyssey.ui.resources.post_badge_original_poster
 import io.github.nodyssey.ui.resources.post_comment_blocked
+import io.github.nodyssey.ui.resources.post_nested_also_replied_floor
+import io.github.nodyssey.ui.resources.post_nested_also_replied_more
+import io.github.nodyssey.ui.resources.post_nested_also_replied_op
 import io.github.nodyssey.ui.resources.post_nested_grouped_under
 import io.github.nodyssey.ui.resources.post_nested_reply_count
 import io.github.nodyssey.ui.resources.post_nested_reply_count_cross_page
@@ -60,6 +67,8 @@ import io.github.nodyssey.ui.resources.post_nested_summary_code
 import io.github.nodyssey.ui.resources.post_nested_summary_image
 import io.github.nodyssey.ui.resources.post_nested_summary_media
 import io.github.nodyssey.ui.resources.post_nested_summary_vote
+import io.github.nodyssey.ui.resources.post_nested_target_op
+import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.designsys.component.ImageFallback
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
@@ -88,6 +97,7 @@ internal fun InlineNestedRepliesPod(
     onOpenConversation: (Int, Int?) -> Unit,
     modifier: Modifier = Modifier,
     postId: Long = 0L,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit = {},
 ) {
     if (children.isEmpty()) return
     val layers = LocalPlazaLayers.current
@@ -132,6 +142,7 @@ internal fun InlineNestedRepliesPod(
                 darkTheme = darkTheme,
                 eink = eink,
                 onClick = { onOpenConversation(rootFloor, entry.floorNumber) },
+                onQuoteRefClick = onQuoteRefClick,
             )
         }
 
@@ -180,6 +191,7 @@ private fun InlineNestedReplyRow(
     darkTheme: Boolean,
     eink: Boolean,
     onClick: () -> Unit,
+    onQuoteRefClick: (InlineNode.QuoteRef) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val layers = LocalPlazaLayers.current
@@ -190,6 +202,7 @@ private fun InlineNestedReplyRow(
             Color.Transparent
         }
     val blocked = entry.comment.isBlocked && !showBlockedContent
+    val hasSingleOtherTarget = !blocked && entry.otherTargets.size == 1
 
     Column(
         modifier =
@@ -199,8 +212,12 @@ private fun InlineNestedReplyRow(
             .background(highlightBg)
             .then(if (highlighted && eink) Modifier.border(1.dp, scheme.onSurface, RoundedCornerShape(8.dp)) else Modifier)
             .clickable(onClick = onClick)
-            .padding(vertical = 2.dp, horizontal = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(
+                start = 2.dp,
+                end = 2.dp,
+                top = 2.dp,
+                bottom = if (hasSingleOtherTarget) 0.dp else 2.dp,
+            ),
     ) {
         if (blocked) {
             Row(
@@ -224,63 +241,155 @@ private fun InlineNestedReplyRow(
             return
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                UserAvatar(
-                    url = entry.comment.avatarUrl,
-                    name = entry.comment.authorName,
-                    size = 18.dp,
-                    shape = CircleShape,
-                )
-                Text(
-                    text = entry.comment.authorName,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 120.dp),
-                )
-                if (entry.comment.isOriginalPoster) {
-                    MiniOpTag()
-                }
-                if (entry.directParentFloor != rootFloor && !entry.replyToAuthor.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    UserAvatar(
+                        url = entry.comment.avatarUrl,
+                        name = entry.comment.authorName,
+                        size = 18.dp,
+                        shape = CircleShape,
+                    )
                     Text(
-                        text = stringResource(Res.string.post_nested_reply_to_author, entry.replyToAuthor),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
+                        text = entry.comment.authorName,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.widthIn(max = 120.dp),
                     )
+                    if (entry.comment.isOriginalPoster) {
+                        MiniOpTag()
+                    }
+                    if (entry.directParentFloor != rootFloor && !entry.replyToAuthor.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(Res.string.post_nested_reply_to_author, entry.replyToAuthor),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
+                val upvotes = entry.comment.reactions?.countOf(ReactionAction.Upvote) ?: 0
+                Text(
+                    text = buildString {
+                        append('#').append(entry.floorNumber)
+                        if (upvotes > 0) append(" · ").append(upvotes)
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
-            val upvotes = entry.comment.reactions?.countOf(ReactionAction.Upvote) ?: 0
-            Text(
-                text = buildString {
-                    append('#').append(entry.floorNumber)
-                    if (upvotes > 0) append(" · ").append(upvotes)
-                },
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
+
+            NestedReplyPreview(
+                content = entry.comment,
+                postId = postId,
+                directParentFloor = entry.directParentFloor,
+                lineHeight = 19.sp,
+                maxLines = 2,
+                modifier = Modifier.padding(start = 23.dp),
             )
         }
 
-        NestedReplyPreview(
-            content = entry.comment,
-            postId = postId,
-            directParentFloor = entry.directParentFloor,
-            lineHeight = 19.sp,
-            maxLines = 2,
-            modifier = Modifier.padding(start = 23.dp),
+        if (entry.otherTargets.isNotEmpty()) {
+            InlineOtherTargetsLine(
+                otherTargets = entry.otherTargets,
+                onPeekTarget = { target ->
+                    onQuoteRefClick(
+                        InlineNode.QuoteRef(
+                            name = target.author,
+                            floor = "#${target.floor}",
+                            url = "#${target.floor}",
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineOtherTargetsLine(
+    otherTargets: List<QuoteTarget>,
+    onPeekTarget: (QuoteTarget) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val singleTarget = otherTargets.singleOrNull()
+    val label =
+        if (singleTarget != null) {
+            val targetToken =
+                if (singleTarget.floor == 0) {
+                    stringResource(Res.string.post_nested_target_op)
+                } else {
+                    "#${singleTarget.floor}"
+                }
+            val full =
+                stringResource(
+                    if (singleTarget.floor == 0) {
+                        Res.string.post_nested_also_replied_op
+                    } else {
+                        Res.string.post_nested_also_replied_floor
+                    },
+                    targetToken,
+                )
+            val start = full.indexOf(targetToken)
+            buildAnnotatedString {
+                append(full)
+                if (start >= 0) {
+                    addStyle(
+                        style =
+                        SpanStyle(
+                            color = scheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = if (singleTarget.floor > 0) TABULAR_FIGURES else null,
+                        ),
+                        start = start,
+                        end = start + targetToken.length,
+                    )
+                }
+            }
+        } else {
+            AnnotatedString(stringResource(Res.string.post_nested_also_replied_more, otherTargets.size))
+        }
+
+    if (singleTarget != null) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier =
+            Modifier
+                .padding(start = 17.dp)
+                .heightIn(min = 28.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onPeekTarget(singleTarget) }
+                .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 23.dp, top = 4.dp, bottom = 1.dp),
         )
     }
 }

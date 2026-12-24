@@ -1,22 +1,24 @@
 package io.github.plaza.designsys.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /*
- * 墨水屏模式 — the scheme for a screen that only shows grey and charges for every pixel it changes.
+ * 墨水屏模式 & 纸墨 — the monochrome paper-and-ink schemes.
  *
  * Written by hand for the same reason 角色预设 is, and for a different one on top: a generator solves
  * for hue, and there is no hue here. What it would have to solve for instead — how many greys, and
- * which — is the one question this file answers, and the answer is four. An e-ink panel renders
- * sixteen levels, but only a handful survive being told apart at a glance under a front light, and
- * every extra level is one more place for the panel to dither a flat fill into a screen door.
+ * which — is the one question this file answers, and the answer is four on light paper. An e-ink
+ * panel renders sixteen levels, but only a handful survive being told apart at a glance under a
+ * front light, and every extra level is one more place for the panel to dither a flat fill into a
+ * screen door.
  *
- * There is no dark table. 墨水屏模式 forces light in `NodysseyRoot` — white on black leaves the
- * heavier ghost and saves nothing on a reflective panel, which is why paper books are not black. If
- * that is ever opened up, the dark scheme is this table with Paper and Ink swapped and Panel moved
- * to the light side of the ground; it is not written until somebody asks for it.
+ * 墨水屏模式 forces light in `NodysseyRoot` — white on black leaves the heavier ghost and saves
+ * nothing on a reflective panel, which is why paper books are not black. 纸墨 is the animated theme
+ * preset that brings the same crisp monochrome outline aesthetic to backlit LCD/OLED screens, so it
+ * pairs [EInkColorScheme] by day with [InkPaperDarkColorScheme] at night.
  *
  * Known not covered, all deliberate: the ANSI terminal block keeps its One Dark sixteen
  * (`component/TerminalText.kt` — self-consistent and still readable desaturated), 新手引导's figures
@@ -141,4 +143,90 @@ internal val EInkExtraColors =
         success = Ink,
         warning = Ink,
         onWarning = Paper,
+    )
+
+/** Near-black ground for 纸墨 dark mode — deep ink black without OLED black-smear ghosting. */
+private val DarkPaper = Color(0xFF0A0A0A)
+
+/** Crisp off-white text and active accents — 18.1:1 on [DarkPaper]. */
+private val DarkInk = Color(0xFFF5F5F5)
+
+/** Tonal container fill for sheets, menus, tags and recessed blocks — 1.31:1 on [DarkPaper]. */
+private val DarkPanel = Color(0xFF1E1E1E)
+
+/** Secondary text on [DarkPaper] (9.4:1) and [DarkPanel] (7.4:1). */
+private val DarkMuted = Color(0xFFB5B5B5)
+
+/** Crisp 1dp wireframe outline on dark paper (13.2:1) without harsh pure-white OLED halation. */
+private val DarkOutline = Color(0xFFD4D4D4)
+
+/** Dividers and tonal tag outlines on dark paper (3.9:1 on [DarkPaper]). */
+private val DarkRule = Color(0xFF6E6E6E)
+
+/**
+ * 纸墨's dark counterpart: inverted near-black ground, crisp white ink and a single dark grey
+ * container rung. Every Material 3 role is explicitly populated so no baseline purple leaks in.
+ */
+internal val InkPaperDarkColorScheme: ColorScheme =
+    darkColorScheme(
+        primary = DarkInk,
+        onPrimary = DarkPaper,
+        primaryContainer = DarkPanel,
+        onPrimaryContainer = DarkInk,
+        inversePrimary = DarkPaper,
+        secondary = DarkInk,
+        onSecondary = DarkPaper,
+        secondaryContainer = DarkPanel,
+        onSecondaryContainer = DarkInk,
+        tertiary = DarkInk,
+        onTertiary = DarkPaper,
+        tertiaryContainer = DarkPanel,
+        onTertiaryContainer = DarkInk,
+        background = DarkPaper,
+        onBackground = DarkInk,
+        surface = DarkPaper,
+        onSurface = DarkInk,
+        surfaceVariant = DarkPanel,
+        onSurfaceVariant = DarkMuted,
+        surfaceTint = DarkInk,
+        inverseSurface = DarkInk,
+        inverseOnSurface = DarkPaper,
+        error = DarkInk,
+        onError = DarkPaper,
+        errorContainer = DarkPanel,
+        onErrorContainer = DarkInk,
+        outline = DarkOutline,
+        outlineVariant = DarkRule,
+        scrim = Color(0xFF000000),
+        surfaceBright = DarkPanel,
+        surfaceDim = DarkPaper,
+        surfaceContainer = DarkPanel,
+        surfaceContainerHigh = DarkPanel,
+        surfaceContainerHighest = DarkPanel,
+        surfaceContainerLow = DarkPanel,
+        surfaceContainerLowest = DarkPaper,
+        primaryFixed = DarkPanel,
+        primaryFixedDim = DarkPanel,
+        onPrimaryFixed = DarkInk,
+        onPrimaryFixedVariant = DarkMuted,
+        secondaryFixed = DarkPanel,
+        secondaryFixedDim = DarkPanel,
+        onSecondaryFixed = DarkInk,
+        onSecondaryFixedVariant = DarkMuted,
+        tertiaryFixed = DarkPanel,
+        tertiaryFixedDim = DarkPanel,
+        onTertiaryFixed = DarkInk,
+        onTertiaryFixedVariant = DarkMuted,
+    )
+
+/** Monochrome extra-colour tokens for 纸墨 at night. */
+internal val InkPaperDarkExtraColors =
+    PlazaExtraColors(
+        warningContainer = DarkPanel,
+        onWarningContainer = DarkInk,
+        successContainer = DarkPanel,
+        onSuccessContainer = DarkInk,
+        success = DarkInk,
+        warning = DarkInk,
+        onWarning = DarkPaper,
     )

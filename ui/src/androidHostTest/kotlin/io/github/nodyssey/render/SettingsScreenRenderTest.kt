@@ -189,6 +189,15 @@ class SettingsScreenRenderTest {
     }
 
     @Test
+    fun `e ink disables read mark color`() {
+        val eink = STATE.copy(settings = STATE.settings.copy(einkMode = true))
+        composeRule.setContent { Screen(darkTheme = false, state = eink) }
+        composeRule.onNodeWithText("标记颜色").performScrollTo()
+
+        composeRule.onRoot().captureRender("settings-eink-read-mark")
+    }
+
+    @Test
     fun `automatic attendance turned off`() {
         composeRule.setContent { Screen(darkTheme = false) }
         composeRule.onNodeWithText("签到方式").performScrollTo()

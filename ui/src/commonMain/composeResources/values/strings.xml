@@ -425,6 +425,8 @@
     <string name="settings_read_mark_color_theme">跟随主题</string>
     <string name="settings_read_mark_color_more">自定义…</string>
     <string name="settings_read_mark_color_apply">用这个颜色</string>
+    <!-- 墨水屏模式开启时，「标记颜色」行置灰并显示这句提示。 -->
+    <string name="settings_read_mark_color_eink_hint">墨水屏模式固定使用浅灰底色</string>
 
     <!--
       语言. Each entry is written in the language it selects, which is how a reader who has landed on
@@ -449,6 +451,7 @@
     <!-- 主题 · 预设与我的主题 -->
     <string name="settings_preset_graphite">石墨青</string>
     <string name="settings_preset_pure_white">纯白</string>
+    <string name="settings_preset_ink_paper">纸墨</string>
     <string name="settings_preset_miku">青×灰×粉</string>
     <string name="settings_preset_twins">黄×橙×黑灰</string>
     <string name="settings_preset_tianyi">蓝×白×粉</string>
@@ -467,6 +470,55 @@
     <string name="settings_palette_style_expressive">表现力</string>
     <string name="settings_palette_style_neutral">中性</string>
     <string name="settings_palette_style_monochrome">单色</string>
+
+    <!-- 主题 · 节日主题与年度图鉴 -->
+    <string name="holiday_themes">节日主题</string>
+    <string name="holiday_off">已关闭，轻触预览年度图鉴</string>
+    <string name="holiday_next">下一站：%2$s · %1$s开启</string>
+    <string name="holiday_active">%1$s主题生效中 · 至%2$s</string>
+    <string name="holiday_active_short">生效至%1$s</string>
+    <string name="holiday_paused">已提前结束本次%1$s主题</string>
+    <string name="holiday_skip">提前结束</string>
+    <string name="holiday_resume">恢复主题</string>
+    <string name="holiday_live_badge">生效中</string>
+    <string name="holiday_next_badge">下一站</string>
+    <string name="holiday_tap_emblem_hint">轻触徽章放一次小彩蛋</string>
+    <string name="holiday_override_note">当前由%1$s主题接管；点选下方任意配色将提前结束本次节日主题</string>
+    <string name="holiday_toggle_title">启用节日主题</string>
+    <string name="holiday_toggle_hint">节日期间自动换上对应配色与顶栏氛围，登录时跟随账号同步</string>
+    <string name="holiday_toggle_hint_guest">节日期间自动换上对应配色与顶栏氛围，未登录时仅保存在本机</string>
+    <string name="holiday_sync_failed">已在本机生效，但同步到账号失败：%1$s</string>
+    <string name="holiday_manage">账号偏好设置</string>
+    <string name="holiday_new_year">元旦</string>
+    <string name="holiday_spring_festival">春节</string>
+    <string name="holiday_lantern">元宵节</string>
+    <string name="holiday_valentine">情人节</string>
+    <string name="holiday_dragon_boat">端午节</string>
+    <string name="holiday_qixi">七夕</string>
+    <string name="holiday_mid_autumn">中秋节</string>
+    <string name="holiday_national_day">国庆节</string>
+    <string name="holiday_halloween">万圣节</string>
+    <string name="holiday_christmas">圣诞节</string>
+    <string name="holiday_palette_new_year">晨蓝 · 晓金 · 霜白</string>
+    <string name="holiday_palette_spring_festival">朱砂 · 鎏金 · 宣纸</string>
+    <string name="holiday_palette_lantern">灯橘 · 暖玉 · 胭脂</string>
+    <string name="holiday_palette_valentine">蔷薇 · 蜜桃 · 奶油</string>
+    <string name="holiday_palette_dragon_boat">竹青 · 艾草 · 糯白</string>
+    <string name="holiday_palette_qixi">星紫 · 鹊蓝 · 银霞</string>
+    <string name="holiday_palette_mid_autumn">靛夜 · 桂金 · 月白</string>
+    <string name="holiday_palette_national_day">丹绯 · 华金 · 玉白</string>
+    <string name="holiday_palette_halloween">南瓜 · 魅紫 · 煤黑</string>
+    <string name="holiday_palette_christmas">松针 · 浆果 · 霜雪</string>
+    <string name="holiday_greeting_new_year">新岁启封，万象更新</string>
+    <string name="holiday_greeting_spring_festival">岁序更替，新禧安康</string>
+    <string name="holiday_greeting_lantern">灯火团圆，良宵如愿</string>
+    <string name="holiday_greeting_valentine">微风拂面，愿有温柔相伴</string>
+    <string name="holiday_greeting_dragon_boat">粽叶飘香，夏日安康</string>
+    <string name="holiday_greeting_qixi">星河耿耿，今夕何夕</string>
+    <string name="holiday_greeting_mid_autumn">清辉万里，人间共此时</string>
+    <string name="holiday_greeting_national_day">秋高气爽，山河锦绣</string>
+    <string name="holiday_greeting_halloween">夜色渐浓，今晚来点小趣味</string>
+    <string name="holiday_greeting_christmas">岁寒松青，冬夜微暖</string>
 
     <!-- 主题 · 预览卡。预览里的字只说自己是什么，不编帖子、作者、数字 -->
     <string name="settings_theme_preview">预览</string>
@@ -2636,6 +2688,11 @@
     <string name="post_nested_grouped_under">已归入 %1$d楼</string>
     <string name="post_nested_page_badge">第 %1$d 页</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <!-- 多目标回复在楼中楼内嵌预览下方显示的关联提示：单一目标可点击原地预览，多目标收敛并打开完整对话。 -->
+    <string name="post_nested_also_replied_floor">同时回复 %1$s</string>
+    <string name="post_nested_also_replied_op">同时回复%1$s</string>
+    <string name="post_nested_target_op">主楼</string>
+    <string name="post_nested_also_replied_more">同时回复另外 %1$d 层</string>
     <string name="post_nested_summary_image">[图片]</string>
     <string name="post_nested_summary_code">[代码块]</string>
     <string name="post_nested_summary_media">[媒体]</string>

@@ -114,6 +114,7 @@ import io.github.nodyssey.ui.resources.settings_predictive_back_hint
 import io.github.nodyssey.ui.resources.settings_proxy_entry
 import io.github.nodyssey.ui.resources.settings_read_mark
 import io.github.nodyssey.ui.resources.settings_read_mark_block
+import io.github.nodyssey.ui.resources.settings_read_mark_color_eink_hint
 import io.github.nodyssey.ui.resources.settings_read_mark_dim
 import io.github.nodyssey.ui.resources.settings_read_mark_hint
 import io.github.nodyssey.ui.resources.settings_read_mark_off
@@ -390,6 +391,8 @@ fun SettingsScreen(
                     color = settings.readMarkColor,
                     onPick = onReadMarkColorChange,
                     onPickCustom = { pickingReadMarkColor = true },
+                    enabled = !settings.einkMode,
+                    disabledHint = stringResource(Res.string.settings_read_mark_color_eink_hint),
                 ),
             )
         }
@@ -770,7 +773,7 @@ fun SettingsScreen(
         showRowIconsOnIos = true,
     )
     SettingsPageScreen(page = page, onBack = onBack, modifier = modifier)
-    if (pickingReadMarkColor) {
+    if (pickingReadMarkColor && !settings.einkMode) {
         ReadMarkColorPicker(
             color = settings.readMarkColor,
             onDismiss = { pickingReadMarkColor = false },

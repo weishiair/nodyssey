@@ -348,6 +348,7 @@
     <string name="settings_read_mark_color_theme">Follow the theme</string>
     <string name="settings_read_mark_color_more">Custom…</string>
     <string name="settings_read_mark_color_apply">Use this colour</string>
+    <string name="settings_read_mark_color_eink_hint">E-ink mode always uses light grey</string>
 
     <string name="settings_language">Language</string>
     <string name="settings_language_system">Follow the system language</string>
@@ -360,6 +361,7 @@
 
     <string name="settings_preset_graphite">Graphite teal</string>
     <string name="settings_preset_pure_white">Pure white</string>
+    <string name="settings_preset_ink_paper">Ink Paper</string>
     <string name="settings_preset_miku">Teal × grey × pink</string>
     <string name="settings_preset_twins">Yellow × orange × charcoal</string>
     <string name="settings_preset_tianyi">Blue × white × pink</string>
@@ -377,6 +379,54 @@
     <string name="settings_palette_style_expressive">Expressive</string>
     <string name="settings_palette_style_neutral">Neutral</string>
     <string name="settings_palette_style_monochrome">Monochrome</string>
+
+    <string name="holiday_themes">Holiday themes</string>
+    <string name="holiday_off">Off · Tap to browse the gallery</string>
+    <string name="holiday_next">Next: %2$s · starts %1$s</string>
+    <string name="holiday_active">%1$s active through %2$s</string>
+    <string name="holiday_active_short">Active through %1$s</string>
+    <string name="holiday_paused">Skipped %1$s this year</string>
+    <string name="holiday_skip">End early</string>
+    <string name="holiday_resume">Resume</string>
+    <string name="holiday_live_badge">Active</string>
+    <string name="holiday_next_badge">Next</string>
+    <string name="holiday_tap_emblem_hint">Tap the seal for a sparkle</string>
+    <string name="holiday_override_note">%1$s is active right now; picking another colour ends it early</string>
+    <string name="holiday_toggle_title">Enable holiday themes</string>
+    <string name="holiday_toggle_hint">Apply seasonal colours and header accents during holidays; syncs with your account</string>
+    <string name="holiday_toggle_hint_guest">Apply seasonal colours and header accents during holidays; saved locally while signed out</string>
+    <string name="holiday_sync_failed">Saved on this device, but couldn’t sync to your account: %1$s</string>
+    <string name="holiday_manage">Account preferences</string>
+    <string name="holiday_new_year">New Year</string>
+    <string name="holiday_spring_festival">Lunar New Year</string>
+    <string name="holiday_lantern">Lantern Festival</string>
+    <string name="holiday_valentine">Valentine’s Day</string>
+    <string name="holiday_dragon_boat">Dragon Boat</string>
+    <string name="holiday_qixi">Qixi</string>
+    <string name="holiday_mid_autumn">Mid-Autumn</string>
+    <string name="holiday_national_day">National Day</string>
+    <string name="holiday_halloween">Halloween</string>
+    <string name="holiday_christmas">Christmas</string>
+    <string name="holiday_palette_new_year">Dawn · Gold · Frost</string>
+    <string name="holiday_palette_spring_festival">Vermilion · Gold · Paper</string>
+    <string name="holiday_palette_lantern">Lantern · Cream · Rouge</string>
+    <string name="holiday_palette_valentine">Rose · Peach · Ivory</string>
+    <string name="holiday_palette_dragon_boat">Bamboo · Sage · Rice</string>
+    <string name="holiday_palette_qixi">Violet · Sky · Mist</string>
+    <string name="holiday_palette_mid_autumn">Indigo · Osmanthus · Moon</string>
+    <string name="holiday_palette_national_day">Crimson · Gold · Jade</string>
+    <string name="holiday_palette_halloween">Pumpkin · Plum · Dusk</string>
+    <string name="holiday_palette_christmas">Pine · Berry · Snow</string>
+    <string name="holiday_greeting_new_year">A fresh year begins</string>
+    <string name="holiday_greeting_spring_festival">Wishing you joy this Lunar New Year</string>
+    <string name="holiday_greeting_lantern">Warm lanterns under the first full moon</string>
+    <string name="holiday_greeting_valentine">A gentle note for Valentine’s Day</string>
+    <string name="holiday_greeting_dragon_boat">Fragrant reeds and a peaceful summer</string>
+    <string name="holiday_greeting_qixi">Two stars meeting across the night sky</string>
+    <string name="holiday_greeting_mid_autumn">Clear moonlight shared from afar</string>
+    <string name="holiday_greeting_national_day">Bright autumn skies for the holiday</string>
+    <string name="holiday_greeting_halloween">A playful touch for autumn night</string>
+    <string name="holiday_greeting_christmas">Quiet evergreens and warm winter light</string>
 
     <string name="settings_theme_preview">Preview</string>
     <string name="settings_theme_preview_tag">Tag</string>
@@ -2339,6 +2389,10 @@
     <string name="post_nested_grouped_under">In #%1$d</string>
     <string name="post_nested_page_badge">Page %1$d</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_also_replied_floor">Also replied to %1$s</string>
+    <string name="post_nested_also_replied_op">Also replied to %1$s</string>
+    <string name="post_nested_target_op">OP</string>
+    <string name="post_nested_also_replied_more">Also replied to %1$d other floors</string>
     <string name="post_nested_summary_image">[Image]</string>
     <string name="post_nested_summary_code">[Code]</string>
     <string name="post_nested_summary_media">[Media]</string>

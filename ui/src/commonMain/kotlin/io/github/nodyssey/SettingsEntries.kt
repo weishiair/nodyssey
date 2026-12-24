@@ -79,6 +79,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = ThemeSettingsViewModel.factory(container))
         ThemeSettingsRoute(
             viewModel = viewModel,
+            onOpenPreferences = { backStack.add(AccountPreferencesKey) },
             onBack = { backStack.removeLastOrNull() },
         )
     }

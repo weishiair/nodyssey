@@ -11,6 +11,7 @@ import io.github.nodyssey.ui.resources.preset_avatar_tianyi
 import io.github.nodyssey.ui.resources.preset_avatar_twins
 import io.github.nodyssey.ui.resources.settings_preset_breeze_blue
 import io.github.nodyssey.ui.resources.settings_preset_graphite
+import io.github.nodyssey.ui.resources.settings_preset_ink_paper
 import io.github.nodyssey.ui.resources.settings_preset_marisa
 import io.github.nodyssey.ui.resources.settings_preset_miku
 import io.github.nodyssey.ui.resources.settings_preset_mint_green
@@ -30,12 +31,13 @@ import org.jetbrains.compose.resources.StringResource
 internal val GraphiteCompanion = Color(0xFF7E5700)
 
 /**
- * Three columns: pure white, 石墨青, four soft palettes, then the five character palettes.
+ * Three columns across four full rows: pure white, 纸墨, 石墨青, four soft palettes, then the five
+ * character palettes.
  *
- * Pure white is the default, pairing white surfaces with neutral charcoal at night;
- * 石墨青 remains the generated seed.
- * the soft and character palettes use hand-written schemes. Those fixed palettes do
- * not use 色彩风格. Custom seeds belong in 自定义 and 我的主题.
+ * Pure white is the default, pairing white surfaces with neutral charcoal at night; 纸墨 brings
+ * 墨水屏模式's crisp monochrome outlined paper (and an inverted dark ink counterpart) with full
+ * motion; 石墨青 remains the generated seed. The fixed palettes do not use 色彩风格. Custom seeds
+ * belong in 自定义 and 我的主题.
  */
 internal data class ThemePreset(
     /** What the store holds. Stable across releases — the label is not. */
@@ -44,16 +46,17 @@ internal data class ThemePreset(
      * The name under a swatch, or a character scheme's three-colour summary.
      */
     val label: StringResource,
-    /** A character scheme; graphite uses a seed and pure white is selected separately. */
+    /** A character scheme; graphite uses a seed and pure white / 纸墨 are selected separately. */
     val palette: PlazaCharacterPalette?,
     /** The flat portrait, or null for presets represented by a two-tone swatch. */
     val avatar: DrawableResource?,
     val pureWhite: Boolean = false,
+    val inkPaper: Boolean = false,
     val swatch: Color = PlazaDefaultSeed,
     val companion: Color = GraphiteCompanion,
     val softPalette: PlazaSoftPalette? = null,
 ) {
-    val hasFixedColors: Boolean get() = palette != null || softPalette != null || pureWhite
+    val hasFixedColors: Boolean get() = palette != null || softPalette != null || pureWhite || inkPaper
 }
 
 internal val ThemePresets =
@@ -66,6 +69,15 @@ internal val ThemePresets =
             pureWhite = true,
             swatch = Color.White,
             companion = Color(0xFF0866D9),
+        ),
+        ThemePreset(
+            id = "ink_paper",
+            label = Res.string.settings_preset_ink_paper,
+            palette = null,
+            avatar = null,
+            inkPaper = true,
+            swatch = Color.White,
+            companion = Color.Black,
         ),
         ThemePreset(
             id = "graphite",

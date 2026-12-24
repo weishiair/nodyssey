@@ -79,4 +79,5 @@ internal suspend fun clearAccountContent(
     clearDrafts()
     clearMessages()
     settings.setNotificationSeenCounts(NotificationCounts())
+    settings.resetHolidayPreferences()
 }
