@@ -63,6 +63,7 @@ import io.github.nodyssey.ui.resources.post_nested_reply_to_author
 import io.github.nodyssey.ui.resources.post_nested_tree_collapse
 import io.github.nodyssey.ui.resources.post_nested_tree_expand
 import io.github.nodyssey.ui.resources.post_nested_tree_more_cross_page
+import io.github.nodyssey.ui.resources.post_nested_tree_scan_conversation
 import io.github.nodyssey.ui.richtext.PostRichContent
 import io.github.nodyssey.ui.sticker.ImageActionsFrom
 import io.github.plaza.core.richtext.InlineNode
@@ -101,6 +102,7 @@ internal fun TreeCommentItem(
     original: Boolean,
     cards: Boolean,
     showDivider: Boolean,
+    hasUnscannedPages: Boolean,
     pendingReaction: ReactionAction?,
     onReact: (ReactionAction) -> Unit,
     onReply: (() -> Unit)?,
@@ -134,9 +136,17 @@ internal fun TreeCommentItem(
             darkTheme -> scheme.outline.copy(alpha = 0.45f)
             else -> scheme.outline.copy(alpha = 0.36f)
         }
+    val showMoreCrossPage = row.isTreeEnd && row.extraCrossPageCount > 0 && row.rootFloor != null
+    val showScanConversation =
+        !showMoreCrossPage &&
+            hasUnscannedPages &&
+            row.isTreeEnd &&
+            row.depth > 0 &&
+            row.rootFloor != null
+    val hasBottomConversationLink = showMoreCrossPage || showScanConversation
     val bottomPadding =
         when {
-            row.isTreeEnd && row.extraCrossPageCount > 0 -> if (compact) 2.dp else 4.dp
+            hasBottomConversationLink -> if (compact) 2.dp else 4.dp
             row.isTreeEnd -> if (compact) 8.dp else 10.dp
             else -> if (compact) 2.dp else 4.dp
         }
@@ -368,7 +378,8 @@ internal fun TreeCommentItem(
                 null
             },
         )
-        if (row.isTreeEnd && row.extraCrossPageCount > 0 && row.rootFloor != null) {
+        val conversationRootFloor = row.rootFloor.takeIf { hasBottomConversationLink }
+        if (conversationRootFloor != null) {
             Box(
                 modifier =
                 Modifier
@@ -379,9 +390,14 @@ internal fun TreeCommentItem(
                         bottom = if (compact) 6.dp else 8.dp,
                     ),
             ) {
-                TreeExtraRepliesLink(
-                    count = row.extraCrossPageCount,
-                    onClick = { onOpenConversation(row.rootFloor, null) },
+                TreeConversationLink(
+                    text =
+                    if (showMoreCrossPage) {
+                        stringResource(Res.string.post_nested_tree_more_cross_page, row.extraCrossPageCount)
+                    } else {
+                        stringResource(Res.string.post_nested_tree_scan_conversation)
+                    },
+                    onClick = { onOpenConversation(conversationRootFloor, null) },
                 )
             }
         }
@@ -749,8 +765,8 @@ private fun TreeCollapsedHint(
 }
 
 @Composable
-private fun TreeExtraRepliesLink(
-    count: Int,
+private fun TreeConversationLink(
+    text: String,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -764,7 +780,7 @@ private fun TreeExtraRepliesLink(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = stringResource(Res.string.post_nested_tree_more_cross_page, count),
+            text = text,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = TABULAR_FIGURES,

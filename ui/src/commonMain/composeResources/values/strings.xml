@@ -2681,6 +2681,8 @@
     <string name="post_nested_tree_collapse">收起回复</string>
     <string name="post_nested_tree_expand">展开 %1$d 条回复</string>
     <string name="post_nested_tree_more_cross_page">查看其余 %1$d 条跨页回复</string>
+    <!-- 多页帖存在未加载或未扫描页时，在已展开的树状对话底部提供直接打开抽屉并扫其余页的轻量入口。 -->
+    <string name="post_nested_tree_scan_conversation">查看对话 · 扫其余页</string>
     <string name="post_nested_reply_count">查看全部 %1$d 条对话</string>
     <string name="post_nested_reply_count_cross_page">查看全部 %1$d 条对话（含跨页）</string>
     <string name="post_nested_view_conversation">查看对话</string>

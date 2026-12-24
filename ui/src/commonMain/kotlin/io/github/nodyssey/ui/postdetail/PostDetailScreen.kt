@@ -2087,6 +2087,7 @@ private fun ThreadList(
                 } else {
                     null
                 }
+            val hasUnscannedPages = readingIndex.threadLoadedPageCount < readingIndex.threadTotalPages
             val openFloorActions: () -> Unit = {
                 val viewConversation =
                     floorNumber
@@ -2094,7 +2095,11 @@ private fun ThreadList(
                         ?.let { floor ->
                             val graph = readingIndex.nestedGraph
                             val root = graph.rootOf(floor)
-                            if (graph.conversationChildren(root).isNotEmpty() || inlineParentFloor != null) {
+                            if (
+                                graph.conversationChildren(root).isNotEmpty() ||
+                                inlineParentFloor != null ||
+                                hasUnscannedPages
+                            ) {
                                 { onOpenConversation(root, floor.takeIf { it != root }) }
                             } else {
                                 null
@@ -2128,6 +2133,7 @@ private fun ThreadList(
                         original = original,
                         cards = isCards,
                         showDivider = showTreeDivider,
+                        hasUnscannedPages = hasUnscannedPages,
                         pendingReaction = state.pendingReactionFor(comment),
                         onReact = { action -> onReact(comment, action) },
                         onReply = onReply,
