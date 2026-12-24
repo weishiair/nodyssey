@@ -17,9 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,12 +41,15 @@ import androidx.compose.ui.window.PopupProperties
  *    ~150–200 ms, leaving a transparent `Popup` attached that swallows taps on the anchor button.
  * 2. Dismissing mid-enter (before `expandedState.currentState` reaches `true`) turns
  *    `currentState || targetState` into `false || false` and tears the `Popup` down without an exit
- *    transition, producing a visible flicker on rapid open/close taps.
+ *    transition, only for `Transition` to flip `currentState` to `true` and remount it a frame
+ *    later, producing a visible flicker on rapid open/close taps.
  *
  * Wrapping the menu container in [MenuMotionScheme] aligns scale with `fastEffectsSpec` so scale
  * settles strictly before alpha (while preserving `SnapSpec` under 墨水屏模式 and reduced motion, and
  * restoring the outer scheme for [content]). Holding the menu open through the brief enter spring
- * ensures an early dismiss enters a smooth exit transition rather than tearing down mid-enter.
+ * prevents the mid-enter teardown/remount flicker, while dropping `PopupProperties.focusable` as
+ * soon as [expanded] turns `false` releases outside-touch interception immediately so a rapid
+ * follow-up tap on the anchor can reopen the menu without waiting for the close transition.
  * Remove this wrapper once upstream Material 3 unmounts dismissed menus on alpha settle and handles
  * mid-enter dismissal gracefully.
  */
@@ -72,41 +73,49 @@ fun PlazaDropdownMenu(
     val menuMotionScheme = remember(parentMotionScheme) { MenuMotionScheme(parentMotionScheme) }
     val enterSpec = remember(menuMotionScheme) { menuMotionScheme.fastEffectsSpec<Float>() }
     var holdOpen by remember { mutableStateOf(false) }
-    val latestExpanded by rememberUpdatedState(expanded)
 
-    LaunchedEffect(enterSpec) {
-        if (enterSpec is SnapSpec<*>) {
-            holdOpen = false
-            return@LaunchedEffect
-        }
-        var previouslyExpanded = false
-        snapshotFlow { latestExpanded }.collect { isExpanded ->
-            val justOpened = isExpanded && !previouslyExpanded
-            previouslyExpanded = isExpanded
-            if (justOpened) {
-                holdOpen = true
-                try {
-                    // Mirror DropdownMenuContent's alpha spring (0f -> 1f with fastEffectsSpec)
-                    // plus one frame so MutableTransitionState.currentState has published true
-                    // before an early dismiss can flip targetState back to false.
-                    Animatable(0f).animateTo(1f, enterSpec)
-                    withFrameNanos {}
-                } finally {
-                    holdOpen = false
-                }
+    // Only enter this branch while the menu is open or finishing its enter settle; closed menus
+    // in dense lists (emoji cells, message bubbles) pay zero coroutine or snapshot-observer cost.
+    if ((expanded || holdOpen) && enterSpec !is SnapSpec<*>) {
+        LaunchedEffect(enterSpec) {
+            holdOpen = true
+            try {
+                // Mirror DropdownMenuContent's alpha spring (0f -> 1f with fastEffectsSpec)
+                // plus one frame so MutableTransitionState.currentState has published true
+                // before an early dismiss can flip targetState back to false.
+                Animatable(0f).animateTo(1f, enterSpec)
+                withFrameNanos {}
+            } finally {
+                holdOpen = false
             }
         }
     }
 
-    val effectiveExpanded = expanded || holdOpen
+    // Release focus and outside-touch interception as soon as the caller asks to close so a rapid
+    // follow-up tap on the anchor passes through while the menu finishes its enter-hold/exit fade.
+    val effectiveProperties =
+        if (expanded) {
+            properties
+        } else {
+            remember(properties) {
+                PopupProperties(
+                    focusable = false,
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false,
+                    clippingEnabled = properties.clippingEnabled,
+                    usePlatformDefaultWidth = properties.usePlatformDefaultWidth,
+                )
+            }
+        }
+
     MaterialTheme(motionScheme = menuMotionScheme) {
         DropdownMenu(
-            expanded = effectiveExpanded,
+            expanded = expanded || holdOpen,
             onDismissRequest = onDismissRequest,
             modifier = modifier,
             offset = offset,
             scrollState = scrollState,
-            properties = properties,
+            properties = effectiveProperties,
             shape = shape,
             containerColor = containerColor,
             tonalElevation = tonalElevation,

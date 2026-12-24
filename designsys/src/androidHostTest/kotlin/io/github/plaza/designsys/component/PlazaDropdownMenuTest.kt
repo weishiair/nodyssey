@@ -1,20 +1,32 @@
 package io.github.plaza.designsys.component
 
-import androidx.compose.animation.core.SnapSpec
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -122,60 +134,112 @@ class PlazaDropdownMenuTest {
     }
 
     @Test
-    fun `reopening while enter is still settling keeps the popup open without flickering`() {
+    fun `rapid triple tap releases popup focus on dismiss so the third tap reopens via the anchor`() {
         var expanded by mutableStateOf(false)
+        var popupView: View? = null
+
         composeRule.setContent {
             PlazaTheme(darkTheme = false) {
-                PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    DropdownMenuItem(text = { Text("NodeSeek") }, onClick = {})
+                Box {
+                    TextButton(
+                        onClick = { expanded = true },
+                        modifier = Modifier.testTag("anchor"),
+                    ) {
+                        Text("NodeSeek")
+                    }
+                    PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        popupView = LocalView.current
+                        DropdownMenuItem(text = { Text("DeepFlood") }, onClick = {})
+                    }
                 }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.mainClock.autoAdvance = false
-        composeRule.runOnUiThread { expanded = true }
-        repeat(3) { stepFrame() }
-        assertTrue(isMounted("NodeSeek"))
-
-        // Dismiss mid-enter, then immediately reopen before enter settles.
-        composeRule.runOnUiThread { expanded = false }
-        repeat(2) {
-            stepFrame()
-            assertTrue("popup should stay mounted while holding open through enter", isMounted("NodeSeek"))
+        fun popupBlocksOutsideTouches(): Boolean {
+            val root = popupView?.rootView ?: return false
+            val params = root.layoutParams as? WindowManager.LayoutParams ?: return false
+            return (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
         }
-        composeRule.runOnUiThread { expanded = true }
+
+        composeRule.mainClock.autoAdvance = false
+
+        // Tap 1: real click on the anchor opens the menu and attaches a focusable popup.
+        composeRule.onNodeWithTag("anchor").performClick()
+        repeat(3) { stepFrame() }
+        assertTrue("menu should be mounted after tap 1", isMounted("DeepFlood"))
+        assertTrue("open popup should intercept outside taps", popupBlocksOutsideTouches())
+
+        // Tap 2 (mid-enter): outside touch hits the popup window and triggers onDismissRequest.
+        composeRule.runOnUiThread {
+            val root = requireNotNull(popupView).rootView
+            val outsideDown = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, -10f, -10f, 0)
+            try {
+                root.dispatchTouchEvent(outsideDown)
+            } finally {
+                outsideDown.recycle()
+            }
+        }
+        stepFrame()
+        assertFalse("tap 2 should have dismissed logical expanded state", expanded)
+        assertTrue("popup should still be mounted through enter/exit without tearing down", isMounted("DeepFlood"))
+        assertFalse(
+            "closing popup must drop FLAG_NOT_FOCUSABLE block immediately so tap 3 reaches the anchor",
+            popupBlocksOutsideTouches(),
+        )
+
+        // Tap 3 (while still closing): outside touch passes through to the anchor and reopens.
+        composeRule.onNodeWithTag("anchor").performClick()
+        stepFrame()
+        assertTrue("tap 3 on the anchor should reopen the menu", expanded)
+        assertTrue("reopened popup should regain focusability", popupBlocksOutsideTouches())
+
         repeat(20) {
             stepFrame()
-            assertTrue("popup should remain continuously mounted after reopen", isMounted("NodeSeek"))
+            assertTrue("reopened menu should stay mounted without flickering", isMounted("DeepFlood"))
         }
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
-    fun `content keeps outer motion scheme while eink mode still snaps without holding open`() {
+    fun `content restores exact outer motion scheme while eink mode still snaps without holding open`() {
         var expanded by mutableStateOf(true)
-        var innerFastSpatialIsSnap = true
-        var einkFastSpatialIsSnap = false
+        var outerScheme: MotionScheme? = null
+        var innerScheme: MotionScheme? = null
+        var outerEinkScheme: MotionScheme? = null
+        var innerEinkScheme: MotionScheme? = null
 
         composeRule.setContent {
             PlazaTheme(darkTheme = false, einkMode = false) {
+                outerScheme = MaterialTheme.motionScheme
                 PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    innerFastSpatialIsSnap = MaterialTheme.motionScheme.fastSpatialSpec<Float>() is SnapSpec<*>
+                    innerScheme = MaterialTheme.motionScheme
                     DropdownMenuItem(text = { Text("Standard") }, onClick = {})
                 }
             }
             PlazaTheme(darkTheme = false, einkMode = true) {
+                outerEinkScheme = MaterialTheme.motionScheme
                 PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    einkFastSpatialIsSnap = MaterialTheme.motionScheme.fastSpatialSpec<Float>() is SnapSpec<*>
+                    innerEinkScheme = MaterialTheme.motionScheme
                     DropdownMenuItem(text = { Text("Eink") }, onClick = {})
                 }
             }
         }
         composeRule.waitForIdle()
 
-        assertFalse(innerFastSpatialIsSnap)
-        assertTrue(einkFastSpatialIsSnap)
+        val expressiveOuter = requireNotNull(outerScheme)
+        // Guard against a false positive: under expressive theme, fastSpatialSpec differs from
+        // fastEffectsSpec, so MenuMotionScheme is genuinely distinct from the outer scheme.
+        assertNotEquals(
+            expressiveOuter.fastSpatialSpec<Float>(),
+            expressiveOuter.fastEffectsSpec<Float>(),
+        )
+        assertSame(
+            "menu content should receive the exact outer MotionScheme rather than MenuMotionScheme",
+            expressiveOuter,
+            innerScheme,
+        )
+        assertSame(outerEinkScheme, innerEinkScheme)
 
         composeRule.mainClock.autoAdvance = false
         composeRule.runOnUiThread { expanded = false }
