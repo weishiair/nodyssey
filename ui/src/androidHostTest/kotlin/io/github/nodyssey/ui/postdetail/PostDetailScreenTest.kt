@@ -42,6 +42,7 @@ import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.size.Size
 import io.github.nodyssey.ThreadPreview
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
@@ -107,6 +108,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         onLoadPrevious: () -> Unit = {},
         onJumpToFloor: (String) -> Unit = {},
         onToggleNestedReplies: (() -> Unit)? = null,
+        onSelectNestedReplyMode: ((NestedReplyMode) -> Unit)? = null,
+        onToggleTreeBranchCollapsed: (Int) -> Unit = {},
         onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
         onJumpFromQuotePeek: () -> Unit = {},
         onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
@@ -131,6 +134,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                     onLoadPrevious = onLoadPrevious,
                     onJumpToFloor = onJumpToFloor,
                     onToggleNestedReplies = onToggleNestedReplies,
+                    onSelectNestedReplyMode = onSelectNestedReplyMode,
+                    onToggleTreeBranchCollapsed = onToggleTreeBranchCollapsed,
                     onPeekQuote = onPeekQuote,
                     onJumpFromQuotePeek = onJumpFromQuotePeek,
                     onOpenConversation = onOpenConversation,
@@ -1918,6 +1923,206 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         }
         composeRule.onNodeWithText("第二页唯一一条最新回复").assertIsDisplayed()
         assertEquals(2 to "#11", reported.lastOrNull())
+    }
+
+    @Test
+    fun `tree mode renders inline descendants without duplicate parent refs, collapses branches, and switches mode`() {
+        val selectedModes = mutableListOf<NestedReplyMode>()
+        val floor1 = content("现在不用模板了", author = "路远湖平", floor = "#1")
+        val floor3 = content("有现成的肯定用现成的", author = "kyrie", floor = "#3").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("路远湖平", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" 有现成的肯定用现成的"),
+                    ),
+                ),
+            ),
+        )
+        val floor13 = content("不一定模板很多功能用不上", author = "路远湖平", floor = "#13").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("kyrie", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 不一定模板很多功能用不上"),
+                    ),
+                ),
+            ),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "tree thread",
+                body = content("opening"),
+                comments = listOf(floor1, floor3, floor13),
+                commentPages = listOf(1, 1, 1),
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 1,
+                hasNextPage = false,
+                nestedReplyMode = NestedReplyMode.TREE,
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onSelectNestedReplyMode = { mode ->
+                        selectedModes += mode
+                        state = state.copy(nestedReplyMode = mode)
+                    },
+                    onToggleTreeBranchCollapsed = { floor ->
+                        val next =
+                            if (floor in state.collapsedTreeFloors) {
+                                state.collapsedTreeFloors - floor
+                            } else {
+                                state.collapsedTreeFloors + floor
+                            }
+                        state = state.copy(collapsedTreeFloors = next)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("有现成的肯定用现成的").assertIsDisplayed()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Collapse #3's branch (the second collapse button after #1's).
+        composeRule.onAllNodesWithContentDescription("收起回复")[1].performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("不一定模板很多功能用不上").assertCountEquals(0)
+        composeRule.onNodeWithText("展开 1 条回复").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Switch mode right from the comments header dropdown.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("树状").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("归组").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(NestedReplyMode.GROUPED), selectedModes)
+    }
+
+    @Test
+    fun `firstIndexOfPage in tree mode prefers target page root, then target page child, before later pages`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor12 = content("page 2 second child", author = "u12", floor = "#12").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2b")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+
+        // When every reply on page 2 is nested under page 1's #1, jumping to page 2 must land on #11
+        // (index 2 + 1 = 3) rather than overshooting to page 3's root #21 (index 2 + 3 = 5).
+        val allChildrenState = PostDetailUiState(
+            postId = 1,
+            title = "page jump tree",
+            body = content("opening"),
+            comments = listOf(floor1, floor11, floor12, floor21),
+            commentPages = listOf(1, 2, 2, 3),
+            firstLoadedPage = 1,
+            lastLoadedPage = 3,
+            totalPages = 3,
+            nestedReplyMode = NestedReplyMode.TREE,
+        )
+        val allChildrenIndex = ReadingIndex(allChildrenState)
+        assertEquals(listOf(1, 11, 12, 21), allChildrenIndex.treeRows.map { it.floorNumber })
+        assertEquals(3, allChildrenState.firstIndexOfPage(2, allChildrenIndex))
+
+        // When page 2 also has its own root #15, jumping to page 2 lands on #15 (slot 3 -> item 5)
+        // rather than hoisted child #11 inside page 1's tree.
+        val floor15 = content("page 2 root", author = "u15", floor = "#15")
+        val withRootState = allChildrenState.copy(
+            comments = listOf(floor1, floor11, floor12, floor15, floor21),
+            commentPages = listOf(1, 2, 2, 2, 3),
+        )
+        val withRootIndex = ReadingIndex(withRootState)
+        assertEquals(listOf(1, 11, 12, 15, 21), withRootIndex.treeRows.map { it.floorNumber })
+        assertEquals(5, withRootState.firstIndexOfPage(2, withRootIndex))
+
+        // When page 2 is completely empty, page 3 only has a nested child #21, and page 4 has a
+        // root #31, jumping to page 2 must land on page 3's #21 (slot 1 -> item 3), not page 4's #31.
+        val floor21Child = content("page 3 child", author = "u21", floor = "#21").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p3")))),
+        )
+        val floor31Root = content("page 4 root", author = "u31", floor = "#31")
+        val emptyPage2State = allChildrenState.copy(
+            comments = listOf(floor1, floor21Child, floor31Root),
+            commentPages = listOf(1, 3, 4),
+            lastLoadedPage = 4,
+            totalPages = 4,
+        )
+        val emptyPage2Index = ReadingIndex(emptyPage2State)
+        assertEquals(listOf(1, 21, 31), emptyPage2Index.treeRows.map { it.floorNumber })
+        assertEquals(3, emptyPage2State.firstIndexOfPage(2, emptyPage2Index))
+    }
+
+    @Test
+    fun `pending page scroll in tree mode expands collapsed ancestors hiding the target page before scrolling`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+        val expandedRequests = mutableListOf<Int>()
+        var scrollHandled = 0
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "collapsed page jump",
+                body = content("opening"),
+                comments = listOf(floor1, floor11, floor21),
+                commentPages = listOf(1, 2, 3),
+                firstLoadedPage = 1,
+                lastLoadedPage = 3,
+                totalPages = 3,
+                nestedReplyMode = NestedReplyMode.TREE,
+                collapsedTreeFloors = setOf(1),
+                pendingScroll = PendingScroll(page = 2, floor = null),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onExpandTreeAncestors = { floor ->
+                        expandedRequests += floor
+                        val ancestors = ReadingIndex(state).nestedGraph.ancestorFloorsOf(floor).toSet()
+                        state = state.copy(collapsedTreeFloors = state.collapsedTreeFloors - ancestors)
+                    },
+                    onScrollHandled = {
+                        scrollHandled++
+                        state = state.copy(pendingScroll = null)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(11), expandedRequests)
+        assertEquals(emptySet<Int>(), state.collapsedTreeFloors)
+        assertEquals(1, scrollHandled)
+        composeRule.onNodeWithText("reply p2").assertIsDisplayed()
     }
 
     @Test

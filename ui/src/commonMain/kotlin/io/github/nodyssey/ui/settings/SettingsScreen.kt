@@ -92,6 +92,7 @@ import io.github.nodyssey.ui.resources.settings_nested_replies_grouped
 import io.github.nodyssey.ui.resources.settings_nested_replies_hint
 import io.github.nodyssey.ui.resources.settings_nested_replies_inline
 import io.github.nodyssey.ui.resources.settings_nested_replies_off
+import io.github.nodyssey.ui.resources.settings_nested_replies_tree
 import io.github.nodyssey.ui.resources.settings_network
 import io.github.nodyssey.ui.resources.settings_network_check_entry
 import io.github.nodyssey.ui.resources.settings_notify_summary_every
@@ -1039,6 +1040,7 @@ private fun nestedReplyModeChoice(selected: NestedReplyMode, onSelect: (NestedRe
         choices = listOf(
             NestedReplyMode.OFF to stringResource(Res.string.settings_nested_replies_off),
             NestedReplyMode.GROUPED to stringResource(Res.string.settings_nested_replies_grouped),
+            NestedReplyMode.TREE to stringResource(Res.string.settings_nested_replies_tree),
             NestedReplyMode.INLINE to stringResource(Res.string.settings_nested_replies_inline),
         ),
         selected = selected,

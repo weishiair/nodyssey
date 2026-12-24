@@ -72,6 +72,7 @@ class PostDetailScreenRenderTest {
         einkMode: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
         showNestedToggle: Boolean = false,
+        showNestedMenu: Boolean = false,
     ) {
         PlazaTheme(
             darkTheme = darkTheme,
@@ -93,6 +94,7 @@ class PostDetailScreenRenderTest {
                     onLoadMore = {},
                     onVerify = {},
                     onToggleNestedReplies = if (showNestedToggle) ({}) else null,
+                    onSelectNestedReplyMode = if (showNestedMenu) ({}) else null,
                 )
             }
         }
@@ -324,6 +326,54 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = true, state = NESTED_PEEK_STATE, showNestedToggle = true) }
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
         composeRule.onRoot().captureRender("post-detail-nested-quote-peek-dark")
+    }
+
+    @Test
+    fun `nested replies tree style in flat light`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = false,
+                state = NESTED_TREE_STATE.copy(postReplyStyle = PostReplyStyle.FLAT),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-flat-light")
+    }
+
+    @Test
+    fun `nested replies tree style in cards light`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = false,
+                state = NESTED_TREE_STATE.copy(postReplyStyle = PostReplyStyle.CARDS),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-cards-light")
+    }
+
+    @Test
+    fun `nested replies tree style in dark with collapsed branch`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = true,
+                state = NESTED_TREE_STATE.copy(
+                    postReplyStyle = PostReplyStyle.FLAT,
+                    collapsedTreeFloors = setOf(5),
+                ),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-collapsed-dark")
     }
 
     @Test
@@ -991,6 +1041,44 @@ class PostDetailScreenRenderTest {
             ),
             commentPages = listOf(1, 1, 1, 1, 1),
             peekedFloors = mapOf(122 to PeekedFloor(NESTED_FLOOR_122, page = 13)),
+        )
+
+        val NESTED_TREE_STATE = NESTED_REPLIES.copy(
+            nestedReplyMode = NestedReplyMode.TREE,
+            replyActionsSpread = true,
+            comments = listOf(
+                NESTED_FLOOR_1,
+                NESTED_FLOOR_2,
+                floor(
+                    id = 503,
+                    author = "feelym",
+                    floor = "#3",
+                    createdAt = "26分钟前",
+                    text = listOf("WordPress / zblog / typecho 都不错，不过现在 AI 时代建议自己搓一个。"),
+                    reactions = PostReactions(upvoteCount = 2),
+                ),
+                floor(
+                    id = 504,
+                    author = "kyrie-0928",
+                    floor = "#4",
+                    createdAt = "24分钟前",
+                    isOp = true,
+                    text = emptyList(),
+                    reactions = PostReactions(),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(
+                            listOf(
+                                InlineNode.QuoteRef("feelym", "#3", "/post-100-1#3"),
+                                InlineNode.Text(" 我去看看吧，手搓有点费劲，还是想在现有基础上改一下。"),
+                            ),
+                        ),
+                    ),
+                ),
+                NESTED_FLOOR_5,
+                NESTED_FLOOR_8,
+            ),
+            commentPages = listOf(1, 1, 1, 1, 1, 1),
         )
 
         val NESTED_PEEK_STATE = LATER_PAGE.copy(

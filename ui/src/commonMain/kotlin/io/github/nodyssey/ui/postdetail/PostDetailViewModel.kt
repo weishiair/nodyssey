@@ -155,6 +155,29 @@ class PostDetailViewModel(
                 }
             }
         }
+        // Uncollapse any tree ancestors hiding an explicit floor/page jump or just-published reply
+        // once the target has actually arrived in the loaded graph (before publishing the snapshot).
+        val pendingScroll = projected.pendingScroll
+        val pendingReading = projected.readingIndex
+        if (
+            pendingScroll != null &&
+            pendingReading != null &&
+            projected.nestedReplyMode == NestedReplyMode.TREE &&
+            projected.collapsedTreeFloors.isNotEmpty()
+        ) {
+            val floorToExpose = projected.collapsedTreeFloorForPendingScroll(pendingScroll, pendingReading)
+            val ancestorsToExpand =
+                floorToExpose?.let { floor ->
+                    pendingReading.nestedGraph.ancestorFloorsOf(floor)
+                        .filter { it in projected.collapsedTreeFloors }
+                }.orEmpty()
+            if (ancestorsToExpand.isNotEmpty()) {
+                sourceState.update { current ->
+                    current.copy(collapsedTreeFloors = current.collapsedTreeFloors - ancestorsToExpand.toSet())
+                }
+                projected = readingViews.viewOf(sourceState.value)
+            }
+        }
         _uiState.value = projected
     }
 
@@ -286,6 +309,7 @@ class PostDetailViewModel(
                             returnOrigin = null,
                             peekedFloors = emptyMap(),
                             scannedConversationPages = emptySet(),
+                            collapsedTreeFloors = emptySet(),
                             nestedSecurityCheck = null,
                         )
                     }
@@ -746,6 +770,7 @@ class PostDetailViewModel(
     fun jumpToFloor(floor: String) {
         val number = NodeSeekSite.parseFloorNumber(floor) ?: return
         if (sourceState.value.onlyAuthor) leaveAuthorFilter()
+        expandTreeAncestorsOf(number)
         val page = NodeSeekSite.pageOfFloor(number)
         val state = sourceState.value
         if (page in state.firstLoadedPage..state.lastLoadedPage) {
@@ -792,6 +817,7 @@ class PostDetailViewModel(
             refresh()
             return
         }
+        expandTreeAncestorsOf(floor)
         val state = sourceState.value
         val page = NodeSeekSite.pageOfFloor(floor)
         val scroll = PendingScroll(page, "#$floor")
@@ -819,6 +845,45 @@ class PostDetailViewModel(
                     NestedReplyMode.OFF
                 }
             state.copy(nestedReplyMode = next)
+        }
+    }
+
+    /** Switches the nested reply presentation mode for this reading session. */
+    fun setNestedReplyMode(mode: NestedReplyMode) {
+        if (mode != NestedReplyMode.OFF) {
+            preferredActiveNestedMode = mode
+        }
+        updateState { state ->
+            state.copy(
+                nestedReplyMode = mode,
+                collapsedTreeFloors = if (mode == NestedReplyMode.TREE) state.collapsedTreeFloors else emptySet(),
+            )
+        }
+    }
+
+    /** Collapses or expands the subtree under [floorNumber] in [NestedReplyMode.TREE]. */
+    fun toggleTreeBranchCollapsed(floorNumber: Int) {
+        if (floorNumber <= 0) return
+        updateState { state ->
+            val next =
+                if (floorNumber in state.collapsedTreeFloors) {
+                    state.collapsedTreeFloors - floorNumber
+                } else {
+                    state.collapsedTreeFloors + floorNumber
+                }
+            state.copy(collapsedTreeFloors = next)
+        }
+    }
+
+    /** Uncollapses any ancestor branches hiding [floorNumber] so a floor jump lands directly on it. */
+    fun expandTreeAncestorsOf(floorNumber: Int) {
+        if (floorNumber <= 0) return
+        val current = uiState.value
+        if (current.nestedReplyMode != NestedReplyMode.TREE || current.collapsedTreeFloors.isEmpty()) return
+        val ancestors = current.readingIndex?.nestedGraph?.ancestorFloorsOf(floorNumber).orEmpty()
+        if (ancestors.none { it in current.collapsedTreeFloors }) return
+        updateState { state ->
+            state.copy(collapsedTreeFloors = state.collapsedTreeFloors - ancestors.toSet())
         }
     }
 
@@ -1633,6 +1698,8 @@ data class PostDetailUiState(
     internal val peekedFloors: Map<Int, PeekedFloor> = emptyMap(),
     /** Thread pages covered out-of-band by conversation scanning during this visit. */
     internal val scannedConversationPages: Set<Int> = emptySet(),
+    /** Floors whose subtrees are currently collapsed in [NestedReplyMode.TREE]. */
+    val collapsedTreeFloors: Set<Int> = emptySet(),
     /** Produced with the sorted projection, not on flag changes or during composition. */
     internal val readingIndex: ReadingIndex? = null,
     internal val reports: Map<RichNode.CodeBlock, List<QualityReportParser.Part>> = emptyMap(),
@@ -1683,6 +1750,77 @@ internal fun PostDetailUiState.isCrossPageHotCopy(index: Int): Boolean {
 internal fun PostDetailUiState.matchesFloor(index: Int, number: Int): Boolean =
     NodeSeekSite.parseFloorNumber(comments[index].floor) == number && !isCrossPageHotCopy(index)
 
+/**
+ * Returns a collapsed floor whose tree ancestors must be expanded before [target] can scroll to
+ * its intended floor or page in [NestedReplyMode.TREE], or null when the target is already visible
+ * (or not yet loaded).
+ */
+internal fun PostDetailUiState.collapsedTreeFloorForPendingScroll(
+    target: PendingScroll,
+    reading: ReadingIndex,
+): Int? {
+    if (onlyAuthor || nestedReplyMode != NestedReplyMode.TREE || collapsedTreeFloors.isEmpty()) return null
+    val floor = NodeSeekSite.parseFloorNumber(target.floor)
+    if (floor != null) {
+        if (floor <= 0) return null
+        if (reading.nestedGraph.ancestorFloorsOf(floor).any { it in collapsedTreeFloors }) {
+            return floor
+        }
+        // When the named floor is missing on its loaded page (e.g. deleted), find the next
+        // surviving floor at or after it first, then expand only if that target is collapsed;
+        // if nothing at or after it survives, fall back to the page's own entry row.
+        if (target.page in firstLoadedPage..lastLoadedPage && comments.indices.none { matchesFloor(it, floor) }) {
+            val nextExisting = comments.indices
+                .asSequence()
+                .filter { !isCrossPageHotCopy(it) && (commentPages.getOrNull(it) ?: firstLoadedPage) >= target.page }
+                .mapNotNull { index ->
+                    NodeSeekSite.parseFloorNumber(comments[index].floor)
+                        ?.takeIf { it >= floor }
+                        ?.let { index to it }
+                }
+                .minByOrNull { it.second }
+            if (nextExisting != null) {
+                val (nextIndex, nextFloor) = nextExisting
+                if (nextIndex !in reading.nestedGraph.foldedCommentIndices) return null
+                return nextFloor.takeIf {
+                    it > 0 && reading.nestedGraph.ancestorFloorsOf(it).any { a -> a in collapsedTreeFloors }
+                }
+            }
+            return collapsedTreeFloorBlockingPage(target.page, reading)
+        }
+        return null
+    }
+    return collapsedTreeFloorBlockingPage(target.page, reading)
+}
+
+private fun PostDetailUiState.collapsedTreeFloorBlockingPage(
+    page: Int,
+    reading: ReadingIndex,
+): Int? {
+    if (page <= firstLoadedPage || page > lastLoadedPage) return null
+    val folded = reading.nestedGraph.foldedCommentIndices
+    if (folded.isEmpty()) return null
+    fun pageOf(commentIndex: Int): Int = commentPages.getOrNull(commentIndex) ?: firstLoadedPage
+    val effectivePage = comments.indices
+        .asSequence()
+        .filter { !isCrossPageHotCopy(it) }
+        .map(::pageOf)
+        .filter { it >= page }
+        .minOrNull()
+        ?: return null
+    val hasVisibleRowOnEffectivePage = reading.visibleIndices.any { commentIndex ->
+        !isCrossPageHotCopy(commentIndex) && pageOf(commentIndex) == effectivePage
+    }
+    if (hasVisibleRowOnEffectivePage) return null
+    return comments.indices
+        .asSequence()
+        .filter { it in folded && !isCrossPageHotCopy(it) && pageOf(it) == effectivePage }
+        .mapNotNull { NodeSeekSite.parseFloorNumber(comments[it].floor) }
+        .firstOrNull { floor ->
+            floor > 0 && reading.nestedGraph.ancestorFloorsOf(floor).any { it in collapsedTreeFloors }
+        }
+}
+
 /** Ordinary rows retain their keys when the original page joins the reading window. */
 internal fun PostDetailUiState.commentKey(index: Int): Any {
     val comment = comments[index]
@@ -1726,6 +1864,7 @@ class ReadingIndex internal constructor(
             showBlockedContent = state.showBlockedContent,
             postId = state.postId,
             peekedFloors = mergedExtraFloors,
+            collapsedTreeFloors = state.collapsedTreeFloors,
         )
 
     // Skip building the conversation graph during ordinary reading when nested display is OFF;
@@ -1742,6 +1881,8 @@ class ReadingIndex internal constructor(
 
     internal val visibleIndices: List<Int> =
         eagerNestedGraph?.visibleCommentIndices ?: state.comments.indices.toList()
+    internal val treeRows: List<TreeCommentRow> =
+        eagerNestedGraph?.treeRows ?: emptyList()
     internal val floors: List<Int?> = visibleIndices.map { NodeSeekSite.parseFloorNumber(state.comments[it].floor) }
     internal val foldedFloors: Set<Int> =
         eagerNestedGraph?.foldedCommentIndices?.mapNotNullTo(HashSet()) { foldedIndex ->
@@ -1757,9 +1898,9 @@ class ReadingIndex internal constructor(
         if (graph != null) {
             for (foldedIndex in graph.foldedCommentIndices) {
                 val foldedFloor = NodeSeekSite.parseFloorNumber(state.comments[foldedIndex].floor) ?: continue
-                val rootFloor = graph.rootFloorByCommentIndex[foldedIndex] ?: continue
-                val rootSlot = this[rootFloor] ?: continue
-                getOrPut(foldedFloor) { rootSlot }
+                val anchorFloor = graph.foldedAnchorFloor(foldedIndex) ?: continue
+                val anchorSlot = this[anchorFloor] ?: continue
+                getOrPut(foldedFloor) { anchorSlot }
             }
         }
     }
@@ -1901,6 +2042,7 @@ private data class ReadingViewInputs(
     val nestedReplyMode: NestedReplyMode,
     val peekedFloors: Map<Int, PeekedFloor>,
     val scannedConversationPages: Set<Int>,
+    val collapsedTreeFloors: Set<Int>,
     val body: PostContent?,
     val showBlockedContent: Boolean,
 ) {
@@ -1919,6 +2061,7 @@ private data class ReadingViewInputs(
         nestedReplyMode = state.nestedReplyMode,
         peekedFloors = state.peekedFloors,
         scannedConversationPages = state.scannedConversationPages,
+        collapsedTreeFloors = state.collapsedTreeFloors,
         body = state.body,
         showBlockedContent = state.showBlockedContent,
     )
