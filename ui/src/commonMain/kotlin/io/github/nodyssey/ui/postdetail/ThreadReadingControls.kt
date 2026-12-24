@@ -82,6 +82,8 @@ import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.backdropGlass
+import io.github.plaza.designsys.theme.cardBorder
+import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.glassChromeSurface
 import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.readableWidth
@@ -203,7 +205,7 @@ private fun ThreadReadingControlsRow(
                         color = if (layers.backdropGlass) Color.Transparent else scheme.primary,
                         contentColor = scheme.onPrimary,
                         border = if (einkMode) BorderStroke(1.5.dp, scheme.onSurface) else null,
-                        shadowElevation = if (einkMode || layers.backdropGlass) 0.dp else 2.dp,
+                        shadowElevation = if (einkMode || !layers.shadows || layers.backdropGlass) 0.dp else 2.dp,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -256,7 +258,8 @@ private fun ThreadReadingControlsRow(
                         .semantics { contentDescription = positionLabel },
                     shape = FloatingCapsuleShape,
                     color = if (layers.backdropGlass) Color.Transparent else layers.raised,
-                    shadowElevation = if (einkMode || layers.backdropGlass) 0.dp else 2.dp,
+                    border = if (layers.backdropGlass) null else layers.cardBorderStroke,
+                    shadowElevation = if (einkMode || !layers.shadows || layers.backdropGlass) 0.dp else 2.dp,
                 ) {
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -303,7 +306,7 @@ private fun ThreadReadingControlsRow(
                                     ).copy(alpha = if (darkTheme) 0.46f else 0.48f),
                                 )
                         } else {
-                            Modifier
+                            Modifier.cardBorder(layers, fabShape)
                         },
                     ),
                 shape = fabShape,
@@ -318,7 +321,7 @@ private fun ThreadReadingControlsRow(
                 if (layers.backdropGlass) {
                     FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
                 } else {
-                    FloatingActionButtonDefaults.elevation(defaultElevation = if (einkMode) 0.dp else 2.dp)
+                    FloatingActionButtonDefaults.elevation(defaultElevation = if (einkMode || !layers.shadows) 0.dp else 2.dp)
                 },
             ) {
                 PlazaIcon(PlazaIcons.Reply, stringResource(Res.string.post_reply_action), Modifier.size(24.dp))

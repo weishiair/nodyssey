@@ -65,8 +65,8 @@ import com.kyant.backdrop.shadow.Shadow as BackdropShadow
  * - **Dark**: the ladder inverts — lower tones are darker — so the page takes `surface` and a card
  *   is *lighter* than it (`surfaceContainer`). No shadows: a shadow on a near-black page is
  *   invisible and only costs a blur.
- * - **墨水屏**: everything is paper. A card is told apart by an outline, the one thing a panel can
- *   draw crisply; see [LocalEinkMode].
+ * - **墨水屏 / 纸墨**: everything sits on one flat paper ground (white by day; near-black at night
+ *   for 纸墨). A card is told apart by a crisp 1dp outline rather than a shadow or tonal lift.
  *
  * [PlazaTheme] also writes [page] into `ColorScheme.background`, so every `Scaffold` — whose default
  * container is `background` — takes the page colour without forty call sites saying so.
@@ -89,11 +89,11 @@ data class PlazaLayers(
     val divider: Color,
     /** Whether [cardShadow] and [floatShadow] draw anything. */
     val shadows: Boolean,
-    /** An outline for cards, where shadows cannot be drawn and tone cannot separate them (墨水屏). */
+    /** An outline for cards, where shadows are off and tone does not separate them (墨水屏 & 纸墨). */
     val cardBorder: Color?,
     /**
      * Crisp 0.5dp hairline for pure-white light surfaces where the page and cards share the same
-     * white tone. Separate from [cardBorder], which marks 墨水屏's 1dp solid outline.
+     * white tone. Separate from [cardBorder], which marks 墨水屏 and 纸墨's 1dp solid outline.
      */
     val surfaceHairline: Color? = null,
     /**
@@ -105,19 +105,19 @@ data class PlazaLayers(
     val glassTint: Color = Color.Unspecified,
 )
 
-/** Hairline width for pure-white light surface contours; half of 墨水屏's 1dp outline. */
+/** Hairline width for pure-white light surface contours; half of 墨水屏 and 纸墨's 1dp outline. */
 internal val SurfaceHairlineWidth: Dp = 0.5.dp
 
 /**
  * [PlazaLayers.cardBorder] as the 1dp stroke a `Surface`, a chip or a `Card` takes — null wherever
- * there is no outline to draw, which is everywhere but 墨水屏.
+ * there is no outline to draw, which is everywhere outside 墨水屏 and 纸墨.
  */
 val PlazaLayers.cardBorderStroke: BorderStroke?
     get() = cardBorder?.let { BorderStroke(1.dp, it) }
 
 /**
- * Edge stroke for a card or header control: 墨水屏's 1dp [cardBorderStroke], or pure-white light's
- * 0.5dp [PlazaLayers.surfaceHairline]; null where tonal contrast separates surfaces on its own.
+ * Edge stroke for a card or header control: 墨水屏/纸墨's 1dp [cardBorderStroke], or pure-white
+ * light's 0.5dp [PlazaLayers.surfaceHairline]; null where tonal contrast separates surfaces on its own.
  */
 val PlazaLayers.cardOutlineStroke: BorderStroke?
     get() = cardBorderStroke ?: surfaceHairline?.let { BorderStroke(SurfaceHairlineWidth, it) }
@@ -140,7 +140,7 @@ fun Modifier.cardOutline(
     }
 
 /**
- * Derives the layers from whichever scheme won — seed, character palette, system or 墨水屏 — so a
+ * Derives the layers from whichever scheme won — seed, character palette, system, 纸墨 or 墨水屏 — so a
  * reader's colour choice reaches the page and cards the same way it reaches everything else.
  */
 fun plazaLayers(
@@ -148,6 +148,7 @@ fun plazaLayers(
     darkTheme: Boolean,
     einkMode: Boolean,
     pureWhite: Boolean = false,
+    inkPaper: Boolean = false,
     frostedGlass: Boolean = false,
 ): PlazaLayers {
     val activeGlass = frostedGlass && !einkMode
@@ -162,6 +163,19 @@ fun plazaLayers(
                 shadows = false,
                 cardBorder = scheme.outline,
                 frostedGlass = false,
+            )
+
+        inkPaper ->
+            PlazaLayers(
+                page = scheme.surface,
+                card = scheme.surface,
+                raised = scheme.surface,
+                inset = scheme.surfaceContainer,
+                divider = scheme.outlineVariant,
+                shadows = false,
+                cardBorder = scheme.outline,
+                frostedGlass = activeGlass,
+                glassTint = scheme.primary,
             )
 
         pureWhite && darkTheme ->

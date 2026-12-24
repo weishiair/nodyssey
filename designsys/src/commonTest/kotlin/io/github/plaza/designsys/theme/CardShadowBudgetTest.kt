@@ -2,8 +2,12 @@ package io.github.plaza.designsys.theme
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import io.github.plaza.designsys.component.layerCardBorder
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -61,5 +65,92 @@ class CardShadowBudgetTest {
         assertNotNull(eink.cardBorder)
         assertNull(eink.surfaceHairline)
         assertNotNull(eink.cardOutlineStroke)
+    }
+
+    @Test
+    fun `ink paper uses 1dp cardBorder with orthogonal frosted glass in light and dark`() {
+        val lightPlain = plazaLayers(EInkColorScheme, darkTheme = false, einkMode = false, inkPaper = true, frostedGlass = false)
+        assertEquals(EInkColorScheme.surface, lightPlain.page)
+        assertEquals(EInkColorScheme.surface, lightPlain.card)
+        assertEquals(EInkColorScheme.outline, lightPlain.cardBorder)
+        assertNull(lightPlain.surfaceHairline)
+        assertFalse(lightPlain.shadows)
+        assertFalse(lightPlain.frostedGlass)
+
+        val lightGlass = plazaLayers(EInkColorScheme, darkTheme = false, einkMode = false, inkPaper = true, frostedGlass = true)
+        assertEquals(EInkColorScheme.outline, lightGlass.cardBorder)
+        assertTrue(lightGlass.frostedGlass)
+        assertEquals(EInkColorScheme.primary, lightGlass.glassTint)
+
+        val darkGlass =
+            plazaLayers(InkPaperDarkColorScheme, darkTheme = true, einkMode = false, inkPaper = true, frostedGlass = true)
+        assertEquals(InkPaperDarkColorScheme.surface, darkGlass.page)
+        assertEquals(InkPaperDarkColorScheme.surface, darkGlass.card)
+        assertEquals(InkPaperDarkColorScheme.outline, darkGlass.cardBorder)
+        assertNull(darkGlass.surfaceHairline)
+        assertFalse(darkGlass.shadows)
+        assertTrue(darkGlass.frostedGlass)
+        assertEquals(InkPaperDarkColorScheme.primary, darkGlass.glassTint)
+
+        val einkOverridesInkPaper =
+            plazaLayers(EInkColorScheme, darkTheme = false, einkMode = true, inkPaper = true, frostedGlass = true)
+        assertFalse(einkOverridesInkPaper.frostedGlass)
+    }
+
+    @Test
+    fun `ink paper dark scheme and extra colors stay strictly monochrome`() {
+        val scheme = InkPaperDarkColorScheme
+        val colors =
+            listOf(
+                scheme.primary,
+                scheme.onPrimary,
+                scheme.primaryContainer,
+                scheme.onPrimaryContainer,
+                scheme.secondary,
+                scheme.tertiary,
+                scheme.error,
+                scheme.background,
+                scheme.surface,
+                scheme.onSurface,
+                scheme.onSurfaceVariant,
+                scheme.outline,
+                scheme.outlineVariant,
+                scheme.surfaceContainer,
+                scheme.primaryFixed,
+                scheme.secondaryFixed,
+                scheme.tertiaryFixed,
+                InkPaperDarkExtraColors.warningContainer,
+                InkPaperDarkExtraColors.successContainer,
+                InkPaperDarkExtraColors.success,
+                InkPaperDarkExtraColors.warning,
+            )
+        colors.forEach { color ->
+            assertEquals(color.red, color.green, "Expected greyscale channel equality for $color")
+            assertEquals(color.green, color.blue, "Expected greyscale channel equality for $color")
+        }
+        assertTrue(scheme.background.red < 0.1f)
+        assertTrue(scheme.onSurface.red > 0.9f)
+        assertTrue(scheme.outline != Color.Unspecified)
+    }
+
+    @Test
+    fun `selected layer card gets a thicker border on eink and ink paper surfaces`() {
+        val einkLayers = plazaLayers(EInkColorScheme, darkTheme = false, einkMode = true)
+        val einkNormal = assertNotNull(layerCardBorder(einkLayers, selected = false, primary = EInkColorScheme.primary))
+        val einkSelected = assertNotNull(layerCardBorder(einkLayers, selected = true, primary = EInkColorScheme.primary))
+        assertNotEquals(einkNormal, einkSelected)
+        assertTrue(einkSelected.width > einkNormal.width)
+
+        val darkInkLayers = plazaLayers(InkPaperDarkColorScheme, darkTheme = true, einkMode = false, inkPaper = true)
+        val darkNormal = assertNotNull(layerCardBorder(darkInkLayers, selected = false, primary = InkPaperDarkColorScheme.primary))
+        val darkSelected = assertNotNull(layerCardBorder(darkInkLayers, selected = true, primary = InkPaperDarkColorScheme.primary))
+        assertNotEquals(darkNormal, darkSelected)
+        assertTrue(darkSelected.width > darkNormal.width)
+
+        val pureWhiteLayers = plazaLayers(PureWhiteColorScheme, darkTheme = false, einkMode = false, pureWhite = true)
+        assertEquals(
+            pureWhiteLayers.cardOutlineStroke,
+            layerCardBorder(pureWhiteLayers, selected = true, primary = PureWhiteColorScheme.primary),
+        )
     }
 }

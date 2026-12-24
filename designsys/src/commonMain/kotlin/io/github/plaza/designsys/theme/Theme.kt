@@ -100,6 +100,11 @@ fun PlazaTheme(
     /** White reading surfaces by day, neutral charcoal by night; e-ink retains its own palette. */
     pureWhite: Boolean = false,
     /**
+     * 纸墨 — high-contrast monochrome outlined paper by day and inverted dark ink by night, while
+     * keeping full motion, ripples, dark mode and frosted glass orthogonal.
+     */
+    inkPaper: Boolean = false,
+    /**
      * 使用系统调色板 — take the OS's own Monet scheme rather than generating one.
      *
      * Ignored wherever the platform has no such palette to take — on Android that is below API 31.
@@ -137,13 +142,22 @@ fun PlazaTheme(
     schemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val neutralSurfaces = pureWhite && !einkMode && schemeOverride == null
+    val inkPaperSurfaces = inkPaper && !einkMode && schemeOverride == null
+    val neutralSurfaces = pureWhite && !inkPaperSurfaces && !einkMode && schemeOverride == null
     val activeFrostedGlass = frostedGlassInForce(frostedGlass, einkMode)
     // Asked for only when it could win: 角色预设 beats it, and building a scheme that is about to be
     // discarded is work on every recomposition of the whole app. Null means this platform — or this
     // Android version — has no system palette; see [platformSystemColorScheme].
     val systemColorScheme =
-        if (useSystemPalette && schemeOverride == null && characterPalette == null && softPalette == null && !einkMode && !neutralSurfaces) {
+        if (
+            useSystemPalette &&
+            schemeOverride == null &&
+            characterPalette == null &&
+            softPalette == null &&
+            !einkMode &&
+            !inkPaperSurfaces &&
+            !neutralSurfaces
+        ) {
             platformSystemColorScheme(darkTheme)
         } else {
             null
@@ -153,6 +167,8 @@ fun PlazaTheme(
             einkMode -> EInkColorScheme
 
             schemeOverride != null -> schemeOverride
+
+            inkPaperSurfaces -> if (darkTheme) InkPaperDarkColorScheme else EInkColorScheme
 
             neutralSurfaces -> if (darkTheme) NeutralDarkColorScheme else PureWhiteColorScheme
 
@@ -169,14 +185,40 @@ fun PlazaTheme(
                     plazaSeedColorScheme(seedColor, darkTheme, paletteStyle)
                 }
         }
-    val layers = remember(baseScheme, darkTheme, einkMode, neutralSurfaces, softPalette, characterPalette, activeFrostedGlass, schemeOverride) {
-        val layers = plazaLayers(baseScheme, darkTheme, einkMode, pureWhite = neutralSurfaces, frostedGlass = activeFrostedGlass)
-        if (softPalette != null && schemeOverride == null && characterPalette == null && !einkMode && !neutralSurfaces) {
-            layers.copy(inset = softPalette.inset(darkTheme))
-        } else {
-            layers
+    val layers =
+        remember(
+            baseScheme,
+            darkTheme,
+            einkMode,
+            inkPaperSurfaces,
+            neutralSurfaces,
+            softPalette,
+            characterPalette,
+            activeFrostedGlass,
+            schemeOverride,
+        ) {
+            val layers =
+                plazaLayers(
+                    scheme = baseScheme,
+                    darkTheme = darkTheme,
+                    einkMode = einkMode,
+                    pureWhite = neutralSurfaces,
+                    inkPaper = inkPaperSurfaces,
+                    frostedGlass = activeFrostedGlass,
+                )
+            if (
+                softPalette != null &&
+                schemeOverride == null &&
+                characterPalette == null &&
+                !einkMode &&
+                !inkPaperSurfaces &&
+                !neutralSurfaces
+            ) {
+                layers.copy(inset = softPalette.inset(darkTheme))
+            } else {
+                layers
+            }
         }
-    }
     // Scaffold reads background, so every screen follows the chosen page layer.
     val colorScheme = remember(baseScheme, layers) { baseScheme.copy(background = layers.page) }
 
@@ -186,6 +228,7 @@ fun PlazaTheme(
         LocalPlazaExtraColors provides
             when {
                 einkMode -> EInkExtraColors
+                inkPaperSurfaces -> if (darkTheme) InkPaperDarkExtraColors else EInkExtraColors
                 darkTheme -> DarkExtraColors
                 else -> LightExtraColors
             },
@@ -198,8 +241,8 @@ fun PlazaTheme(
         // Tonal elevation is a colour difference, and 墨水屏模式's container ladder has none left to
         // make. Turning it off here means a `Surface` handed a `tonalElevation` by some caller does
         // not go and compute one anyway — the scheme's intent holds even where a call site disagrees.
-        // Keep the neutral reading palette free of tonal tint in both light and dark modes.
-        LocalTonalElevationEnabled provides (!einkMode && !neutralSurfaces),
+        // Keep the neutral reading and monochrome paper palettes free of tonal tint in both modes.
+        LocalTonalElevationEnabled provides (!einkMode && !inkPaperSurfaces && !neutralSurfaces),
         // A ripple is a translucent 300ms spread: a panel can draw neither the translucency nor the
         // spread, and pays a refresh for trying. Null removes the node outright, which reaches every
         // Material component — they all go through the theme-aware `ripple()`. It does not reach a

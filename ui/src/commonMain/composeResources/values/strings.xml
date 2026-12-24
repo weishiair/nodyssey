@@ -425,6 +425,8 @@
     <string name="settings_read_mark_color_theme">跟随主题</string>
     <string name="settings_read_mark_color_more">自定义…</string>
     <string name="settings_read_mark_color_apply">用这个颜色</string>
+    <!-- 墨水屏模式开启时，「标记颜色」行置灰并显示这句提示。 -->
+    <string name="settings_read_mark_color_eink_hint">墨水屏模式固定使用浅灰底色</string>
 
     <!--
       语言. Each entry is written in the language it selects, which is how a reader who has landed on
@@ -449,6 +451,7 @@
     <!-- 主题 · 预设与我的主题 -->
     <string name="settings_preset_graphite">石墨青</string>
     <string name="settings_preset_pure_white">纯白</string>
+    <string name="settings_preset_ink_paper">纸墨</string>
     <string name="settings_preset_miku">青×灰×粉</string>
     <string name="settings_preset_twins">黄×橙×黑灰</string>
     <string name="settings_preset_tianyi">蓝×白×粉</string>
