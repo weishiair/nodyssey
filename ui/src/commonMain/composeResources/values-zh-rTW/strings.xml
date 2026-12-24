@@ -2374,6 +2374,7 @@
     <string name="post_nested_tree_collapse">收起回覆</string>
     <string name="post_nested_tree_expand">展開 %1$d 則回覆</string>
     <string name="post_nested_tree_more_cross_page">查看其餘 %1$d 則跨頁回覆</string>
+    <string name="post_nested_tree_scan_conversation">查看對話 · 可掃描其餘頁</string>
     <string name="post_nested_reply_count">查看全部 %1$d 則對話</string>
     <string name="post_nested_reply_count_cross_page">查看全部 %1$d 則對話（含跨頁）</string>
     <string name="post_nested_view_conversation">查看對話</string>
