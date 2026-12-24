@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -183,6 +182,7 @@ import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
@@ -695,7 +695,7 @@ private fun ProbeOverviewHero(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    DropdownMenu(expanded = manageExpanded, onDismissRequest = { manageExpanded = false }) {
+                    PlazaDropdownMenu(expanded = manageExpanded, onDismissRequest = { manageExpanded = false }) {
                         allPanels.forEach { panel ->
                             DropdownMenuItem(
                                 text = {
@@ -829,7 +829,7 @@ private fun ProbeControlsBar(
                 colors = PlazaChipDefaults.assistChipColors(inCard = false),
                 border = PlazaChipDefaults.border(selected = false),
             )
-            DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
+            PlazaDropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
                 ProbeListSort.entries.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(probeSortLabel(option)) },

@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -188,6 +187,7 @@ import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaBackHandler
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSheetDefaults
@@ -1013,7 +1013,7 @@ private fun BubbleMenu(
     val copy = rememberClipboardCopy()
     val copied = stringResource(Res.string.message_copied)
     val layers = LocalPlazaLayers.current
-    DropdownMenu(
+    PlazaDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.largeIncreased,
@@ -1571,7 +1571,7 @@ private fun ThreadMenu(onOpenBrowser: () -> Unit) {
             IconButton(onClick = { expanded = true }) {
                 PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
             }
-            DropdownMenu(
+            PlazaDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
                 shape = MaterialTheme.shapes.largeIncreased,

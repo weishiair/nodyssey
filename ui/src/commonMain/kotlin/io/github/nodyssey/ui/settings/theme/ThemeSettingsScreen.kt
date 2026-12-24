@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +90,7 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceSegments
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
@@ -575,7 +575,7 @@ private fun MyThemesBlock(
                         border = BorderStroke(1.dp, if (isSelected) scheme.secondaryContainer else scheme.outline),
                         modifier = Modifier.height(ChipHeight).longPressToEdit { menuFor = theme },
                     )
-                    DropdownMenu(
+                    PlazaDropdownMenu(
                         expanded = menuFor == theme,
                         onDismissRequest = { menuFor = null },
                     ) {

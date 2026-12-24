@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -135,6 +134,7 @@ import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -462,7 +462,7 @@ private fun PriceField(
                 Text(currency.code)
                 Icon(Icons.Default.ArrowDropDown, stringResource(Res.string.vps_currency))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 VpsCurrency.entries.forEach { unit ->
                     DropdownMenuItem(
                         text = { Text("${unit.code}  ${unit.symbol}  ${stringResource(unit.label)}") },

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -83,6 +82,7 @@ import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -174,7 +174,7 @@ internal fun MailComposeScreen(
                                 IconButton(onClick = { showingOptions = true }, enabled = !locked) {
                                     PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.mail_options))
                                 }
-                                DropdownMenu(expanded = showingOptions, onDismissRequest = { showingOptions = false }) {
+                                PlazaDropdownMenu(expanded = showingOptions, onDismissRequest = { showingOptions = false }) {
                                     if (hasDraft) {
                                         DropdownMenuItem(
                                             text = { Text(stringResource(Res.string.mail_compose_blank)) },
@@ -350,7 +350,7 @@ internal fun MailComposeScreen(
                                     colors = PlazaChipDefaults.assistChipColors(inCard = true),
                                     border = PlazaChipDefaults.border(),
                                 )
-                                DropdownMenu(expanded = choosingSender, onDismissRequest = { choosingSender = false }) {
+                                PlazaDropdownMenu(expanded = choosingSender, onDismissRequest = { choosingSender = false }) {
                                     state.mailboxes.forEach { mailbox ->
                                         DropdownMenuItem(
                                             text = { Text(mailbox.address) },

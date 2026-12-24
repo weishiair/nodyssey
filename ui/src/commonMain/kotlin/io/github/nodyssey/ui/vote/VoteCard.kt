@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +84,7 @@ import io.github.nodyssey.ui.resources.vote_voters_collapse
 import io.github.nodyssey.ui.resources.vote_voters_expand
 import io.github.nodyssey.ui.resources.vote_voters_more
 import io.github.plaza.designsys.component.AdaptiveAlertDialog
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -373,7 +373,7 @@ private fun VoteManageMenu(
         IconButton(onClick = { open = true }, enabled = !state.manageInFlight) {
             PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.vote_manage))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        PlazaDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (state.canLock) {
                 DropdownMenuItem(
                     text = { Text(stringResource(Res.string.vote_lock)) },
