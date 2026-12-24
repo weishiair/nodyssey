@@ -1766,11 +1766,27 @@ internal fun PostDetailUiState.collapsedTreeFloorForPendingScroll(
         if (reading.nestedGraph.ancestorFloorsOf(floor).any { it in collapsedTreeFloors }) {
             return floor
         }
-        // When the named floor is missing on its loaded page (e.g. deleted), ensure the fallback
-        // floor or page is not hidden behind a collapsed ancestor either.
+        // When the named floor is missing on its loaded page (e.g. deleted), find the next
+        // surviving floor at or after it first, then expand only if that target is collapsed;
+        // if nothing at or after it survives, fall back to the page's own entry row.
         if (target.page in firstLoadedPage..lastLoadedPage && comments.indices.none { matchesFloor(it, floor) }) {
-            return collapsedTreeFloorBlockingPage(target.page, reading, minFloor = floor)
-                ?: collapsedTreeFloorBlockingPage(target.page, reading)
+            val nextExisting = comments.indices
+                .asSequence()
+                .filter { !isCrossPageHotCopy(it) && (commentPages.getOrNull(it) ?: firstLoadedPage) >= target.page }
+                .mapNotNull { index ->
+                    NodeSeekSite.parseFloorNumber(comments[index].floor)
+                        ?.takeIf { it >= floor }
+                        ?.let { index to it }
+                }
+                .minByOrNull { it.second }
+            if (nextExisting != null) {
+                val (nextIndex, nextFloor) = nextExisting
+                if (nextIndex !in reading.nestedGraph.foldedCommentIndices) return null
+                return nextFloor.takeIf {
+                    it > 0 && reading.nestedGraph.ancestorFloorsOf(it).any { a -> a in collapsedTreeFloors }
+                }
+            }
+            return collapsedTreeFloorBlockingPage(target.page, reading)
         }
         return null
     }
@@ -1780,31 +1796,25 @@ internal fun PostDetailUiState.collapsedTreeFloorForPendingScroll(
 private fun PostDetailUiState.collapsedTreeFloorBlockingPage(
     page: Int,
     reading: ReadingIndex,
-    minFloor: Int? = null,
 ): Int? {
-    if (page > lastLoadedPage || (minFloor == null && page <= firstLoadedPage)) return null
+    if (page <= firstLoadedPage || page > lastLoadedPage) return null
     val folded = reading.nestedGraph.foldedCommentIndices
     if (folded.isEmpty()) return null
     fun pageOf(commentIndex: Int): Int = commentPages.getOrNull(commentIndex) ?: firstLoadedPage
-    fun floorMatchesMin(commentIndex: Int): Boolean {
-        if (minFloor == null) return true
-        val number = NodeSeekSite.parseFloorNumber(comments[commentIndex].floor) ?: return false
-        return number >= minFloor
-    }
     val effectivePage = comments.indices
         .asSequence()
-        .filter { !isCrossPageHotCopy(it) && floorMatchesMin(it) }
+        .filter { !isCrossPageHotCopy(it) }
         .map(::pageOf)
         .filter { it >= page }
         .minOrNull()
         ?: return null
     val hasVisibleRowOnEffectivePage = reading.visibleIndices.any { commentIndex ->
-        !isCrossPageHotCopy(commentIndex) && pageOf(commentIndex) == effectivePage && floorMatchesMin(commentIndex)
+        !isCrossPageHotCopy(commentIndex) && pageOf(commentIndex) == effectivePage
     }
     if (hasVisibleRowOnEffectivePage) return null
     return comments.indices
         .asSequence()
-        .filter { it in folded && !isCrossPageHotCopy(it) && pageOf(it) == effectivePage && floorMatchesMin(it) }
+        .filter { it in folded && !isCrossPageHotCopy(it) && pageOf(it) == effectivePage }
         .mapNotNull { NodeSeekSite.parseFloorNumber(comments[it].floor) }
         .firstOrNull { floor ->
             floor > 0 && reading.nestedGraph.ancestorFloorsOf(floor).any { it in collapsedTreeFloors }

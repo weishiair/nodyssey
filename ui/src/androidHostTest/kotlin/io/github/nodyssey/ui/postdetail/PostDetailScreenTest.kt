@@ -2052,6 +2052,22 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         val withRootIndex = ReadingIndex(withRootState)
         assertEquals(listOf(1, 11, 12, 15, 21), withRootIndex.treeRows.map { it.floorNumber })
         assertEquals(5, withRootState.firstIndexOfPage(2, withRootIndex))
+
+        // When page 2 is completely empty, page 3 only has a nested child #21, and page 4 has a
+        // root #31, jumping to page 2 must land on page 3's #21 (slot 1 -> item 3), not page 4's #31.
+        val floor21Child = content("page 3 child", author = "u21", floor = "#21").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p3")))),
+        )
+        val floor31Root = content("page 4 root", author = "u31", floor = "#31")
+        val emptyPage2State = allChildrenState.copy(
+            comments = listOf(floor1, floor21Child, floor31Root),
+            commentPages = listOf(1, 3, 4),
+            lastLoadedPage = 4,
+            totalPages = 4,
+        )
+        val emptyPage2Index = ReadingIndex(emptyPage2State)
+        assertEquals(listOf(1, 21, 31), emptyPage2Index.treeRows.map { it.floorNumber })
+        assertEquals(3, emptyPage2State.firstIndexOfPage(2, emptyPage2Index))
     }
 
     @Test

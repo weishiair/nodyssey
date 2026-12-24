@@ -4578,10 +4578,23 @@ internal fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex
             fun pageAt(slotIndex: Int): Int =
                 commentPages.getOrNull(reading.visibleIndices[slotIndex]) ?: firstLoadedPage
             val slots = reading.visibleIndices.indices
-            slots.firstOrNull { reading.treeRows.getOrNull(it)?.depth == 0 && pageAt(it) == page }
-                ?: slots.firstOrNull { pageAt(it) == page }
-                ?: slots.firstOrNull { reading.treeRows.getOrNull(it)?.depth == 0 && pageAt(it) > page }
-                ?: slots.firstOrNull { pageAt(it) > page }
+            val effectivePage = slots
+                .asSequence()
+                .filter { !isCrossPageHotCopy(reading.visibleIndices[it]) }
+                .map(::pageAt)
+                .filter { it >= page }
+                .minOrNull()
+            if (effectivePage != null) {
+                slots.firstOrNull {
+                    !isCrossPageHotCopy(reading.visibleIndices[it]) &&
+                        reading.treeRows.getOrNull(it)?.depth == 0 &&
+                        pageAt(it) == effectivePage
+                } ?: slots.firstOrNull {
+                    !isCrossPageHotCopy(reading.visibleIndices[it]) && pageAt(it) == effectivePage
+                }
+            } else {
+                null
+            }
         } else {
             reading.visibleIndices.indexOfFirst { (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
                 .takeIf { it >= 0 }
