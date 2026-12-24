@@ -2210,18 +2210,21 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         val peekedCrossPage = content("跨页缓存回复", author = "u25", floor = "#25").copy(
             nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" 跨页回复")))),
         )
+        val readingViews = ReadingViewCache()
         var state by mutableStateOf(
-            PostDetailUiState(
-                postId = 1,
-                title = "multi-page tree",
-                body = content("主楼"),
-                comments = listOf(floor1, floor2, floor3),
-                commentPages = listOf(1, 1, 1),
-                firstLoadedPage = 1,
-                lastLoadedPage = 1,
-                totalPages = 3,
-                hasNextPage = true,
-                nestedReplyMode = NestedReplyMode.TREE,
+            readingViews.viewOf(
+                PostDetailUiState(
+                    postId = 1,
+                    title = "multi-page tree",
+                    body = content("主楼"),
+                    comments = listOf(floor1, floor2, floor3),
+                    commentPages = listOf(1, 1, 1),
+                    firstLoadedPage = 1,
+                    lastLoadedPage = 1,
+                    totalPages = 3,
+                    hasNextPage = true,
+                    nestedReplyMode = NestedReplyMode.TREE,
+                ),
             ),
         )
         composeRule.setContent {
@@ -2243,14 +2246,14 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         // Expanded tree on a multi-page thread shows a single bottom conversation scan link (not on standalone #3).
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("查看对话 · 扫其余页").assertCountEquals(1)
-        composeRule.onNodeWithText("查看对话 · 扫其余页").assertIsDisplayed().performClick()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(1)
+        composeRule.onNodeWithText("查看对话 · 可扫描其余页").assertIsDisplayed().performClick()
         assertEquals(listOf(1 to null), opened)
 
         // Collapsing #1 hides the scan link rather than stacking a second button under the expand pill.
-        state = state.copy(collapsedTreeFloors = setOf(1))
+        state = readingViews.viewOf(state.copy(collapsedTreeFloors = setOf(1)))
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("查看对话 · 扫其余页").assertCountEquals(0)
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
         composeRule.onNodeWithText("展开 1 条回复").assertIsDisplayed()
 
         // Standalone #3 still exposes "查看对话" in its more-actions menu while unscanned pages remain.
@@ -2262,24 +2265,37 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         assertEquals(3 to null, opened.last())
 
         // Known out-of-band cross-page replies take precedence over the generic scan link.
-        state = state.copy(
-            collapsedTreeFloors = emptySet(),
-            peekedFloors = mapOf(25 to PeekedFloor(peekedCrossPage, page = 3)),
+        state = readingViews.viewOf(
+            state.copy(
+                collapsedTreeFloors = emptySet(),
+                peekedFloors = mapOf(25 to PeekedFloor(peekedCrossPage, page = 3)),
+            ),
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("查看其余 1 条跨页回复").assertIsDisplayed()
-        composeRule.onAllNodesWithText("查看对话 · 扫其余页").assertCountEquals(0)
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
 
-        // Once all pages are covered and no out-of-band replies remain, both extra entries disappear cleanly.
-        state = state.copy(
-            peekedFloors = emptyMap(),
-            totalPages = 1,
-            hasNextPage = false,
+        // Partial out-of-band scan (page 2 of 3) still leaves page 3 unscanned, so the entry stays visible.
+        state = readingViews.viewOf(
+            state.copy(
+                peekedFloors = emptyMap(),
+                scannedConversationPages = setOf(2),
+            ),
         )
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("查看对话 · 扫其余页").assertCountEquals(0)
-        val afterLoadedMore = composeRule.onAllNodesWithContentDescription("楼层操作").fetchSemanticsNodes()
-        composeRule.onAllNodesWithContentDescription("楼层操作")[afterLoadedMore.lastIndex].performClick()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(1)
+
+        // Completing the scan of pages 2 and 3 while staying on page 1 (totalPages still 3) hides both
+        // the tree scan link and standalone #3's "查看对话" menu entry.
+        state = readingViews.viewOf(
+            state.copy(
+                scannedConversationPages = setOf(2, 3),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
+        val afterScannedMore = composeRule.onAllNodesWithContentDescription("楼层操作").fetchSemanticsNodes()
+        composeRule.onAllNodesWithContentDescription("楼层操作")[afterScannedMore.lastIndex].performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("查看对话").assertCountEquals(0)
     }

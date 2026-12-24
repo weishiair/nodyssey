@@ -2382,7 +2382,7 @@
     <string name="post_nested_tree_collapse">Collapse replies</string>
     <string name="post_nested_tree_expand">Expand %1$d replies</string>
     <string name="post_nested_tree_more_cross_page">View %1$d more cross-page replies</string>
-    <string name="post_nested_tree_scan_conversation">View thread · scan more pages</string>
+    <string name="post_nested_tree_scan_conversation">View thread · more pages available</string>
     <string name="post_nested_reply_count">View all %1$d replies</string>
     <string name="post_nested_reply_count_cross_page">View all %1$d replies (across pages)</string>
     <string name="post_nested_view_conversation">View thread</string>
