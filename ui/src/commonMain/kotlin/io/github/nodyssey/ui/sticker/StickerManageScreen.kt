@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -144,6 +143,7 @@ import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
@@ -826,7 +826,7 @@ private fun ExportTile(
             icon = { PlazaIcon(Icons.Default.Share, contentDescription = null) },
             onClick = { if (onSaveFile == null) onCopy() else menu = true },
         )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        PlazaDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.sticker_backup_copy)) },
                 leadingIcon = { PlazaIcon(PlazaIcons.ContentCopy, contentDescription = null) },

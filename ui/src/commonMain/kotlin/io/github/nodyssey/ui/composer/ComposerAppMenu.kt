@@ -2,7 +2,6 @@ package io.github.nodyssey.ui.composer
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +17,7 @@ import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.composer_app_menu
 import io.github.nodyssey.ui.resources.composer_insert_stardust
 import io.github.nodyssey.ui.resources.composer_insert_vote
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import org.jetbrains.compose.resources.stringResource
@@ -44,7 +44,7 @@ fun ComposerAppMenu(
                 modifier = Modifier.size(KEY_SIZE / 2),
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        PlazaDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.composer_insert_vote)) },
                 leadingIcon = { PlazaIcon(PlazaIcons.Poll, contentDescription = null) },

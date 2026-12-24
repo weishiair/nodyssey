@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -88,6 +87,7 @@ import io.github.plaza.designsys.component.AdaptiveAlertDialog
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbar
@@ -293,7 +293,7 @@ private fun GroupMenu(
         IconButton(onClick = { open = true }) {
             PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        PlazaDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(if (item.hidden) Res.string.sticker_manage_show else Res.string.sticker_manage_hide)) },
                 leadingIcon = { PlazaIcon(if (item.hidden) PlazaIcons.Visibility else PlazaIcons.VisibilityOff, contentDescription = null) },

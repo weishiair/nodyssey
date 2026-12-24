@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +25,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.linkRangeAt
 import io.github.plaza.designsys.component.prefetchLinksOnPress
 import io.github.plaza.designsys.component.rememberClipboardCopy
@@ -131,7 +131,7 @@ private fun LinkCopyMenu(
     val linkCopied = stringResource(Res.string.richtext_link_copied)
     val textCopied = stringResource(Res.string.richtext_text_copied)
     DisableSelection {
-        DropdownMenu(expanded = pressedLink != null, onDismissRequest = onDismiss) {
+        PlazaDropdownMenu(expanded = pressedLink != null, onDismissRequest = onDismiss) {
             val link = pressedLink
             val url = (link?.item as? LinkAnnotation.Url)?.url
             if (link != null && url != null) {
