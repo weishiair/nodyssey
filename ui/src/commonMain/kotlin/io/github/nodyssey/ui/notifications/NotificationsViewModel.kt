@@ -583,7 +583,25 @@ class NotificationsViewModel(
     }
 
     fun updateNewConversationQuery(value: String) {
-        _uiState.update { it.copy(newConversation = it.newConversation.copy(query = value)) }
+        val trimmedChanged = value.trim() != _uiState.value.newConversation.query.trim()
+        if (trimmedChanged) {
+            pickerJob?.cancel()
+            pickerJob = null
+        }
+        _uiState.update { state ->
+            val updated =
+                if (trimmedChanged) {
+                    state.newConversation.copy(
+                        query = value,
+                        isSearching = false,
+                        error = null,
+                        results = emptyList(),
+                    )
+                } else {
+                    state.newConversation.copy(query = value)
+                }
+            state.copy(newConversation = updated)
+        }
     }
 
     fun searchRecipients() {
@@ -600,6 +618,7 @@ class NotificationsViewModel(
                 }
                 runCatchingExceptCancellation { search.searchUsers(query) }
                     .onSuccess { users ->
+                        if (_uiState.value.newConversation.query.trim() != query) return@launch
                         _uiState.update {
                             it.copy(
                                 newConversation =
@@ -607,6 +626,7 @@ class NotificationsViewModel(
                             )
                         }
                     }.onFailure { throwable ->
+                        if (_uiState.value.newConversation.query.trim() != query) return@launch
                         _uiState.update {
                             it.copy(
                                 newConversation =

@@ -91,6 +91,9 @@ class SettingsRepository(
     /** Coil checks each request, including cache hits. Avoid decoding themes and search history. */
     val imagesOnWifiOnly: Flow<Boolean> = preferenceData.map(::readImagesOnWifiOnly)
 
+    /** 备注管理 list view: false = filter chips (default), true = collapsible friend-style groups. */
+    val userNotesGroupedView: Flow<Boolean> = preferenceData.map { it[KEY_USER_NOTES_GROUPED_VIEW] ?: false }
+
     val settings: Flow<UserSettings> = preferenceData
         .map { preferences ->
             UserSettings(
@@ -902,6 +905,8 @@ class SettingsRepository(
 
     private fun readImagesOnWifiOnly(preferences: Preferences): Boolean = preferences[KEY_IMAGES_WIFI_ONLY] ?: false
 
+    suspend fun setUserNotesGroupedView(grouped: Boolean) = edit { it[KEY_USER_NOTES_GROUPED_VIEW] = grouped }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit(block)
     }
@@ -1078,6 +1083,7 @@ class SettingsRepository(
         private val KEY_UPDATE_DEV_CHANNEL = booleanPreferencesKey("update_dev_channel")
         private val KEY_UPDATE_RECORD_DEV_CHANNEL = booleanPreferencesKey("update_checked_dev_channel")
         private val KEY_UPDATE_SOURCE = stringPreferencesKey("update_source")
+        private val KEY_USER_NOTES_GROUPED_VIEW = booleanPreferencesKey("user_notes_grouped_view")
 
         private const val RECENT_SEARCH_SEPARATOR = '\u001F'
         const val DEFAULT_SEARCH_HISTORY_LIMIT = 100

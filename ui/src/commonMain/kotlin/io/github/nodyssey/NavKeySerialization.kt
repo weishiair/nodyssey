@@ -67,6 +67,7 @@ internal val NavKeySavedStateConfiguration =
                     subclass(PostDetailKey::class)
                     subclass(UserSpaceKey::class)
                     subclass(FollowKey::class)
+                    subclass(UserNotesKey::class)
                     subclass(BookmarksKey::class)
                     subclass(ReadHistoryKey::class)
                     subclass(AssetsKey::class)

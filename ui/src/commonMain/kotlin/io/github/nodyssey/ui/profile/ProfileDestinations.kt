@@ -26,6 +26,7 @@ data class ProfileDestinations(
     val history: () -> Unit = {},
     val following: () -> Unit = {},
     val followers: () -> Unit = {},
+    val userNotes: () -> Unit = {},
     // 社区
     val invite: () -> Unit = {},
     val award: () -> Unit = {},
