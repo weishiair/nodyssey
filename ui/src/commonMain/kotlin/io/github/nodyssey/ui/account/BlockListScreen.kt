@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.TitleBlockRule
 import io.github.nodyssey.data.account.BlockedUser
 import io.github.nodyssey.ui.common.TabPager
+import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.account_block_add_action
@@ -495,7 +496,20 @@ private fun BlockedRow(
         last = last,
         onClick = onOpen,
         leadingContent = { UserAvatar(url = user.avatarUrl, name = user.name, size = listAvatarSize()) },
-        headlineContent = { Text(user.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = user.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                UserNoteTag(user.uid, Modifier.weight(1f, fill = false))
+            }
+        },
         supportingContent = { Text(stringResource(Res.string.account_block_row_hint)) },
         trailingContent = {
             TextButton(onClick = onUnblock) { Text(stringResource(Res.string.account_block_unblock)) }

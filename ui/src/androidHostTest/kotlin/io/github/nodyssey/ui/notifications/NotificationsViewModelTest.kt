@@ -816,18 +816,77 @@ class NotificationsViewModelTest {
             assertEquals(1, viewModel.uiState.value.conversations.single { it.uid == 10L }.unreadCount)
         }
 
+    @Test
+    fun `changing or clearing new conversation query clears stale error and drops in-flight search`() =
+        runTest(dispatcher) {
+            val bobGate = CompletableDeferred<List<UserSearchResult>>()
+            val search =
+                object : SearchRepository {
+                    override suspend fun searchUsers(query: String): List<UserSearchResult> =
+                        when (query) {
+                            "fail" -> throw SiteException(SiteError.Network)
+                            "bob" -> bobGate.await()
+                            else -> emptyList()
+                        }
+
+                    override suspend fun resolveMemberUid(name: String): Long? = null
+                }
+            val viewModel = viewModel(FakeApi("""{}"""), search = search)
+            advanceUntilIdle()
+
+            viewModel.showNewConversation()
+            viewModel.updateNewConversationQuery("fail")
+            viewModel.searchRecipients()
+            advanceUntilIdle()
+            assertEquals(SiteError.Network, viewModel.uiState.value.newConversation.error)
+
+            // Clearing the input clears the remote error instead of leaving it stuck over local contacts.
+            viewModel.updateNewConversationQuery("")
+            assertEquals(null, viewModel.uiState.value.newConversation.error)
+            assertEquals(emptyList<UserSearchResult>(), viewModel.uiState.value.newConversation.results)
+
+            // An in-flight search whose query is later cleared must not overwrite the empty state.
+            viewModel.updateNewConversationQuery("bob")
+            viewModel.searchRecipients()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.newConversation.isSearching)
+
+            viewModel.updateNewConversationQuery("")
+            assertFalse(viewModel.uiState.value.newConversation.isSearching)
+
+            bobGate.complete(
+                listOf(
+                    UserSearchResult(
+                        uid = 20L,
+                        name = "bob",
+                        avatarUrl = null,
+                        level = null,
+                        bio = null,
+                        joinedText = null,
+                        topicCount = null,
+                        commentCount = null,
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(emptyList<UserSearchResult>(), viewModel.uiState.value.newConversation.results)
+            assertEquals(null, viewModel.uiState.value.newConversation.error)
+            assertFalse(viewModel.uiState.value.newConversation.isSearching)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
         clock: AppClock = AppClock { 1_785_000_000_000L },
         messages: MessageRepository = NoMessages,
+        search: SearchRepository = NoSearch,
     ): NotificationsViewModel {
         val notifications = NotificationRepository(api)
         api.mentionUnread = unread
         return NotificationsViewModel(
             repository = notifications,
             messages = messages,
-            search = NoSearch,
+            search = search,
             session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
             clock = clock,
         )

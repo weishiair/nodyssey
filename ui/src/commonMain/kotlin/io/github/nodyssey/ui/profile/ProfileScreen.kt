@@ -148,6 +148,7 @@ import io.github.nodyssey.ui.resources.profile_tile_providers
 import io.github.nodyssey.ui.resources.profile_tile_ruling
 import io.github.nodyssey.ui.resources.profile_tile_theme
 import io.github.nodyssey.ui.resources.profile_tile_topics
+import io.github.nodyssey.ui.resources.profile_tile_user_notes
 import io.github.nodyssey.ui.resources.profile_tile_vps_calculator
 import io.github.nodyssey.ui.resources.profile_tools
 import io.github.nodyssey.ui.resources.settings_title
@@ -798,6 +799,7 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
                 ProfileTile(Res.string.profile_tile_history, PlazaIcons.History, destinations.history),
                 ProfileTile(Res.string.profile_tile_following, Icons.Default.Person, destinations.following),
                 ProfileTile(Res.string.profile_tile_followers, PlazaIcons.Group, destinations.followers),
+                ProfileTile(Res.string.profile_tile_user_notes, PlazaIcons.Label, destinations.userNotes),
             ),
         ),
         ProfileSection(

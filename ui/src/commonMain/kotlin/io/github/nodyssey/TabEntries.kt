@@ -212,6 +212,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 history = { backStack.add(ReadHistoryKey) },
                 following = { backStack.add(FollowKey()) },
                 followers = { backStack.add(FollowKey(showFollowers = true)) },
+                userNotes = { backStack.add(UserNotesKey) },
                 credit = { backStack.add(CreditKey) },
                 stardust = { backStack.add(StardustKey) },
                 invite = { backStack.add(InviteKey) },

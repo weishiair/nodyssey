@@ -161,6 +161,7 @@ private val EVERY_KEY: List<NavKey> =
         AccountBlockListKey(titles = true),
         AccountPreferencesKey,
         FollowKey(showFollowers = true),
+        UserNotesKey,
         BookmarksKey,
         ReadHistoryKey,
         CreditKey,
