@@ -1840,6 +1840,9 @@ class ReadingIndex internal constructor(
     internal val threadLoadedPageCount: Int = (state.lastLoadedPage - state.firstLoadedPage + 1).coerceAtLeast(1),
     internal val threadTotalPages: Int = state.totalPages,
 ) {
+    internal val openingSegments: List<OpeningPostSegment> = state.openingPostSegments()
+    internal val headerItemCount: Int = openingSegments.size + 1
+
     private val mergedExtraFloors: Map<Int, PeekedFloor> =
         when {
             extraConversationFloors.isEmpty() -> state.peekedFloors
