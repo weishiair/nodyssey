@@ -170,6 +170,10 @@
     <string name="post_select_title_hint">長按選詞，拖動調整範圍</string>
     <string name="post_copy_title_all">複製全部</string>
     <string name="post_copy_body">複製正文</string>
+    <string name="post_select_full_body">選取全文</string>
+    <string name="post_copy_full_body">複製全文</string>
+    <string name="post_select_body">選取正文</string>
+    <string name="post_select_and_copy_body">選取並複製正文</string>
     <string name="post_share_image">分享為圖片</string>
     <string name="post_share_image_generating">正在產生圖片…</string>
     <string name="post_share_image_failed">圖片產生失敗</string>

@@ -180,6 +180,41 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
     }
 
     @Test
+    fun `segmented long opening post offers full-body selection dialog covering all segments`() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("previous", "previous clipboard value"))
+        val inlines = buildList {
+            for (i in 1..120) {
+                add(InlineNode.Text("segment-line-$i"))
+                if (i < 120) add(InlineNode.LineBreak)
+            }
+        }
+        val longBody = content("ignored").copy(nodes = listOf(RichNode.Paragraph(inlines)))
+        val expectedFullBody = longBody.nodes.copyableText()
+        setScreen(PostDetailUiState(title = "long thread title", body = longBody))
+
+        composeRule.onNodeWithText("long thread title").performTouchInput { longClick(center) }
+        composeRule.onNodeWithText("选择并复制正文").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("选择正文").assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFullBody).assertIsDisplayed()
+        composeRule.onNodeWithText("复制全部").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(expectedFullBody, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun `short unsegmented opening post does not add redundant full-body selection action`() {
+        setScreen(PostDetailUiState(title = "short thread title", body = content("short body")))
+
+        composeRule.onNodeWithContentDescription("楼层操作").performClick()
+        composeRule.onNodeWithText("选择并复制标题").assertIsDisplayed()
+        composeRule.onAllNodesWithText("选择并复制正文").assertCountEquals(0)
+    }
+
+    @Test
     fun `jumping to a loaded floor scrolls locally without requesting its server page`() {
         val requested = mutableListOf<String>()
         var position: Pair<Int, String?>? = null

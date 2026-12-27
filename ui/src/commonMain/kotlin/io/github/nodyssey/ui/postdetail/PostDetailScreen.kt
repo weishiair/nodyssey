@@ -204,6 +204,7 @@ import io.github.nodyssey.ui.resources.post_comment_blocked_show
 import io.github.nodyssey.ui.resources.post_comments_empty
 import io.github.nodyssey.ui.resources.post_comments_header
 import io.github.nodyssey.ui.resources.post_copy_body
+import io.github.nodyssey.ui.resources.post_copy_full_body
 import io.github.nodyssey.ui.resources.post_copy_title
 import io.github.nodyssey.ui.resources.post_edit_action
 import io.github.nodyssey.ui.resources.post_edited
@@ -238,6 +239,8 @@ import io.github.nodyssey.ui.resources.post_reaction_spent
 import io.github.nodyssey.ui.resources.post_reading_end
 import io.github.nodyssey.ui.resources.post_reply_action
 import io.github.nodyssey.ui.resources.post_reply_to
+import io.github.nodyssey.ui.resources.post_select_and_copy_body
+import io.github.nodyssey.ui.resources.post_select_full_body
 import io.github.nodyssey.ui.resources.post_share_image
 import io.github.nodyssey.ui.resources.post_share_image_failed
 import io.github.nodyssey.ui.resources.post_share_image_generating
@@ -296,6 +299,7 @@ import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
+import io.github.plaza.designsys.richtext.FullTextSelectionActions
 import io.github.plaza.designsys.richtext.LocalDeferBlockImages
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.RichTextAppearance
@@ -566,7 +570,9 @@ fun PostDetailScreen(
     /** The floor whose 1c panel is open — from its ⋯, or a long press on its card. */
     var floorActions by remember { mutableStateOf<FloorActions?>(null) }
     var titleToCopy by rememberSaveable(state.postId) { mutableStateOf<String?>(null) }
+    var showFullBodySelection by rememberSaveable(state.postId) { mutableStateOf(false) }
     val copy = rememberClipboardCopy()
+    val bodyCopied = stringResource(Res.string.post_body_copied)
     val snackbarHostState = remember { SnackbarHostState() }
 
     /** The floor 分享为图片 is drawing, from the panel's tap until the share sheet has it. */
@@ -1208,6 +1214,11 @@ fun PostDetailScreen(
                                         onOpenConversation = onOpenConversation,
                                         onReact = reactTo,
                                         onOpenFloorActions = { floorActions = it },
+                                        onSelectFullBody = { showFullBodySelection = true },
+                                        onCopyFullBody = {
+                                            val text = state.body?.nodes?.copyableText().orEmpty()
+                                            if (text.isNotBlank()) copy("post", text, bodyCopied)
+                                        },
                                         onReplyToFloor = onReply,
                                         onQuoteFloor = onQuote,
                                         onEditFloor = { target ->
@@ -1295,6 +1306,21 @@ fun PostDetailScreen(
                 titleToCopy = null
             },
         )
+    }
+    if (showFullBodySelection) {
+        val fullBodyText = remember(state.body) { state.body?.nodes?.copyableText()?.takeIf { it.isNotBlank() } }
+        if (fullBodyText != null) {
+            PostBodySelectionDialog(
+                bodyText = fullBodyText,
+                onDismiss = { showFullBodySelection = false },
+                onCopyAll = {
+                    copy("post", fullBodyText, bodyCopied)
+                    showFullBodySelection = false
+                },
+            )
+        } else {
+            showFullBodySelection = false
+        }
     }
     // The 投喂 tile says whether today's feed is free, which only the site knows. Asked for as the
     // panel opens — the same once-per-thread request the confirmation makes — and only for an
@@ -1900,6 +1926,10 @@ private fun ThreadList(
     onReact: (PostContent, ReactionAction) -> Unit,
     /** Opens a floor's 1c panel — the marks and actions its own row has no room for. */
     onOpenFloorActions: (FloorActions) -> Unit,
+    /** Opens the full-body selection dialog for segmented long opening posts. */
+    onSelectFullBody: () -> Unit,
+    /** Copies the full opening post text from a segmented slice's selection toolbar. */
+    onCopyFullBody: () -> Unit,
     onReplyToFloor: (FloorReference?) -> Unit,
     onQuoteFloor: (FloorReference) -> Unit,
     onEditFloor: (PostEditTarget) -> Unit,
@@ -1917,6 +1947,30 @@ private fun ThreadList(
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val openingReference = remember(state.body) { state.body?.takeUnless { it.isMine }?.toFloorReference() }
+    val openingHasCopyableText = remember(state.body) { state.body?.nodes?.hasCopyableText() == true }
+    val selectFullBodyLabel = stringResource(Res.string.post_select_full_body)
+    val copyFullBodyLabel = stringResource(Res.string.post_copy_full_body)
+    // Only segmented opening posts lose cross-slice selection; short single-item posts keep the
+    // platform's native Select all untouched.
+    val openingFullSelection = remember(
+        readingIndex.openingSegments.size,
+        openingHasCopyableText,
+        selectFullBodyLabel,
+        copyFullBodyLabel,
+        onSelectFullBody,
+        onCopyFullBody,
+    ) {
+        if (readingIndex.openingSegments.size > 1 && openingHasCopyableText) {
+            FullTextSelectionActions(
+                selectFullLabel = selectFullBodyLabel,
+                copyFullLabel = copyFullBodyLabel,
+                onSelectFull = onSelectFullBody,
+                onCopyFull = onCopyFullBody,
+            )
+        } else {
+            null
+        }
+    }
     LazyColumn(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
@@ -1972,13 +2026,21 @@ private fun ThreadList(
             val onMore = body?.let {
                 {
                     onOpenFloorActions(
-                        FloorActions(it, onReply = onReply, onQuote = null, onEdit = onEdit, postTitle = state.title),
+                        FloorActions(
+                            it,
+                            onReply = onReply,
+                            onQuote = null,
+                            onEdit = onEdit,
+                            postTitle = state.title,
+                            onSelectBody = onSelectFullBody.takeIf { openingFullSelection != null },
+                        ),
                     )
                 }
             }
             if (original) {
                 OriginalOpeningPost(
                     segment = segment,
+                    fullTextSelection = openingFullSelection,
                     title = state.title,
                     isAwarded = state.isAwarded,
                     onOpenOriginalPost = onOpenOriginalPost,
@@ -2010,6 +2072,7 @@ private fun ThreadList(
             } else {
                 ThreadOpeningPost(
                     segment = segment,
+                    fullTextSelection = openingFullSelection,
                     title = state.title,
                     isAwarded = state.isAwarded,
                     onOpenOriginalPost = onOpenOriginalPost,
@@ -2511,6 +2574,7 @@ private fun ThreadAuthorRow(
 @Composable
 private fun ThreadOpeningPost(
     segment: OpeningPostSegment,
+    fullTextSelection: FullTextSelectionActions? = null,
     title: String,
     isAwarded: Boolean,
     onOpenOriginalPost: (() -> Unit)?,
@@ -2669,6 +2733,7 @@ private fun ThreadOpeningPost(
                             textStyle = replyBodyStyle(),
                             voteContent = voteContent,
                             stardustContent = stardustContent,
+                            fullTextSelection = fullTextSelection,
                         )
                     }
                 }
@@ -2709,6 +2774,7 @@ private fun ThreadOpeningPost(
 @Composable
 private fun OriginalOpeningPost(
     segment: OpeningPostSegment,
+    fullTextSelection: FullTextSelectionActions? = null,
     title: String,
     isAwarded: Boolean,
     onOpenOriginalPost: (() -> Unit)?,
@@ -2834,6 +2900,7 @@ private fun OriginalOpeningPost(
                         textStyle = MaterialTheme.typography.bodyMedium,
                         voteContent = voteContent,
                         stardustContent = stardustContent,
+                        fullTextSelection = fullTextSelection,
                     )
                 }
             }
@@ -4109,6 +4176,8 @@ private class FloorActions(
     val onEdit: (() -> Unit)?,
     /** Only the opening post offers the thread title for copying. */
     val postTitle: String? = null,
+    /** Only segmented long opening posts offer a full-body free-selection dialog. */
+    val onSelectBody: (() -> Unit)? = null,
     val onViewConversation: (() -> Unit)? = null,
 )
 
@@ -4200,6 +4269,11 @@ private fun FloorActionSheet(
                             Triple(PlazaIcons.Title, stringResource(Res.string.post_copy_title)) {
                                 onSelectTitle(title)
                             },
+                        )
+                    }
+                    actions.onSelectBody?.let { selectBody ->
+                        add(
+                            Triple(PlazaIcons.Title, stringResource(Res.string.post_select_and_copy_body), selectBody),
                         )
                     }
                     // The whole floor, code and lists and tables included — see [copyableText]. A floor

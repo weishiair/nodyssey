@@ -176,6 +176,10 @@
     <string name="post_select_title_hint">Touch and hold to select words, then drag to adjust</string>
     <string name="post_copy_title_all">Copy all</string>
     <string name="post_copy_body">Copy text</string>
+    <string name="post_select_full_body">Select full text</string>
+    <string name="post_copy_full_body">Copy full text</string>
+    <string name="post_select_body">Select post text</string>
+    <string name="post_select_and_copy_body">Select and copy text</string>
     <string name="post_share_image">Share as image</string>
     <string name="post_share_image_generating">Creating image…</string>
     <string name="post_share_image_failed">Couldn’t create the image</string>
