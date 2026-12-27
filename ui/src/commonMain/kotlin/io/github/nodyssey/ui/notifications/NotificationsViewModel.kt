@@ -49,6 +49,7 @@ class NotificationsViewModel(
     private val _uiState =
         MutableStateFlow(NotificationsUiState(isSignedIn = session.state.value.isSignedIn))
     val uiState: StateFlow<NotificationsUiState> = _uiState.asStateFlow()
+    private var homeRefreshJob: Job? = null
     private var loadJob: Job? = null
     private var loadJobStartReadVersion = 0L
     private var loadJobStartInteractionVersion = 0L
@@ -83,6 +84,7 @@ class NotificationsViewModel(
                 // across same-account cookie updates such as `cf_clearance`.
                 repository.reconcileSession(value.isSignedIn, value.accountFingerprint)
                 if (!value.isSignedIn || switchedAccount) {
+                    homeRefreshJob?.cancel()
                     loadJob?.cancel()
                     loadJobStartReadVersion = 0L
                     loadJobStartInteractionVersion = 0L
@@ -159,6 +161,26 @@ class NotificationsViewModel(
         refresh()
     }
 
+    /** A manual feed refresh checks the badge even inside the tab-return throttle. */
+    fun refreshFromHome() {
+        val account = session.state.value
+        if (!account.isSignedIn || homeRefreshJob?.isActive == true || loadJob?.isActive == true) return
+        val startInteractionVersion = interactionMutationVersion
+        val startReadVersion = repository.conversationReads.value.version
+        homeRefreshJob =
+            viewModelScope.launch {
+                val previous = repository.counts.value
+                val counts = runCatchingExceptCancellation { repository.refreshCounts() }.getOrNull() ?: return@launch
+                val current = session.state.value
+                if (!current.isSignedIn || current.accountFingerprint != account.accountFingerprint) return@launch
+                // A read during the request can make refreshCounts return the optimistic local count.
+                if (interactionMutationVersion != startInteractionVersion) return@launch
+                if (repository.conversationReads.value.version != startReadVersion) return@launch
+                // Another device can read one row just as a new one arrives, leaving the total unchanged.
+                if (counts != previous || counts.all > 0) loadNotifications(refreshCounts = false)
+            }
+    }
+
     /**
      * Loads the counts and both groups.
      *
@@ -171,8 +193,13 @@ class NotificationsViewModel(
      * must not replace the other group's rows with an error screen about a list that loaded fine.
      */
     fun refresh() {
-        if (!session.state.value.isSignedIn) return
+        homeRefreshJob?.cancel()
+        loadNotifications(refreshCounts = true)
+    }
+
+    private fun loadNotifications(refreshCounts: Boolean) {
         val account = session.state.value
+        if (!account.isSignedIn) return
         loadJobStartReadVersion = repository.conversationReads.value.version
         loadJobStartInteractionVersion = interactionMutationVersion
         loadJob?.cancel()
@@ -191,13 +218,12 @@ class NotificationsViewModel(
                 loadJobStartInteractionVersion = startInteractionVersion
                 val itemsRequestId = ++nextItemsRequestId
                 val conversationsRequestId = ++nextConversationsRequestId
+                val interactions = async { runCatchingExceptCancellation { repository.interactions() } }
+                val conversations = async { runCatchingExceptCancellation { messages.conversations() } }
                 // The counts land on screen through the repository's own flow, which is also what
                 // the merged load corrects a moment later — copying the returned value into the
                 // state here would race that correction and sometimes win.
-                val counts = async { runCatchingExceptCancellation { repository.refreshCounts() } }
-                val interactions = async { runCatchingExceptCancellation { repository.interactions() } }
-                val conversations = async { runCatchingExceptCancellation { messages.conversations() } }
-                counts.await()
+                if (refreshCounts) runCatchingExceptCancellation { repository.refreshCounts() }
                 val loadedItems = interactions.await()
                 val loadedConversations = conversations.await()
                 if (!session.state.value.isSignedIn || session.state.value.accountFingerprint != account.accountFingerprint) return@launch
@@ -278,6 +304,7 @@ class NotificationsViewModel(
         if (!state.hasUnread || !viewModelScope.isActive) return
         val account = session.state.value
         if (!account.isSignedIn) return
+        homeRefreshJob?.cancel()
         loadJob?.cancel()
         // Only the groups the button belongs to. Zeroing the whole `NotificationCounts` used to wipe
         // every badge, so 全部已读 on 通知 also claimed the unread 私信 had been read.

@@ -240,6 +240,7 @@ fun PostListRoute(
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onManualRefresh: () -> Unit,
     /** Opens a readable page in the in-app browser — distinct from [onVerify]'s challenge run. */
     onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -272,6 +273,7 @@ fun PostListRoute(
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
+        onManualRefresh = onManualRefresh,
     )
 }
 
@@ -329,6 +331,7 @@ fun PostListScreen(
      * lets two taps in a row read as two requests without the host having to clear a flag afterwards.
      */
     reselectRequests: Int = 0,
+    onManualRefresh: () -> Unit = {},
 ) {
     /*
      * 左右滑动切换板块.
@@ -513,6 +516,10 @@ fun PostListScreen(
     }
 
     var holidayReplayKey by remember { mutableIntStateOf(0) }
+    val onRefreshTriggered: () -> Unit = {
+        holidayReplayKey += 1
+        onManualRefresh()
+    }
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -522,7 +529,7 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
-            holidayReplayKey += 1
+            onRefreshTriggered()
             markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
@@ -577,7 +584,7 @@ fun PostListScreen(
     val pressHaptics = rememberPlatformHaptics()
     val refreshFeed: () -> Unit = {
         pressHaptics.refreshTriggered()
-        holidayReplayKey += 1
+        onRefreshTriggered()
         val resetToFirstPage = state.startPage > FIRST_PAGE
         manualRefreshPending = true
         awaitingFirstPageReset = resetToFirstPage
@@ -639,6 +646,7 @@ fun PostListScreen(
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
                 onRetry = {
+                    onManualRefresh()
                     markRefreshScrollToTop(state.categorySlug)
                     posts.refresh()
                 },
@@ -951,7 +959,8 @@ fun PostListScreen(
                     onRecoverInBrowser = onRecoverInBrowser,
                     onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
-                    onRefreshTriggered = { holidayReplayKey += 1 },
+                    onRefreshTriggered = onRefreshTriggered,
+                    onManualRefresh = onManualRefresh,
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
                     bottomInset = bottomInset,
@@ -1062,6 +1071,7 @@ private fun BoardFeed(
     onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
     onRefreshTriggered: () -> Unit,
+    onManualRefresh: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
@@ -1093,7 +1103,10 @@ private fun BoardFeed(
             val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
-                onRetry = refreshPosts,
+                onRetry = {
+                    onManualRefresh()
+                    refreshPosts()
+                },
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //

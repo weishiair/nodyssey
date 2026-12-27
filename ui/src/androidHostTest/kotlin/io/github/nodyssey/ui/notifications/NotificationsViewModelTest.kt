@@ -171,6 +171,150 @@ class NotificationsViewModelTest {
             assertEquals(5, viewModel.uiState.value.counts.mentions)
         }
 
+    @Test
+    fun `home refresh updates both the badge and rows inside the return throttle`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            advanceUntilIdle()
+
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.all)
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+        }
+
+    @Test
+    fun `home refresh picks up a newer message even when the unread total stays at one`() =
+        runTest(dispatcher) {
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(FakeApi(counts = """{"message":1}"""), unread = false, messages = messages)
+            advanceUntilIdle()
+
+            messages.latestMessageId = 101L
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+        }
+
+    @Test
+    fun `home refresh with no unread items leaves the list due for its normal refresh`() =
+        runTest(dispatcher) {
+            var now = 1_785_000_000_000L
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false, clock = { now })
+            advanceUntilIdle()
+
+            now += 30_000L
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+            api.counts = """{"message":1}"""
+            viewModel.refreshIfStale()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `home refresh does not restart either an initial load or a pending home list load`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val initialList = CompletableDeferred<Unit>()
+            api.interactionsGate = initialList
+            val viewModel = viewModel(api)
+            runCurrent()
+            viewModel.refreshFromHome()
+            runCurrent()
+            initialList.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, api.countRequests)
+            assertEquals(1, api.replyRequests)
+
+            val homeList = CompletableDeferred<Unit>()
+            api.interactionsGate = homeList
+            viewModel.refreshFromHome()
+            runCurrent()
+            viewModel.refreshFromHome()
+            runCurrent()
+            homeList.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, api.countRequests)
+            assertEquals(2, api.replyRequests)
+        }
+
+    @Test
+    fun `home refresh cannot reload stale rows while marking all messages read`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, unread = false, messages = messages)
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            val priorLoads = api.replyRequests
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            val write = CompletableDeferred<Unit>()
+            messages.markAllGate = write
+            viewModel.markAllRead()
+            runCurrent()
+            counts.complete(Unit)
+            runCurrent()
+            assertEquals(priorLoads, api.replyRequests)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            api.counts = "{}"
+            write.complete(Unit)
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `home refresh cannot restore an interaction opened while counts were pending`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val viewModel = viewModel(api)
+            advanceUntilIdle()
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            viewModel.markOpened("42")
+            runCurrent()
+            api.counts = "{}"
+            counts.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(1, api.replyRequests)
+        }
+
+    @Test
+    fun `home refresh does not reload after a conversation is opened`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, unread = false, messages = messages)
+            advanceUntilIdle()
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            viewModel.markConversationOpened(7L)
+            counts.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(1, api.replyRequests)
+        }
+
     /** One endpoint behind a wall must not put an error screen over the group that loaded fine. */
     @Test
     fun `a failure in one group leaves the other alone`() =
@@ -964,6 +1108,8 @@ private class FakeApi(
     /** Empty by default: most cases here are about one group, and an empty list is a valid answer. */
     private val replies: String = """{"replyList":[]}""",
 ) : JsonApi {
+    var countRequests = 0
+    var replyRequests = 0
     var mentionUnread = true
     var countsGate: CompletableDeferred<Unit>? = null
     var countsError: Throwable? = null
@@ -974,12 +1120,14 @@ private class FakeApi(
     override suspend fun getJson(path: String, referer: String): String =
         when {
             path.startsWith("/api/notification/unread-count") -> {
+                countRequests++
                 countsGate?.await()
                 countsError?.let { throw it }
                 counts
             }
 
             path.startsWith("/api/notification/reply-to-me") -> {
+                replyRequests++
                 interactionsGate?.await()
                 replies
             }
