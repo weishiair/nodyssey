@@ -787,9 +787,9 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
     @Test
     fun `joining page one with a heavily segmented opening post after scrolling past the header keeps the reply anchored`() {
         val longBodyInlines = buildList {
-            for (i in 1..1500) {
+            for (i in 1..4000) {
                 add(InlineNode.Text("opening-line-$i"))
-                if (i < 1500) add(InlineNode.LineBreak)
+                if (i < 4000) add(InlineNode.LineBreak)
             }
         }
         val longBody = content("the opening post").copy(nodes = listOf(RichNode.Paragraph(longBodyInlines)))

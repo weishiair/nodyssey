@@ -1947,20 +1947,22 @@ private fun ThreadList(
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val openingReference = remember(state.body) { state.body?.takeUnless { it.isMine }?.toFloorReference() }
-    val openingHasCopyableText = remember(state.body) { state.body?.nodes?.hasCopyableText() == true }
+    val isSegmentedOpening = readingIndex.openingSegments.size > 1
+    val openingHasCopyableText = remember(isSegmentedOpening, state.body) {
+        isSegmentedOpening && state.body?.nodes?.hasCopyableText() == true
+    }
     val selectFullBodyLabel = stringResource(Res.string.post_select_full_body)
     val copyFullBodyLabel = stringResource(Res.string.post_copy_full_body)
     // Only segmented opening posts lose cross-slice selection; short single-item posts keep the
     // platform's native Select all untouched.
     val openingFullSelection = remember(
-        readingIndex.openingSegments.size,
         openingHasCopyableText,
         selectFullBodyLabel,
         copyFullBodyLabel,
         onSelectFullBody,
         onCopyFullBody,
     ) {
-        if (readingIndex.openingSegments.size > 1 && openingHasCopyableText) {
+        if (openingHasCopyableText) {
             FullTextSelectionActions(
                 selectFullLabel = selectFullBodyLabel,
                 copyFullLabel = copyFullBodyLabel,

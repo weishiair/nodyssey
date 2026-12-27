@@ -80,4 +80,17 @@ class FloorTextTest {
         assertTrue(nodes.hasCopyableText())
         assertEquals("晒单\n\nhttps://i.example/a.png", nodes.copyableText())
     }
+
+    @Test
+    fun `hasCopyableText checks nested blocks and treats image-only containers as empty`() {
+        assertFalse(listOf(RichNode.Quote(listOf(RichNode.BlockImage("https://i.example/a.png", null)))).hasCopyableText())
+        assertFalse(listOf(RichNode.ListBlock(ordered = false, items = listOf(listOf(paragraph(InlineNode.LineBreak))))).hasCopyableText())
+        assertTrue(listOf(RichNode.Fold(title = "展开详情", children = emptyList())).hasCopyableText())
+        assertTrue(
+            listOf(
+                RichNode.Table(cells = listOf(listOf(listOf(text(" ")), listOf(text("ok"))))),
+            ).hasCopyableText(),
+        )
+        assertTrue(listOf(paragraph(InlineNode.QuoteRef(name = "alice", floor = "#3", url = "/post-1-1#3"))).hasCopyableText())
+    }
 }
