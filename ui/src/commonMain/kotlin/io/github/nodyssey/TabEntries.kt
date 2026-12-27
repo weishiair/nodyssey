@@ -52,6 +52,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             PostListRoute(
                 viewModel = viewModel,
                 feedStates = homeFeedStates,
+                onManualRefresh = notificationsViewModel::refreshFromHome,
                 // The whole of what the row is already showing, not just the id: the thread
                 // draws these four before the network answers, and they are what the row's own
                 // title, avatar, name and board tag fly into.
