@@ -1,10 +1,13 @@
 package io.github.nodyssey.ui.postdetail
 
 import io.github.nodyssey.data.FakePostRemoteDataSource
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.InlineStyle
 import io.github.plaza.core.richtext.RichNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -168,5 +171,42 @@ class OpeningPostSegmentsTest {
 
         val revealed = stateWithBody(nodes, isBlocked = true, showBlockedContent = true)
         assertTrue(ReadingIndex(revealed).openingSegments.size >= 3)
+    }
+
+    @Test
+    fun `reading view cache reuses opening segments when only reply display state changes`() {
+        val longInlines = buildList {
+            for (i in 1..120) {
+                add(InlineNode.Text("line-$i"))
+                if (i < 120) add(InlineNode.LineBreak)
+            }
+        }
+        val initial = stateWithBody(listOf(RichNode.Paragraph(longInlines)))
+        val cache = ReadingViewCache()
+
+        val firstView = cache.viewOf(initial)
+        val firstSegments = requireNotNull(firstView.readingIndex).openingSegments
+        assertTrue(firstSegments.size >= 4)
+
+        // Switching nested reply mode, collapsing a tree branch or adding a peeked floor rebuilds
+        // ReadingIndex, yet must reuse the cached opening-post segments without re-splitting.
+        val treeView = cache.viewOf(initial.copy(nestedReplyMode = NestedReplyMode.TREE))
+        assertSame(firstSegments, requireNotNull(treeView.readingIndex).openingSegments)
+
+        val collapsedView = cache.viewOf(initial.copy(nestedReplyMode = NestedReplyMode.TREE, collapsedTreeFloors = setOf(1)))
+        assertSame(firstSegments, requireNotNull(collapsedView.readingIndex).openingSegments)
+
+        val peekedView = cache.viewOf(
+            initial.copy(
+                peekedFloors = mapOf(11 to PeekedFloor(initial.comments[1], page = 2)),
+            ),
+        )
+        assertSame(firstSegments, requireNotNull(peekedView.readingIndex).openingSegments)
+
+        // Changing a display condition that affects the opening post must recompute segments.
+        val authorOnlyView = cache.viewOf(initial.copy(onlyAuthor = true))
+        val authorSegments = requireNotNull(authorOnlyView.readingIndex).openingSegments
+        assertNotSame(firstSegments, authorSegments)
+        assertEquals(1, authorSegments.size)
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -311,6 +312,7 @@ import io.github.plaza.designsys.theme.asSignature
 import io.github.plaza.designsys.theme.backdropGlass
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardOutlineStroke
+import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.glassChromeSurface
 import io.github.plaza.designsys.theme.glassFloatingTopBarScrim
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
@@ -701,20 +703,38 @@ fun PostDetailScreen(
     }
 
     var prependAnchor by remember { mutableStateOf<PrependAnchor?>(null) }
+    fun capturePrependAnchor(): PrependAnchor? {
+        val current = latestState
+        val index = latestIndex
+        return listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index in index.headerItemCount until index.headerItemCount + index.visibleIndices.size }
+            ?.let { item -> PrependAnchor(current.firstLoadedPage, item.key, item.offset) }
+    }
     fun loadPrevious() {
         if (isScrollbarDragging) return
         if (!state.hasContent || state.firstLoadedPage <= 1) return
         if (state.isLoading || state.isAppending || state.isPrepending || state.isRefreshingTail) return
         if (prependAnchor != null) return
-        // Stable lazy-item keys preserve a visible reply automatically. When a header is first,
-        // LazyColumn would preserve that header instead, leaving the new replies below the reader.
-        // Anchor the first visible reply with requestScrollToItem for that case only.
-        if (listState.firstVisibleItemIndex < readingIndex.headerItemCount) {
-            listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index in readingIndex.headerItemCount until readingIndex.headerItemCount + readingIndex.visibleIndices.size }
-                ?.let { item -> prependAnchor = PrependAnchor(state.firstLoadedPage, item.key, item.offset) }
-        }
+        // Always anchor the first visible reply before prepending a preceding page. LazyColumn's
+        // built-in stable-key search only scans a small window around the previous index, so when
+        // page 1 brings in a heavily segmented opening post (dozens or hundreds of header items),
+        // relying on implicit key lookup can lose the anchor and jump the viewport into the body.
+        prependAnchor = capturePrependAnchor()
         onLoadPrevious()
+    }
+    // Keep the anchor fresh while the user finishes their swipe or fling during a network prepend,
+    // so landing the preceding page never yanks the viewport back to where the gesture began.
+    // Skip updates while the header itself is still on screen: enabling `isPrepending` expands
+    // CommentsHeader with a loading indicator and temporarily shifts replies downward.
+    LaunchedEffect(state.isPrepending, state.firstLoadedPage) {
+        if (!state.isPrepending) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.firstVisibleItemIndex < latestIndex.headerItemCount) null else capturePrependAnchor()
+        }.collect { fresh ->
+            if (fresh != null && prependAnchor?.page == fresh.page) {
+                prependAnchor = fresh
+            }
+        }
     }
     val shouldLoadPrevious by remember {
         derivedStateOf {
@@ -2840,35 +2860,27 @@ private fun OriginalOpeningPost(
         )
     }
 
-    if (segment.isFirst && segment.isLast) {
-        LayerCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onPlaced { opening.coordinates = it }
-                .floorLongPressSemantics(longPress),
-            containerColor = containerColor,
-            contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
-            verticalArrangement = spacing,
-            content = cardContent,
-        )
-    } else {
-        val horizontalPadding = if (compact) Spacing.md else 14.dp
-        val topPadding = if (segment.isFirst) (if (compact) 10.dp else 14.dp) else segment.topGapDp.dp
-        val bottomPadding = if (segment.isLast) (if (compact) 6.dp else Spacing.sm) else 0.dp
-        val shape = openingCardShape(segment, LayerCardRadius)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(containerColor, shape)
-                .openingCardOutline(segment, LayerCardRadius, layers.cardOutlineStroke)
-                .then(if (segment.isFirst) Modifier.onPlaced { opening.coordinates = it } else Modifier)
-                .floorLongPressSemantics(longPress)
-                .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
-            verticalArrangement = spacing,
-            content = cardContent,
-        )
-    }
+    // Keep one consistent root container for the opening segment whether it is still a loading
+    // placeholder (1 segment) or expands into multiple segments once a long body arrives; swapping
+    // LayerCard for a different subtree would dispose and re-fly the shared title and avatar.
+    val singleSegment = segment.isFirst && segment.isLast
+    val horizontalPadding = if (compact) Spacing.md else 14.dp
+    val topPadding = if (segment.isFirst) (if (compact) 10.dp else 14.dp) else segment.topGapDp.dp
+    val bottomPadding = if (segment.isLast) (if (compact) 6.dp else Spacing.sm) else 0.dp
+    val shape = openingCardShape(segment, LayerCardRadius)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .cardShadow(shape, enabled = singleSegment && layers.shadows)
+            .clip(shape)
+            .background(containerColor, shape)
+            .openingCardOutline(segment, LayerCardRadius, layers.cardOutlineStroke)
+            .then(if (segment.isFirst) Modifier.onPlaced { opening.coordinates = it } else Modifier)
+            .floorLongPressSemantics(longPress)
+            .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
+        verticalArrangement = spacing,
+        content = cardContent,
+    )
 }
 
 private fun openingCardShape(
@@ -2882,13 +2894,16 @@ private fun openingCardShape(
         else -> RectangleShape
     }
 
-/** Draws continuous left/right/cap borders across a segmented opening card without interior seams. */
+/** Draws a full perimeter border for single-segment cards, or continuous side/cap borders across splits. */
 private fun Modifier.openingCardOutline(
     segment: OpeningPostSegment,
     radius: Dp,
     stroke: BorderStroke?,
 ): Modifier {
     if (stroke == null) return this
+    if (segment.isFirst && segment.isLast) {
+        return border(stroke, RoundedCornerShape(radius))
+    }
     return drawWithContent {
         drawContent()
         val strokePx = stroke.width.toPx()
@@ -2966,10 +2981,6 @@ internal fun originalReplyBodyStyle(): TextStyle =
  * reply's name and body start 18dp in — closer to the page than the 1.3.4 layouts' 24dp.
  */
 internal val OriginalFloorInset = 10.dp
-
-private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
-
-private val CompactOriginalOpeningPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = 10.dp, bottom = 6.dp)
 
 private val OriginalOpeningGap = 8.dp
 

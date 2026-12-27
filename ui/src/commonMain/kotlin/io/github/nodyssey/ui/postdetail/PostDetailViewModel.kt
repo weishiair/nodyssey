@@ -1839,8 +1839,8 @@ class ReadingIndex internal constructor(
     extraConversationFloors: Map<Int, PeekedFloor> = emptyMap(),
     internal val threadLoadedPageCount: Int = (state.lastLoadedPage - state.firstLoadedPage + 1).coerceAtLeast(1),
     internal val threadTotalPages: Int = state.totalPages,
+    internal val openingSegments: List<OpeningPostSegment> = state.openingPostSegments(),
 ) {
-    internal val openingSegments: List<OpeningPostSegment> = state.openingPostSegments()
     internal val headerItemCount: Int = openingSegments.size + 1
 
     private val mergedExtraFloors: Map<Int, PeekedFloor> =
@@ -1968,12 +1968,24 @@ internal fun PostDetailUiState.readingView(): PostDetailUiState {
 internal class ReadingViewCache {
     private var inputs: ReadingViewInputs? = null
     private var view: PostDetailUiState? = null
+    private var openingSegmentInputs: OpeningSegmentsInputs? = null
+    private var openingSegments: List<OpeningPostSegment>? = null
 
     fun viewOf(source: PostDetailUiState): PostDetailUiState {
         val key = ReadingViewInputs(source)
         val cached = view
         if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
         val ordered = source.readingView()
+        val segmentKey = OpeningSegmentsInputs(ordered)
+        val segments =
+            if (segmentKey == openingSegmentInputs) {
+                requireNotNull(openingSegments)
+            } else {
+                ordered.openingPostSegments().also {
+                    openingSegmentInputs = segmentKey
+                    openingSegments = it
+                }
+            }
         val extraConversationFloors =
             if (source.onlyAuthor) source.loadedConversationFloors() else emptyMap()
         val index =
@@ -1982,12 +1994,27 @@ internal class ReadingViewCache {
                 extraConversationFloors = extraConversationFloors,
                 threadLoadedPageCount = source.coveredConversationPageCount(),
                 threadTotalPages = maxOf(source.totalPages, source.scannedConversationPages.maxOrNull() ?: 1),
+                openingSegments = segments,
             )
         return ordered.copy(readingIndex = index).also {
             inputs = key
             view = it
         }
     }
+}
+
+private data class OpeningSegmentsInputs(
+    val body: PostContent?,
+    val firstLoadedPage: Int,
+    val onlyAuthor: Boolean,
+    val showBlockedContent: Boolean,
+) {
+    constructor(state: PostDetailUiState) : this(
+        body = state.body,
+        firstLoadedPage = state.firstLoadedPage,
+        onlyAuthor = state.onlyAuthor,
+        showBlockedContent = state.showBlockedContent,
+    )
 }
 
 private fun PostDetailUiState.coveredConversationPageCount(): Int {

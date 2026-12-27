@@ -749,6 +749,64 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
     fun `joining page one does not move the reader onto the opening post`() =
         assertHeaderPrependKeepsReply(page = 2, firstFloor = 11)
 
+    @Test
+    fun `joining page one with a heavily segmented opening post after scrolling past the header keeps the reply anchored`() {
+        val longBodyInlines = buildList {
+            for (i in 1..1500) {
+                add(InlineNode.Text("opening-line-$i"))
+                if (i < 1500) add(InlineNode.LineBreak)
+            }
+        }
+        val longBody = content("the opening post").copy(nodes = listOf(RichNode.Paragraph(longBodyInlines)))
+        var state by mutableStateOf(
+            jumpedState(page = 2, floors = (11..20).toList()).copy(body = longBody),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-2",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onLoadPrevious = { state = state.copy(isPrepending = true) },
+                    onVerify = {},
+                )
+            }
+        }
+        // Scroll past the header so firstVisibleItemIndex >= headerItemCount, then scroll gently
+        // backward within the reply stream to trigger loadPrevious while the header stays off-screen.
+        composeRule.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeUp(startY = bottom * 0.75f, endY = bottom * 0.45f)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeDown(startY = bottom * 0.45f, endY = bottom * 0.52f)
+        }
+        composeRule.runOnIdle { assertEquals(true, state.isPrepending) }
+        val anchorFloor = if (composeRule.onAllNodesWithText("floor 12").fetchSemanticsNodes().isNotEmpty()) {
+            "floor 12"
+        } else {
+            "floor 13"
+        }
+        val before = composeRule.onNodeWithText(anchorFloor).fetchSemanticsNode().positionInRoot.y
+        composeRule.runOnIdle {
+            state = state.copy(
+                isPrepending = false,
+                firstLoadedPage = 1,
+                comments = (1..10).map { content("floor $it", floor = "#$it") } + state.comments,
+                commentPages = List(10) { 1 } + state.commentPages,
+            )
+        }
+        composeRule.waitForIdle()
+
+        val after = composeRule.onNodeWithText(anchorFloor).fetchSemanticsNode().positionInRoot.y
+        assertEquals("$anchorFloor jumped into the segmented opening post on page-1 prepend", before, after, 1f)
+        composeRule.onNodeWithText("opening-line-1").assertDoesNotExist()
+    }
+
     private fun assertHeaderPrependKeepsReply(page: Int, firstFloor: Int) {
         var state by mutableStateOf(jumpedState(page = page, floors = (firstFloor until firstFloor + 10).toList()))
         composeRule.setContent {
