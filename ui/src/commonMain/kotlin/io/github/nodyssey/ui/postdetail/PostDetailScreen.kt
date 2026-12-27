@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -101,6 +102,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -199,6 +204,7 @@ import io.github.nodyssey.ui.resources.post_comment_blocked_show
 import io.github.nodyssey.ui.resources.post_comments_empty
 import io.github.nodyssey.ui.resources.post_comments_header
 import io.github.nodyssey.ui.resources.post_copy_body
+import io.github.nodyssey.ui.resources.post_copy_full_body
 import io.github.nodyssey.ui.resources.post_copy_title
 import io.github.nodyssey.ui.resources.post_edit_action
 import io.github.nodyssey.ui.resources.post_edited
@@ -233,6 +239,8 @@ import io.github.nodyssey.ui.resources.post_reaction_spent
 import io.github.nodyssey.ui.resources.post_reading_end
 import io.github.nodyssey.ui.resources.post_reply_action
 import io.github.nodyssey.ui.resources.post_reply_to
+import io.github.nodyssey.ui.resources.post_select_and_copy_body
+import io.github.nodyssey.ui.resources.post_select_full_body
 import io.github.nodyssey.ui.resources.post_share_image
 import io.github.nodyssey.ui.resources.post_share_image_failed
 import io.github.nodyssey.ui.resources.post_share_image_generating
@@ -273,6 +281,7 @@ import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
+import io.github.plaza.designsys.component.LayerCardRadius
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
@@ -290,6 +299,7 @@ import io.github.plaza.designsys.component.liquidGlassInteractive
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.component.rememberReadingFlingBehavior
+import io.github.plaza.designsys.richtext.FullTextSelectionActions
 import io.github.plaza.designsys.richtext.LocalDeferBlockImages
 import io.github.plaza.designsys.richtext.LocalRichTextAppearance
 import io.github.plaza.designsys.richtext.RichTextAppearance
@@ -305,6 +315,8 @@ import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.asSignature
 import io.github.plaza.designsys.theme.backdropGlass
 import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
+import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.glassChromeSurface
 import io.github.plaza.designsys.theme.glassFloatingTopBarScrim
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
@@ -558,7 +570,9 @@ fun PostDetailScreen(
     /** The floor whose 1c panel is open — from its ⋯, or a long press on its card. */
     var floorActions by remember { mutableStateOf<FloorActions?>(null) }
     var titleToCopy by rememberSaveable(state.postId) { mutableStateOf<String?>(null) }
+    var showFullBodySelection by rememberSaveable(state.postId) { mutableStateOf(false) }
     val copy = rememberClipboardCopy()
+    val bodyCopied = stringResource(Res.string.post_body_copied)
     val snackbarHostState = remember { SnackbarHostState() }
 
     /** The floor 分享为图片 is drawing, from the panel's tap until the share sheet has it. */
@@ -612,7 +626,7 @@ fun PostDetailScreen(
     val visiblePage by remember(listState) {
         derivedStateOf {
             val current = latestState
-            val slot = listState.firstVisibleItemIndex - current.headerItemCount
+            val slot = listState.firstVisibleItemIndex - latestIndex.headerItemCount
             val treeRow = latestIndex.treeRows.getOrNull(slot)
             val commentIndex = latestIndex.visibleIndices.getOrNull(slot)
             when {
@@ -639,13 +653,13 @@ fun PostDetailScreen(
             val page = visiblePage
             // Opening at the top and immediately leaving must not overwrite a previous position.
             if (!current.hasContent || (page == 1 && !listState.canScrollBackward)) return@snapshotFlow null
-            val firstSlot = listState.firstVisibleItemIndex - current.headerItemCount
+            val firstSlot = listState.firstVisibleItemIndex - index.headerItemCount
             val firstCommentIndex = index.visibleIndices.getOrNull(firstSlot)
             val firstFloor = firstCommentIndex?.let { current.comments.getOrNull(it)?.floor }
             val firstFloorPage = firstCommentIndex?.let { current.commentPages.getOrNull(it) } ?: page
             val visibleSlots =
                 listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                    val slot = item.index - current.headerItemCount
+                    val slot = item.index - index.headerItemCount
                     slot.takeIf { it in index.visibleIndices.indices }
                 }
             val latestFloor = index.loadedFloor
@@ -695,25 +709,43 @@ fun PostDetailScreen(
     }
 
     var prependAnchor by remember { mutableStateOf<PrependAnchor?>(null) }
+    fun capturePrependAnchor(): PrependAnchor? {
+        val current = latestState
+        val index = latestIndex
+        return listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index in index.headerItemCount until index.headerItemCount + index.visibleIndices.size }
+            ?.let { item -> PrependAnchor(current.firstLoadedPage, item.key, item.offset) }
+    }
     fun loadPrevious() {
         if (isScrollbarDragging) return
         if (!state.hasContent || state.firstLoadedPage <= 1) return
         if (state.isLoading || state.isAppending || state.isPrepending || state.isRefreshingTail) return
         if (prependAnchor != null) return
-        // Stable lazy-item keys preserve a visible reply automatically. When a header is first,
-        // LazyColumn would preserve that header instead, leaving the new replies below the reader.
-        // Anchor the first visible reply with requestScrollToItem for that case only.
-        if (listState.firstVisibleItemIndex < state.headerItemCount) {
-            listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index in state.headerItemCount until state.headerItemCount + readingIndex.visibleIndices.size }
-                ?.let { item -> prependAnchor = PrependAnchor(state.firstLoadedPage, item.key, item.offset) }
-        }
+        // Always anchor the first visible reply before prepending a preceding page. LazyColumn's
+        // built-in stable-key search only scans a small window around the previous index, so when
+        // page 1 brings in a heavily segmented opening post (dozens or hundreds of header items),
+        // relying on implicit key lookup can lose the anchor and jump the viewport into the body.
+        prependAnchor = capturePrependAnchor()
         onLoadPrevious()
+    }
+    // Keep the anchor fresh while the user finishes their swipe or fling during a network prepend,
+    // so landing the preceding page never yanks the viewport back to where the gesture began.
+    // Skip updates while the header itself is still on screen: enabling `isPrepending` expands
+    // CommentsHeader with a loading indicator and temporarily shifts replies downward.
+    LaunchedEffect(state.isPrepending, state.firstLoadedPage) {
+        if (!state.isPrepending) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.firstVisibleItemIndex < latestIndex.headerItemCount) null else capturePrependAnchor()
+        }.collect { fresh ->
+            if (fresh != null && prependAnchor?.page == fresh.page) {
+                prependAnchor = fresh
+            }
+        }
     }
     val shouldLoadPrevious by remember {
         derivedStateOf {
             listState.isScrollInProgress && listState.lastScrolledBackward &&
-                listState.firstVisibleItemIndex <= THREAD_HEADER_ITEMS + 1
+                listState.firstVisibleItemIndex <= latestIndex.headerItemCount + 1
         }
     }
     LaunchedEffect(shouldLoadPrevious, state.firstLoadedPage, isScrollbarDragging) {
@@ -724,7 +756,7 @@ fun PostDetailScreen(
         if (state.firstLoadedPage < anchor.page) {
             val position = readingIndex.positions[anchor.key]
             if (position != null && state.pendingScroll == null) {
-                listState.requestScrollToItem(state.headerItemCount + position, -anchor.offset)
+                listState.requestScrollToItem(readingIndex.headerItemCount + position, -anchor.offset)
             }
             prependAnchor = null
         } else if (state.error != null) {
@@ -852,7 +884,7 @@ fun PostDetailScreen(
         // was renumbered under it — and landing on the right page beats not moving at all.
         val index = floor?.let { state.indexAtOrAfterFloor(it, target.page, readingIndex) }
             ?: state.firstIndexOfPage(target.page, readingIndex)
-            ?: (state.headerItemCount + readingIndex.visibleIndices.size - 1).coerceAtLeast(0)
+            ?: (readingIndex.headerItemCount + readingIndex.visibleIndices.size - 1).coerceAtLeast(0)
         listState.scrollToItem(index)
         highlightedFloor = floor?.let(::FloorHighlight)
         onScrollHandled()
@@ -887,7 +919,7 @@ fun PostDetailScreen(
     val currentFloor by remember(listState, readingIndex, state.firstLoadedPage, state.onlyAuthor) {
         derivedStateOf {
             val index = listState.layoutInfo.readingCommentIndex(
-                state.headerItemCount,
+                readingIndex.headerItemCount,
                 readingIndex.visibleIndices.size,
                 atEnd = listState.canScrollBackward && !listState.canScrollForward,
             )
@@ -1182,6 +1214,11 @@ fun PostDetailScreen(
                                         onOpenConversation = onOpenConversation,
                                         onReact = reactTo,
                                         onOpenFloorActions = { floorActions = it },
+                                        onSelectFullBody = { showFullBodySelection = true },
+                                        onCopyFullBody = {
+                                            val text = state.body?.nodes?.copyableText().orEmpty()
+                                            if (text.isNotBlank()) copy("post", text, bodyCopied)
+                                        },
                                         onReplyToFloor = onReply,
                                         onQuoteFloor = onQuote,
                                         onEditFloor = { target ->
@@ -1269,6 +1306,21 @@ fun PostDetailScreen(
                 titleToCopy = null
             },
         )
+    }
+    if (showFullBodySelection) {
+        val fullBodyText = remember(state.body) { state.body?.nodes?.copyableText()?.takeIf { it.isNotBlank() } }
+        if (fullBodyText != null) {
+            PostBodySelectionDialog(
+                bodyText = fullBodyText,
+                onDismiss = { showFullBodySelection = false },
+                onCopyAll = {
+                    copy("post", fullBodyText, bodyCopied)
+                    showFullBodySelection = false
+                },
+            )
+        } else {
+            showFullBodySelection = false
+        }
     }
     // The 投喂 tile says whether today's feed is free, which only the site knows. Asked for as the
     // panel opens — the same once-per-thread request the confirmation makes — and only for an
@@ -1874,6 +1926,10 @@ private fun ThreadList(
     onReact: (PostContent, ReactionAction) -> Unit,
     /** Opens a floor's 1c panel — the marks and actions its own row has no room for. */
     onOpenFloorActions: (FloorActions) -> Unit,
+    /** Opens the full-body selection dialog for segmented long opening posts. */
+    onSelectFullBody: () -> Unit,
+    /** Copies the full opening post text from a segmented slice's selection toolbar. */
+    onCopyFullBody: () -> Unit,
     onReplyToFloor: (FloorReference?) -> Unit,
     onQuoteFloor: (FloorReference) -> Unit,
     onEditFloor: (PostEditTarget) -> Unit,
@@ -1890,6 +1946,33 @@ private fun ThreadList(
 ) {
     val original = state.postReplyStyle == PostReplyStyle.ORIGINAL
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val openingReference = remember(state.body) { state.body?.takeUnless { it.isMine }?.toFloorReference() }
+    val isSegmentedOpening = readingIndex.openingSegments.size > 1
+    val openingHasCopyableText = remember(isSegmentedOpening, state.body) {
+        isSegmentedOpening && state.body?.nodes?.hasCopyableText() == true
+    }
+    val selectFullBodyLabel = stringResource(Res.string.post_select_full_body)
+    val copyFullBodyLabel = stringResource(Res.string.post_copy_full_body)
+    // Only segmented opening posts lose cross-slice selection; short single-item posts keep the
+    // platform's native Select all untouched.
+    val openingFullSelection = remember(
+        openingHasCopyableText,
+        selectFullBodyLabel,
+        copyFullBodyLabel,
+        onSelectFullBody,
+        onCopyFullBody,
+    ) {
+        if (openingHasCopyableText) {
+            FullTextSelectionActions(
+                selectFullLabel = selectFullBodyLabel,
+                copyFullLabel = copyFullBodyLabel,
+                onSelectFull = onSelectFullBody,
+                onCopyFull = onCopyFullBody,
+            )
+        } else {
+            null
+        }
+    }
     LazyColumn(
         // No bounce under pull-to-refresh, at either end of the thread; see the feed's list in
         // `PostListScreen`.
@@ -1906,20 +1989,22 @@ private fun ThreadList(
         modifier = modifier.fillMaxHeight(),
     ) {
         /*
-         * Present whether or not the thread has arrived — which is the whole reason this is one item
-         * and not an `item` guarded by `state.body != null`.
+         * Present whether or not the thread has arrived — which is the whole reason the first
+         * segment (`key = "body"`) is never guarded on `state.body != null`.
          *
          * The title, the avatar and the author's name inside it are shared elements, still settling
          * out of their flight from a feed row while the thread is on its way. A guard here would
          * dispose them the instant the body landed and compose fresh ones in a new subtree; the
          * shared-element machinery reads that as a *second* transition and flies them again, from
-         * wherever the new node happened to be measured first. Same call site, changing arguments,
-         * and nothing moves. See [ThreadOpeningPost].
-         *
-         * Keep this lazy item intact: reading-position and floor-jump helpers use one header item
-         * for both the title and the opening floor.
+         * wherever the new node happened to be measured first. Only overflow slices of unusually
+         * long opening posts receive additional keys (`body:1`, `body:2`, …) so `LazyColumn`
+         * virtualizes them cleanly.
          */
-        item(key = "body", contentType = "body") {
+        itemsIndexed(
+            items = readingIndex.openingSegments,
+            key = { _, segment -> segment.key },
+            contentType = { _, segment -> if (segment.isFirst) "body" else "body-segment" },
+        ) { _, segment ->
             val body = state.body
             val showOpeningPost = state.firstLoadedPage == 1 && !state.onlyAuthor
             // The opening post is always on page 1, wherever the reader currently is.
@@ -1937,18 +2022,27 @@ private fun ThreadList(
                         )
                     }
                 }
-            val onReply = body?.takeUnless { it.isMine }?.toFloorReference()?.let { target ->
+            val onReply = openingReference?.let { target ->
                 { onReplyToFloor(target) }
             }
             val onMore = body?.let {
                 {
                     onOpenFloorActions(
-                        FloorActions(it, onReply = onReply, onQuote = null, onEdit = onEdit, postTitle = state.title),
+                        FloorActions(
+                            it,
+                            onReply = onReply,
+                            onQuote = null,
+                            onEdit = onEdit,
+                            postTitle = state.title,
+                            onSelectBody = onSelectFullBody.takeIf { openingFullSelection != null },
+                        ),
                     )
                 }
             }
             if (original) {
                 OriginalOpeningPost(
+                    segment = segment,
+                    fullTextSelection = openingFullSelection,
                     title = state.title,
                     isAwarded = state.isAwarded,
                     onOpenOriginalPost = onOpenOriginalPost,
@@ -1979,6 +2073,8 @@ private fun ThreadList(
                 )
             } else {
                 ThreadOpeningPost(
+                    segment = segment,
+                    fullTextSelection = openingFullSelection,
                     title = state.title,
                     isAwarded = state.isAwarded,
                     onOpenOriginalPost = onOpenOriginalPost,
@@ -2009,8 +2105,8 @@ private fun ThreadList(
                     highlighted = showOpeningPost && highlightedFloor == 0,
                 )
             }
-            if (showOpeningPost) lotteryContent()
-            if (state.postReplyStyle == PostReplyStyle.FLAT) {
+            if (showOpeningPost && segment.isLast) lotteryContent()
+            if (state.postReplyStyle == PostReplyStyle.FLAT && segment.isLast) {
                 Spacer(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainer))
             }
         }
@@ -2479,6 +2575,8 @@ private fun ThreadAuthorRow(
  */
 @Composable
 private fun ThreadOpeningPost(
+    segment: OpeningPostSegment,
+    fullTextSelection: FullTextSelectionActions? = null,
     title: String,
     isAwarded: Boolean,
     onOpenOriginalPost: (() -> Unit)?,
@@ -2527,102 +2625,122 @@ private fun ThreadOpeningPost(
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     val contentInset = if (compact) CompactThreadContentInset else ThreadContentInset
     val cardGutter = if (compact) LayerPageGutter else 12.dp
+    val shape =
+        if (replyStyle == PostReplyStyle.FLAT) {
+            RectangleShape
+        } else {
+            openingCardShape(segment, 16.dp)
+        }
 
     Column(
         modifier = Modifier
             .padding(horizontal = if (replyStyle == PostReplyStyle.FLAT) 0.dp else cardGutter)
-            .clip(if (replyStyle == PostReplyStyle.FLAT) RectangleShape else RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(floorBackground(highlighted, LocalPlazaLayers.current.card))
             .fillMaxWidth()
-            .onPlaced { opening.coordinates = it }
+            .then(if (segment.isFirst) Modifier.onPlaced { opening.coordinates = it } else Modifier)
             .floorLongPressSemantics(longPress),
     ) {
-        ThreadHeader(
-            title = title,
-            postId = postId,
-            body = body,
-            isAwarded = isAwarded,
-            preview = preview,
-            onOpenOriginalPost = onOpenOriginalPost,
-            onTitlePlaced = { title ->
-                opening.coordinates?.takeIf { it.isAttached }?.let { coordinates ->
-                    val bottom = coordinates.localPositionOf(title, Offset(0f, title.size.height.toFloat())).y
-                    onTitleBottom(bottom.roundToInt())
-                }
-            },
-            modifier = Modifier
-                .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else Spacing.lg)
-                .floorLongPress(longPress),
-        )
+        if (segment.isFirst) {
+            ThreadHeader(
+                title = title,
+                postId = postId,
+                body = body,
+                isAwarded = isAwarded,
+                preview = preview,
+                onOpenOriginalPost = onOpenOriginalPost,
+                onTitlePlaced = { title ->
+                    opening.coordinates?.takeIf { it.isAttached }?.let { coordinates ->
+                        val bottom = coordinates.localPositionOf(title, Offset(0f, title.size.height.toFloat())).y
+                        onTitleBottom(bottom.roundToInt())
+                    }
+                },
+                modifier = Modifier
+                    .padding(horizontal = contentInset, vertical = if (compact) Spacing.md else Spacing.lg)
+                    .floorLongPress(longPress),
+            )
+        }
         if (!showOpeningPost) return@Column
         Column(
-            modifier = Modifier.padding(start = contentInset, end = contentInset),
+            modifier = Modifier.padding(
+                start = contentInset,
+                end = contentInset,
+                top = if (segment.isFirst) 0.dp else segment.topGapDp.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else Spacing.lg),
         ) opening@{
             if (body != null && blocked) {
-                BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
+                if (segment.isFirst) BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
                 return@opening
             }
 
-            Row(
-                modifier = Modifier.floorLongPress(longPress),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                // The avatar and the name open the author's space; the rest of the row does not.
-                ThreadAuthorRow(
-                    postId = postId,
-                    origin = preview?.origin ?: "",
-                    avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
-                    authorName = body?.authorName ?: preview?.authorName.orEmpty(),
-                    modifier = Modifier.weight(1f),
-                    avatarSize = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
-                    gap = if (compact) 8.dp else Spacing.md,
-                    identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
-                    accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
-                    badges = {
-                        if (body != null) {
-                            FloorBadges(body, hasAccountLevel = showAuthorAccountInfo && authorLevel != null)
-                        }
-                        if (body != null) {
-                            UserNoteTag(body.authorUid)
-                        }
-                    },
-                )
-                if (body != null) FloorMetadata(body) else MetaLinePlaceholder()
+            if (segment.isFirst) {
+                Row(
+                    modifier = Modifier.floorLongPress(longPress),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    // The avatar and the name open the author's space; the rest of the row does not.
+                    ThreadAuthorRow(
+                        postId = postId,
+                        origin = preview?.origin ?: "",
+                        avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
+                        authorName = body?.authorName ?: preview?.authorName.orEmpty(),
+                        modifier = Modifier.weight(1f),
+                        avatarSize = if (compact) CompactThreadAvatarSize else ThreadAvatarSize,
+                        gap = if (compact) 8.dp else Spacing.md,
+                        identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
+                        accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
+                        badges = {
+                            if (body != null) {
+                                FloorBadges(body, hasAccountLevel = showAuthorAccountInfo && authorLevel != null)
+                            }
+                            if (body != null) {
+                                UserNoteTag(body.authorUid)
+                            }
+                        },
+                    )
+                    if (body != null) FloorMetadata(body) else MetaLinePlaceholder()
+                }
             }
 
             if (body == null) {
-                Column(
-                    modifier = Modifier.padding(bottom = Spacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.md),
-                ) {
-                    listOf(0.98f, 0.94f, 0.99f, 0.62f).forEach { SkeletonBar(it, 14.dp) }
+                if (segment.isFirst) {
+                    Column(
+                        modifier = Modifier.padding(bottom = Spacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                    ) {
+                        listOf(0.98f, 0.94f, 0.99f, 0.62f).forEach { SkeletonBar(it, 14.dp) }
+                    }
                 }
                 return@opening
             }
 
-            if (body.nodes.isEmpty()) {
-                Text(
-                    text = stringResource(Res.string.post_body_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (segment.nodes.isEmpty()) {
+                if (segment.isFirst) {
+                    Text(
+                        text = stringResource(Res.string.post_body_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 ReportOriginFloor(body.floor) {
                     ImageActionsFrom(body.authorName, body.floor) {
                         PostRichContent(
-                            nodes = body.nodes,
+                            nodes = segment.nodes,
                             onLinkClick = onOpenBrowser,
                             onImageClick = onImageClick,
                             onQuoteRefClick = onQuoteRefClick,
                             textStyle = replyBodyStyle(),
                             voteContent = voteContent,
                             stardustContent = stardustContent,
+                            fullTextSelection = fullTextSelection,
                         )
                     }
                 }
             }
+            if (!segment.isLast) return@opening
             UserSignature(
                 nodes = body.signatureNodes,
                 bodyStyle = replyBodyStyle(),
@@ -2657,6 +2775,8 @@ private fun ThreadOpeningPost(
  */
 @Composable
 private fun OriginalOpeningPost(
+    segment: OpeningPostSegment,
+    fullTextSelection: FullTextSelectionActions? = null,
     title: String,
     isAwarded: Boolean,
     onOpenOriginalPost: (() -> Unit)?,
@@ -2694,95 +2814,100 @@ private fun OriginalOpeningPost(
     val longPress = onMore.takeIf { showOpeningPost && !blocked }
     val opening = remember { OpeningCoordinates() }
     val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val layers = LocalPlazaLayers.current
+    val containerColor = floorBackground(highlighted, layers.card)
+    val spacing = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap)
 
-    LayerCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onPlaced { opening.coordinates = it }
-            .floorLongPressSemantics(longPress),
-        containerColor = floorBackground(highlighted, LocalPlazaLayers.current.card),
-        contentPadding = if (compact) CompactOriginalOpeningPadding else OriginalOpeningPadding,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else OriginalOpeningGap),
-    ) {
-        ThreadHeader(
-            title = title,
-            postId = postId,
-            body = body,
-            isAwarded = isAwarded,
-            preview = preview,
-            onOpenOriginalPost = onOpenOriginalPost,
-            onTitlePlaced = { titleCoordinates ->
-                opening.coordinates?.takeIf { it.isAttached }?.let { coordinates ->
-                    val bottom = coordinates.localPositionOf(titleCoordinates, Offset(0f, titleCoordinates.size.height.toFloat())).y
-                    onTitleBottom(bottom.roundToInt())
-                }
-            },
-            modifier = Modifier.floorLongPress(longPress),
-        )
-        if (!showOpeningPost) return@LayerCard
-        if (body != null && blocked) {
-            BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
-            return@LayerCard
-        }
-
-        Row(
-            modifier = Modifier.floorLongPress(longPress),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            // The avatar and the name open the author's space; the rest of the row does not.
-            ThreadAuthorRow(
+    val cardContent: @Composable ColumnScope.() -> Unit = cardContent@{
+        if (segment.isFirst) {
+            ThreadHeader(
+                title = title,
                 postId = postId,
-                origin = preview?.origin ?: "",
-                avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
-                authorName = body?.authorName ?: preview?.authorName.orEmpty(),
-                modifier = Modifier.weight(1f),
-                avatarSize = Sizes.avatarOriginalPost,
-                avatarShape = AvatarShape,
-                identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
-                accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
-                badges = {
-                    if (body != null) {
-                        FloorBadges(body, hasAccountLevel = showAuthorAccountInfo && authorLevel != null)
-                    }
-                    if (body != null) {
-                        UserNoteTag(body.authorUid)
+                body = body,
+                isAwarded = isAwarded,
+                preview = preview,
+                onOpenOriginalPost = onOpenOriginalPost,
+                onTitlePlaced = { titleCoordinates ->
+                    opening.coordinates?.takeIf { it.isAttached }?.let { coordinates ->
+                        val bottom = coordinates.localPositionOf(titleCoordinates, Offset(0f, titleCoordinates.size.height.toFloat())).y
+                        onTitleBottom(bottom.roundToInt())
                     }
                 },
-                // The official opening post puts the time under the name, not at the far edge.
-                subtitle = { if (body != null) FloorTimeLine(body) else MetaLinePlaceholder() },
+                modifier = Modifier.floorLongPress(longPress),
             )
-            body?.let { FloorLabel(it) }
+        }
+        if (!showOpeningPost) return@cardContent
+        if (body != null && blocked) {
+            if (segment.isFirst) BlockedFloorRow(floor = body.floor, onShow = { revealedHere = true })
+            return@cardContent
+        }
+
+        if (segment.isFirst) {
+            Row(
+                modifier = Modifier.floorLongPress(longPress),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                // The avatar and the name open the author's space; the rest of the row does not.
+                ThreadAuthorRow(
+                    postId = postId,
+                    origin = preview?.origin ?: "",
+                    avatarUrl = body?.avatarUrl ?: preview?.avatarUrl,
+                    authorName = body?.authorName ?: preview?.authorName.orEmpty(),
+                    modifier = Modifier.weight(1f),
+                    avatarSize = Sizes.avatarOriginalPost,
+                    avatarShape = AvatarShape,
+                    identity = Modifier.authorClickable(body?.authorUid, onAuthorClick),
+                    accountBadge = { if (showAuthorAccountInfo) AuthorAccountBadge(authorLevel, authorJoinedDays) },
+                    badges = {
+                        if (body != null) {
+                            FloorBadges(body, hasAccountLevel = showAuthorAccountInfo && authorLevel != null)
+                        }
+                        if (body != null) {
+                            UserNoteTag(body.authorUid)
+                        }
+                    },
+                    // The official opening post puts the time under the name, not at the far edge.
+                    subtitle = { if (body != null) FloorTimeLine(body) else MetaLinePlaceholder() },
+                )
+                body?.let { FloorLabel(it) }
+            }
         }
 
         if (body == null) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                listOf(0.98f, 0.94f, 0.99f, 0.62f).forEach { SkeletonBar(it, 14.dp) }
+            if (segment.isFirst) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    listOf(0.98f, 0.94f, 0.99f, 0.62f).forEach { SkeletonBar(it, 14.dp) }
+                }
             }
-            return@LayerCard
+            return@cardContent
         }
 
-        if (body.nodes.isEmpty()) {
-            Text(
-                text = stringResource(Res.string.post_body_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (segment.nodes.isEmpty()) {
+            if (segment.isFirst) {
+                Text(
+                    text = stringResource(Res.string.post_body_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else {
             ReportOriginFloor(body.floor) {
                 ImageActionsFrom(body.authorName, body.floor) {
                     PostRichContent(
-                        nodes = body.nodes,
+                        nodes = segment.nodes,
                         onLinkClick = onOpenBrowser,
                         onImageClick = onImageClick,
                         onQuoteRefClick = onQuoteRefClick,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         voteContent = voteContent,
                         stardustContent = stardustContent,
+                        fullTextSelection = fullTextSelection,
                     )
                 }
             }
         }
+        if (!segment.isLast) return@cardContent
         UserSignature(
             nodes = body.signatureNodes,
             bodyStyle = MaterialTheme.typography.bodyMedium,
@@ -2802,6 +2927,88 @@ private fun OriginalOpeningPost(
             onMore = onMore,
             modifier = Modifier.floorLongPress(longPress),
         )
+    }
+
+    // Keep one consistent root container for the opening segment whether it is still a loading
+    // placeholder (1 segment) or expands into multiple segments once a long body arrives; swapping
+    // LayerCard for a different subtree would dispose and re-fly the shared title and avatar.
+    val singleSegment = segment.isFirst && segment.isLast
+    val horizontalPadding = if (compact) Spacing.md else 14.dp
+    val topPadding = if (segment.isFirst) (if (compact) 10.dp else 14.dp) else segment.topGapDp.dp
+    val bottomPadding = if (segment.isLast) (if (compact) 6.dp else Spacing.sm) else 0.dp
+    val shape = openingCardShape(segment, LayerCardRadius)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .cardShadow(shape, enabled = singleSegment && layers.shadows)
+            .clip(shape)
+            .background(containerColor, shape)
+            .openingCardOutline(segment, LayerCardRadius, layers.cardOutlineStroke)
+            .then(if (segment.isFirst) Modifier.onPlaced { opening.coordinates = it } else Modifier)
+            .floorLongPressSemantics(longPress)
+            .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
+        verticalArrangement = spacing,
+        content = cardContent,
+    )
+}
+
+private fun openingCardShape(
+    segment: OpeningPostSegment,
+    radius: Dp,
+): Shape =
+    when {
+        segment.isFirst && segment.isLast -> RoundedCornerShape(radius)
+        segment.isFirst -> RoundedCornerShape(topStart = radius, topEnd = radius)
+        segment.isLast -> RoundedCornerShape(bottomStart = radius, bottomEnd = radius)
+        else -> RectangleShape
+    }
+
+/** Draws a full perimeter border for single-segment cards, or continuous side/cap borders across splits. */
+private fun Modifier.openingCardOutline(
+    segment: OpeningPostSegment,
+    radius: Dp,
+    stroke: BorderStroke?,
+): Modifier {
+    if (stroke == null) return this
+    if (segment.isFirst && segment.isLast) {
+        return border(stroke, RoundedCornerShape(radius))
+    }
+    return drawWithContent {
+        drawContent()
+        val strokePx = stroke.width.toPx()
+        val half = strokePx / 2f
+        val brush = stroke.brush
+        when {
+            segment.isFirst && !segment.isLast -> {
+                clipRect(bottom = size.height) {
+                    val outline = RoundedCornerShape(topStart = radius, topEnd = radius)
+                        .createOutline(Size(size.width - strokePx, size.height + strokePx * 2f), layoutDirection, this)
+                    translate(left = half, top = half) {
+                        drawOutline(outline = outline, brush = brush, style = Stroke(width = strokePx))
+                    }
+                }
+            }
+
+            !segment.isFirst && segment.isLast -> {
+                clipRect(top = 0f) {
+                    val outline = RoundedCornerShape(bottomStart = radius, bottomEnd = radius)
+                        .createOutline(Size(size.width - strokePx, size.height + strokePx * 2f), layoutDirection, this)
+                    translate(left = half, top = -strokePx * 2f - half) {
+                        drawOutline(outline = outline, brush = brush, style = Stroke(width = strokePx))
+                    }
+                }
+            }
+
+            else -> {
+                drawLine(brush = brush, start = Offset(half, 0f), end = Offset(half, size.height), strokeWidth = strokePx)
+                drawLine(
+                    brush = brush,
+                    start = Offset(size.width - half, 0f),
+                    end = Offset(size.width - half, size.height),
+                    strokeWidth = strokePx,
+                )
+            }
+        }
     }
 }
 
@@ -2843,10 +3050,6 @@ internal fun originalReplyBodyStyle(): TextStyle =
  * reply's name and body start 18dp in — closer to the page than the 1.3.4 layouts' 24dp.
  */
 internal val OriginalFloorInset = 10.dp
-
-private val OriginalOpeningPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = Spacing.sm)
-
-private val CompactOriginalOpeningPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = 10.dp, bottom = 6.dp)
 
 private val OriginalOpeningGap = 8.dp
 
@@ -3975,6 +4178,8 @@ private class FloorActions(
     val onEdit: (() -> Unit)?,
     /** Only the opening post offers the thread title for copying. */
     val postTitle: String? = null,
+    /** Only segmented long opening posts offer a full-body free-selection dialog. */
+    val onSelectBody: (() -> Unit)? = null,
     val onViewConversation: (() -> Unit)? = null,
 )
 
@@ -4066,6 +4271,11 @@ private fun FloorActionSheet(
                             Triple(PlazaIcons.Title, stringResource(Res.string.post_copy_title)) {
                                 onSelectTitle(title)
                             },
+                        )
+                    }
+                    actions.onSelectBody?.let { selectBody ->
+                        add(
+                            Triple(PlazaIcons.Title, stringResource(Res.string.post_select_and_copy_body), selectBody),
                         )
                     }
                     // The whole floor, code and lists and tables included — see [copyableText]. A floor
@@ -4407,10 +4617,11 @@ private fun HotReplyBadge() {
     )
 }
 
-private const val THREAD_HEADER_ITEMS = 2
-
 /** A new footer must not copy every reply key when an append starts or finishes. */
 internal fun PostDetailUiState.readingItemKeys(reading: ReadingIndex): List<Any> {
+    val openingSegments = reading.openingSegments
+    val openingCount = openingSegments.size
+    val headerCount = reading.headerItemCount
     val keys = reading.keys
     val footer = when {
         isAppending -> "appending"
@@ -4418,32 +4629,31 @@ internal fun PostDetailUiState.readingItemKeys(reading: ReadingIndex): List<Any>
         else -> null
     }
     return object : AbstractList<Any>() {
-        override val size = THREAD_HEADER_ITEMS + keys.size + (if (footer != null) 1 else 0)
+        override val size = headerCount + keys.size + (if (footer != null) 1 else 0)
 
         override fun get(index: Int): Any = when {
-            index == 0 -> "body"
-            index == 1 -> "comments-header"
+            index < openingCount -> openingSegments[index].key
+            index == openingCount -> "comments-header"
             footer != null && index == lastIndex -> footer
-            else -> keys[index - THREAD_HEADER_ITEMS]
+            else -> keys[index - headerCount]
         }
 
-        override fun indexOf(element: Any): Int = when (element) {
-            "body" -> 0
-            "comments-header" -> 1
-            footer -> lastIndex
-            else -> reading.positions[element]?.plus(THREAD_HEADER_ITEMS) ?: -1
+        override fun indexOf(element: Any): Int = when {
+            element == "body" -> 0
+
+            element == "comments-header" -> openingCount
+
+            footer != null && element == footer -> lastIndex
+
+            element is String && element.startsWith("body:") ->
+                element.removePrefix("body:").toIntOrNull()?.takeIf { it in 1 until openingCount } ?: -1
+
+            else -> reading.positions[element]?.plus(headerCount) ?: -1
         }
     }
 }
 
 private data class PrependAnchor(val page: Int, val key: Any, val offset: Int)
-
-/**
- * The title/opening item and the comments header exist even on a page without an opening post.
- * Counting only a non-null body misplaces every floor jump on an uncached later page by one.
- */
-private val PostDetailUiState.headerItemCount: Int
-    get() = THREAD_HEADER_ITEMS
 
 /** The floor with [commentId] among what is loaded, the opening post included. */
 private fun PostDetailUiState.contentWithId(commentId: Long?): PostContent? =
@@ -4455,7 +4665,7 @@ private fun PostDetailUiState.pendingReactionFor(content: PostContent): Reaction
 
 /** The last row of the list — the newest floor when the last page is loaded. */
 private fun PostDetailUiState.lastItemIndex(reading: ReadingIndex): Int =
-    (headerItemCount + reading.visibleIndices.size - 1).coerceAtLeast(0)
+    (reading.headerItemCount + reading.visibleIndices.size - 1).coerceAtLeast(0)
 
 /**
  * The row holding the highest loaded floor number. Usually identical to [lastItemIndex], except in
@@ -4562,13 +4772,13 @@ private fun PostDetailUiState.indexAtOrAfterFloor(number: Int, page: Int, readin
             nextFloor?.takeIf { it >= number }?.let { slot to it }
         }
         .minByOrNull { it.second }
-    return next?.first?.plus(headerItemCount)
+    return next?.first?.plus(reading.headerItemCount)
 }
 
 /** Mirrors [ThreadList]'s item order so a quote reference can scroll to the floor it points at. */
 private fun PostDetailUiState.indexOfFloor(number: Int, reading: ReadingIndex): Int? {
     if (number == 0) return 0.takeIf { firstLoadedPage == 1 && !onlyAuthor }
-    return reading.floorPositions[number]?.plus(headerItemCount)
+    return reading.floorPositions[number]?.plus(reading.headerItemCount)
 }
 
 /**
@@ -4580,7 +4790,7 @@ private fun PostDetailUiState.indexOfFloor(number: Int, reading: ReadingIndex): 
  * not for the post they have already read. Page 1 keeps the whole top, which is where it begins.
  */
 internal fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex): Int? {
-    if (page <= firstLoadedPage) return if (firstLoadedPage > 1) headerItemCount else 0
+    if (page <= firstLoadedPage) return if (firstLoadedPage > 1) reading.headerItemCount else 0
     val slot =
         if (reading.treeRows.isNotEmpty()) {
             fun pageAt(slotIndex: Int): Int =
@@ -4607,7 +4817,7 @@ internal fun PostDetailUiState.firstIndexOfPage(page: Int, reading: ReadingIndex
             reading.visibleIndices.indexOfFirst { (commentPages.getOrNull(it) ?: firstLoadedPage) >= page }
                 .takeIf { it >= 0 }
         }
-    return slot?.plus(headerItemCount)
+    return slot?.plus(reading.headerItemCount)
 }
 
 /**

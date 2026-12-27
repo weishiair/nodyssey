@@ -200,6 +200,11 @@
     <string name="post_select_title_hint">长按选词，拖动调整范围</string>
     <string name="post_copy_title_all">复制全部</string>
     <string name="post_copy_body">复制正文</string>
+    <!-- 超长主帖分片渲染时，替代单分片「全选」的悬浮菜单与楼层面板全文自由选择入口 -->
+    <string name="post_select_full_body">选择全文</string>
+    <string name="post_copy_full_body">复制全文</string>
+    <string name="post_select_body">选择正文</string>
+    <string name="post_select_and_copy_body">选择并复制正文</string>
     <!-- 楼层面板里的「分享为图片」：把这一楼画成一张图交给系统分享；生成中、失败时的提示，以及正文太长被截断时图里的那行说明 -->
     <string name="post_share_image">分享为图片</string>
     <string name="post_share_image_generating">正在生成图片…</string>

@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -69,6 +71,7 @@ import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.NotificationTab
@@ -86,6 +89,8 @@ import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
 import io.github.nodyssey.ui.common.LocalOpenNetworkCheck
 import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
+import io.github.nodyssey.ui.common.LocalThreadBackGestureInProgress
+import io.github.nodyssey.ui.common.LocalThreadTransition
 import io.github.nodyssey.ui.common.OverlayBottomClearanceState
 import io.github.nodyssey.ui.common.ThreadSharedTransition
 import io.github.nodyssey.ui.common.appName
@@ -129,6 +134,7 @@ import io.github.plaza.designsys.component.PlazaSnackbar
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.LocalSuspendLiquidGlass
 import io.github.plaza.designsys.theme.backdropGlass
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
@@ -695,17 +701,19 @@ fun MainNavigation(
         val bottomBarVisibility = remember { MutableTransitionState(useFloatingBottomBar && showNavigationSuite) }
         bottomBarVisibility.targetState = useFloatingBottomBar && showNavigationSuite
         var composedNotices by remember { mutableIntStateOf(0) }
-        // Keep capture through both exit animations. SnackbarHost may draw an outgoing notice
-        // after currentSnackbarData clears, or overlap it with the next notice in the queue.
         // Backdrop records the entire subtree, including the Android WebView's GL functor, which
         // can crash HWUI in an offscreen layer. Stop before the page enters and resume once its
-        // outgoing scene is disposed. Backdrop 2.0.1 has no way to exclude a descendant from capture.
+        // outgoing scene is disposed. Also pause live navigation capture while the bottom bar or
+        // a shared-element route transition is in flight so moving scenes are not re-recorded into
+        // an offscreen blur/lens pass on every animation frame.
         val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
+        var sharedTransitionActive by remember { mutableStateOf(false) }
+        val bottomBarSettled =
+            bottomBarVisibility.currentState && bottomBarVisibility.targetState && bottomBarVisibility.isIdle
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
-            enabled = !webPageVisible && layers.backdropGlass && (
-                bottomBarVisibility.currentState || bottomBarVisibility.targetState || !bottomBarVisibility.isIdle ||
-                    clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
+            enabled = !webPageVisible && !sharedTransitionActive && layers.backdropGlass && (
+                bottomBarSettled || clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
                 ),
         )
         val overlayBottomClearance = remember { OverlayBottomClearanceState() }
@@ -723,6 +731,9 @@ fun MainNavigation(
                         // edge swipe, as it always was.
                         .contentSwipeBack(enabled = contentSwipeBackSupported && backStack.size > 1),
                 ) {
+                    LaunchedEffect(this@SharedTransitionLayout) {
+                        snapshotFlow { isTransitionActive }.collect { sharedTransitionActive = it }
+                    }
                     /*
                      * Withheld on a two-pane window, where a row and the thread it opens are on screen at
                      * once and a single shared-element key would have two live claims on it. Provided as a
@@ -1279,8 +1290,19 @@ internal fun stackScopedEntryProvider(
         // scene interrupted mid-entrance. Omit removed content so it cannot intercept input; remove
         // this guard when NavDisplay can finish an interrupted non-animated pop immediately.
         if (key is ImageViewerKey || predictiveBack() || backStack.any { it === key }) {
+            val navTransition = LocalNavAnimatedContentScope.current.transition
+            val sharedTransition = LocalThreadTransition.current
+            val backGesture = LocalThreadBackGestureInProgress.current
+            val sceneTransitionActive by remember(navTransition, sharedTransition) {
+                derivedStateOf {
+                    navTransition.currentState != navTransition.targetState ||
+                        navTransition.isRunning ||
+                        sharedTransition?.isTransitionActive == true
+                }
+            }
             CompositionLocalProvider(
                 LocalFloatingBottomBarHeight provides floatingBottomBarHeight(key),
+                LocalSuspendLiquidGlass provides (sceneTransitionActive || backGesture),
             ) {
                 if (key is PostDetailKey) ThreadSharedTransition { entry.Content() } else entry.Content()
             }

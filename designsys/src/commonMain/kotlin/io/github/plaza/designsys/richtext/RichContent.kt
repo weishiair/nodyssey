@@ -260,6 +260,11 @@ fun RichContent(
     selectable: Boolean = true,
     /** Lets a host with its own long-press actions handle a press on a link as well. */
     onLinkLongClick: (() -> Unit)? = null,
+    /**
+     * Optional full-document selection/copy actions when this [RichContent] renders one virtualized
+     * slice of a longer post; replaces the slice-scoped `Select all` toolbar item.
+     */
+    fullTextSelection: FullTextSelectionActions? = null,
 ) {
     // Reading upgrades happen here, at the display seam, so the same styles stay safe to reuse in
     // editors — see `TextStyle.asProse` for why an editor must never inherit them.
@@ -281,7 +286,10 @@ fun RichContent(
     // select nothing — `DisableSelection` inside one would still leave the gesture detector there.
     CompositionLocalProvider(LocalRichLinkLongClick provides onLinkLongClick) {
         if (selectable) {
-            RichSelectionContainer(modifier = modifier) { blocks(Modifier) }
+            RichSelectionContainer(
+                modifier = modifier,
+                fullTextSelection = fullTextSelection,
+            ) { blocks(Modifier) }
         } else {
             blocks(modifier)
         }
