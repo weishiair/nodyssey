@@ -4,7 +4,9 @@
 
 ## 重新生成 Baseline Profile
 
-`app/src/main/baseline-prof.txt` 是提交进仓库的产物，记录冷启动到首页、滚动前几屏、再打开一个帖子往下读几屏这条路径上实际执行过的方法。装机时 `profileinstaller` 把它编译成 AOT，用户第一次冷启动就不再解释执行这条路径。
+`app/src/main/baseline-prof.txt` 记录冷启动、浏览首页、阅读帖子和返回首页时执行过的方法。构建开启 R8 的变体（`release`、`devRelease` 和 `minified`）时，`EmbedArtProfile` 从同一变体的 Dex Metadata 中提取 Android 12 格式的 `primary.prof`，在签名前写入 `assets/art-profile/baseline.prof`。支持读取内嵌配置的 ART 可以在单 APK 安装时预编译这些方法。AAB 也会多带一份约 20 KB 的配置。原有的 `assets/dexopt` 配置仍供 `ProfileInstaller` 在启动后提交给系统，等待后台编译。
+
+建议用未安装过该应用的模拟器验证，避免旧编译状态影响结果。用 `adb install -r app/build/outputs/apk/devRelease/app-devRelease.apk` 单独安装开发包，在首次启动前运行 `adb shell dumpsys package io.github.nodyssey.dev`。在 `Dexopt state` 中查看主 APK 的 `status=speed-profile` 和 `reason=install`。若为 `verify`，系统尚未按配置预编译，不支持内嵌配置的旧版 ART 也会出现此结果。若为 `install-dm`，安装时使用了单独的 `.dm` 文件。
 
 启动路径的形状变了（启动旅程多了屏、换了分页库）才需要重录，小改动不用——profile 是提示清单，略旧的清单仍然覆盖绝大多数正确的方法。重录步骤：
 

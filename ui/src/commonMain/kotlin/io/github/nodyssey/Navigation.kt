@@ -1,7 +1,6 @@
 package io.github.nodyssey
 
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
@@ -34,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -72,7 +69,6 @@ import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
-import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import io.github.nodyssey.core.NodeSeekSite
@@ -91,8 +87,6 @@ import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
 import io.github.nodyssey.ui.common.LocalOpenNetworkCheck
 import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
-import io.github.nodyssey.ui.common.LocalThreadBackGestureInProgress
-import io.github.nodyssey.ui.common.LocalThreadTransition
 import io.github.nodyssey.ui.common.OverlayBottomClearanceState
 import io.github.nodyssey.ui.common.ThreadSharedTransition
 import io.github.nodyssey.ui.common.appName
@@ -137,7 +131,6 @@ import io.github.plaza.designsys.component.PlazaSnackbar
 import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
-import io.github.plaza.designsys.theme.LocalSuspendLiquidGlass
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.flow.first
@@ -705,21 +698,18 @@ fun MainNavigation(
         var composedNotices by remember { mutableIntStateOf(0) }
         // Backdrop records the entire subtree, including the Android WebView's GL functor, which
         // can crash HWUI in an offscreen layer. Stop before the page enters and resume once its
-        // outgoing scene is disposed. Also pause live navigation capture while the bottom bar or
-        // a shared-element route transition is in flight so moving scenes are not re-recorded into
-        // an offscreen blur/lens pass on every animation frame.
+        // outgoing scene is disposed.
         val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
         // On return the pager is stationary beneath the departing thread. Sample it once for
         // both the feed controls and tabs, without recording the moving navigation scene.
         var previewingBack by remember { mutableStateOf(false) }
         val feedBackdrop = rememberFeedBackdrop(backStack, previewingBack, enabled = !isListDetailExpanded && !webPageVisible)
-        var sharedTransitionActive by remember { mutableStateOf(false) }
-        val bottomBarSettled =
-            bottomBarVisibility.currentState && bottomBarVisibility.targetState && bottomBarVisibility.isIdle
+        val bottomBarVisible =
+            bottomBarVisibility.currentState || bottomBarVisibility.targetState || !bottomBarVisibility.isIdle
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
-            enabled = feedBackdrop == null && !webPageVisible && !sharedTransitionActive && (
-                bottomBarSettled || clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
+            enabled = feedBackdrop == null && !webPageVisible && (
+                bottomBarVisible || clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
                 ),
         )
         val floatingBackdrop = feedBackdrop ?: navBackdrop
@@ -738,9 +728,6 @@ fun MainNavigation(
                         // edge swipe, as it always was.
                         .contentSwipeBack(enabled = contentSwipeBackSupported && backStack.size > 1),
                 ) {
-                    LaunchedEffect(this@SharedTransitionLayout) {
-                        snapshotFlow { isTransitionActive }.collect { sharedTransitionActive = it }
-                    }
                     /*
                      * Withheld on a two-pane window, where a row and the thread it opens are on screen at
                      * once and a single shared-element key would have two live claims on it. Provided as a
@@ -1307,23 +1294,7 @@ internal fun stackScopedEntryProvider(
         // scene interrupted mid-entrance. Omit removed content so it cannot intercept input; remove
         // this guard when NavDisplay can finish an interrupted non-animated pop immediately.
         if (key is ImageViewerKey || predictiveBack() || backStack.any { it === key }) {
-            val navTransition = LocalNavAnimatedContentScope.current.transition
-            val sharedTransition = LocalThreadTransition.current
-            val backGesture = LocalThreadBackGestureInProgress.current
-            val sceneTransitionActive by remember(navTransition, sharedTransition) {
-                derivedStateOf {
-                    // After a cancelled preview Navigation 3 can leave the idle child at
-                    // PostExit → Visible. Only a pending entrance or exit needs an early pause.
-                    navTransition.isRunning ||
-                        navTransition.currentState == EnterExitState.PreEnter ||
-                        navTransition.targetState == EnterExitState.PostExit ||
-                        sharedTransition?.isTransitionActive == true
-                }
-            }
-            CompositionLocalProvider(
-                LocalFloatingBottomBarHeight provides floatingBottomBarHeight(key),
-                LocalSuspendLiquidGlass provides (sceneTransitionActive || backGesture),
-            ) {
+            CompositionLocalProvider(LocalFloatingBottomBarHeight provides floatingBottomBarHeight(key)) {
                 if (key is PostDetailKey) ThreadSharedTransition { entry.Content() } else entry.Content()
             }
         }

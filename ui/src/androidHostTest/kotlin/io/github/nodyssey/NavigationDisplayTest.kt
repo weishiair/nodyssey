@@ -58,7 +58,7 @@ import io.github.nodyssey.ui.common.sharedThreadSurface
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.plaza.designsys.theme.LocalPlazaLayers
-import io.github.plaza.designsys.theme.LocalSuspendLiquidGlass
+import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -78,7 +78,7 @@ class NavigationDisplayTest {
     private val predictive = mutableStateOf(false)
     private val list = LazyListState()
     private val input = BackInput()
-    private val captureAllowed = mutableSetOf<NavKey>()
+    private var threadBackdrop: LayerBackdrop? = null
     private val previewing = mutableStateOf(false)
     private var feedBackdrop: LayerBackdrop? = null
     private var detailClicks = 0
@@ -113,10 +113,11 @@ class NavigationDisplayTest {
                         emptyMap()
                     },
                 ) {
-                    if (!LocalSuspendLiquidGlass.current) {
-                        DisposableEffect(key) {
-                            captureAllowed.add(key)
-                            onDispose { captureAllowed.remove(key) }
+                    if (key is PostDetailKey && glass) {
+                        val backdrop = rememberLiquidGlassBackdrop()
+                        DisposableEffect(backdrop) {
+                            threadBackdrop = backdrop
+                            onDispose { threadBackdrop = null }
                         }
                     }
                     if (conversation && key is PostDetailKey && stack.topPage() === key) {
@@ -341,13 +342,13 @@ class NavigationDisplayTest {
     }
 
     @Test
-    fun `back preview transfers glass capture to the feed and cancellation restores the thread`() {
+    fun `back preview and cancellation keep the same thread glass layer`() {
         show(shared = true, initiallyPredictive = true, glass = true)
-        val thread = stack.last()
+        val threadLayer = compose.runOnIdle { checkNotNull(threadBackdrop).graphicsLayer }
         compose.runOnIdle { input.startAndProgress(NavigationEvent.EDGE_LEFT) }
         advanceSceneFrames()
         val layer = compose.runOnIdle {
-            assertTrue(captureAllowed.isEmpty())
+            assertSame(threadLayer, checkNotNull(threadBackdrop).graphicsLayer)
             val layer = checkNotNull(feedBackdrop).graphicsLayer
             input.cancel()
             layer
@@ -356,7 +357,7 @@ class NavigationDisplayTest {
         compose.runOnIdle {
             assertNull(feedBackdrop)
             assertTrue(layer.isReleased)
-            assertEquals(setOf(thread), captureAllowed)
+            assertSame(threadLayer, checkNotNull(threadBackdrop).graphicsLayer)
         }
     }
 

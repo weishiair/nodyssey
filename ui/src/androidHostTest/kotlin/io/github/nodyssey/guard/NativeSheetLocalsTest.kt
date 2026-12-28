@@ -54,7 +54,6 @@ class NativeSheetLocalsTest {
             "LocalRichLinkLongClick" to "set by each RichContent around its own text",
             "LocalDeferBlockImages" to "scrolling reader only; iOS loads block images immediately",
             "LocalReadingFlingBehavior" to "only provided for Android; iOS keeps the default fling",
-            "LocalSuspendLiquidGlass" to "route-transition suspension for Android Backdrop capture; iOS uses native glass",
         )
 
     @Test

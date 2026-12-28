@@ -559,31 +559,16 @@ fun Modifier.glassRimBorder(
 val LocalLiquidGlassBackdrop = compositionLocalOf<Backdrop?> { null }
 
 /**
- * Suspends live [LayerBackdrop] capture and real-time blur/lens shaders while navigation scenes or
- * shared elements are animating. Consumers fall back to the visually matched static glass material
- * during the flight and resume live refraction once settled, avoiding stacked full-screen offscreen
- * render targets across incoming and outgoing screens on every transition frame.
- */
-val LocalSuspendLiquidGlass = compositionLocalOf { false }
-
-/**
- * Capture only while a consumer needs it, no navigation transition is suspending live glass, and
- * the platform can blur it. Backdrop's capability API keeps Android version checks out of common
- * code; Android before 12 uses the static material.
+ * Capture only while a consumer needs it and the platform can blur it. Backdrop's capability API
+ * keeps Android version checks out of common code; Android before 12 uses the static material.
+ * Keep [enabled] true through a consumer's exit animation, until it has stopped drawing.
  */
 @Composable
 fun rememberLiquidGlassBackdrop(
     backgroundColor: Color = LocalPlazaLayers.current.page,
     enabled: Boolean = true,
 ): LayerBackdrop? {
-    if (
-        !LocalPlazaLayers.current.backdropGlass ||
-        !enabled ||
-        LocalSuspendLiquidGlass.current ||
-        !isRenderEffectSupported()
-    ) {
-        return null
-    }
+    if (!LocalPlazaLayers.current.backdropGlass || !enabled || !isRenderEffectSupported()) return null
     return rememberLayerBackdrop {
         drawRect(backgroundColor)
         drawContent()
