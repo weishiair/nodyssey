@@ -308,6 +308,7 @@ class PostDetailViewModel(
                             conversationSheet = null,
                             returnOrigin = null,
                             peekedFloors = emptyMap(),
+                            retainedTreeBranches = emptySet(),
                             scannedConversationPages = emptySet(),
                             collapsedTreeFloors = emptySet(),
                             nestedSecurityCheck = null,
@@ -452,7 +453,7 @@ class PostDetailViewModel(
                     val info = runCatchingExceptCancellation { repo.authorInfo(uid) }.getOrNull()
                     if (info == null) {
                         replyAuthorRetryAfter[uid] = clock.nowMillis() + AUTHOR_RETRY_MILLIS
-                    } else if (sourceState.value.comments.any { it.authorUid == uid }) {
+                    } else if (uid in uiState.value.readingIndex?.authorUids.orEmpty()) {
                         replyAuthorRetryAfter.remove(uid)
                         updateState { state ->
                             val authors = state.replyAuthors.toMutableMap()
@@ -629,21 +630,40 @@ class PostDetailViewModel(
 
         // Room replaces the window with the target page. Keep its cross-page replies in the
         // conversation cache until their source pages arrive, including replies from a prior refresh.
+        val treeBranches = mutableSetOf<Pair<Int, Int>>()
         val replies = buildMap {
             if (state.nestedReplyMode == NestedReplyMode.OFF) return@buildMap
-            val graph = state.readingIndex?.nestedGraph ?: return@buildMap
+            val reading = state.readingIndex ?: return@buildMap
+            val graph = reading.nestedGraph
             for ((root, children) in graph.childrenByRootFloor) {
-                if (graph.floorContentByNumber.getValue(root).page != targetPage) continue
+                val targetConversation = graph.floorContentByNumber.getValue(root).page == targetPage
                 for (child in children) {
-                    if (child.isCrossPage) put(child.floorNumber, PeekedFloor(child.comment, child.sourcePage))
+                    if (child.sourcePage == targetPage) continue
+                    // A peek can move the conversation root outside the window. The slot still
+                    // points to the on-screen root, including through a collapsed ancestor.
+                    val treeRoot = reading.floorPositions[child.floorNumber]
+                        ?.let(graph::treeRowAt)
+                        ?.rootFloor
+                        ?.takeIf { graph.floorContentByNumber.getValue(it).page == targetPage }
+                    if (!targetConversation && treeRoot == null) continue
+                    put(child.floorNumber, PeekedFloor(child.comment, child.sourcePage))
+                    if (treeRoot != null) treeBranches += treeRoot to child.sourcePage
                 }
             }
         }
-        if (replies.isNotEmpty()) updateState { it.copy(peekedFloors = it.peekedFloors + replies) }
+        if (replies.isNotEmpty()) {
+            updateState {
+                it.copy(
+                    peekedFloors = it.peekedFloors + replies,
+                    retainedTreeBranches = it.retainedTreeBranches + treeBranches,
+                )
+            }
+        }
         load(
             page = targetPage,
             replacesWindow = true,
             nestedPages = replies.values.mapTo(mutableSetOf()) { it.page },
+            treeBranches = treeBranches,
         )
     }
 
@@ -1331,7 +1351,7 @@ class PostDetailViewModel(
 
     /** Opening or dismissing a confirmation never sends a paid request. */
     fun requestCommentPin(commentId: Long) {
-        val state = sourceState.value
+        val state = uiState.value
         if (!state.isSignedIn || state.pendingCommentPin != null) return
         val comment = state.comments.firstOrNull { it.commentId == commentId && it.canPin } ?: return
         updateState { it.copy(pinConfirmation = CommentPinConfirmation(commentId, !comment.isPinned)) }
@@ -1342,7 +1362,7 @@ class PostDetailViewModel(
     }
 
     fun confirmCommentPin() {
-        val state = sourceState.value
+        val state = uiState.value
         val target = state.pinConfirmation ?: return
         dismissCommentPin()
         if (!state.isSignedIn || state.pendingCommentPin != null) return
@@ -1472,6 +1492,7 @@ class PostDetailViewModel(
         scrollTo: PendingScroll? = null,
         tail: Boolean = false,
         nestedPages: Set<Int> = emptySet(),
+        treeBranches: Set<Pair<Int, Int>> = emptySet(),
     ) {
         loadJob?.cancel()
         val prepending = !replacesWindow && !tail && page < sourceState.value.firstLoadedPage
@@ -1499,19 +1520,20 @@ class PostDetailViewModel(
                     if (scrollTo != null || nestedPages.isNotEmpty() || replacesPreview) awaitPublishedThread()
                 }.onSuccess {
                     val remainingNestedPages = nestedPages.filterTo(mutableSetOf()) { it <= sourceState.value.totalPages }
+                    fun keepPage(sourcePage: Int) = sourcePage in remainingNestedPages || (!replacesWindow && sourcePage != page)
                     if (page == 1) pinRefreshRequired = false
                     // Neither content nor the read mark is applied here: both follow from the Room
                     // observation above, so there is exactly one path by which either can happen.
                     updateState {
+                        val branches = treeBranches.takeIf { replacesWindow } ?: it.retainedTreeBranches
                         it.copy(
                             isLoading = false,
                             isAppending = false,
                             isPrepending = false,
                             isRefreshing = false,
                             isRefreshingTail = false,
-                            peekedFloors = it.peekedFloors.filterValues { floor ->
-                                floor.page in remainingNestedPages || (!replacesWindow && floor.page != page)
-                            },
+                            peekedFloors = it.peekedFloors.filterValues { floor -> keepPage(floor.page) },
+                            retainedTreeBranches = branches.filterTo(mutableSetOf()) { (_, sourcePage) -> keepPage(sourcePage) },
                             scannedConversationPages = if (replacesWindow) emptySet() else it.scannedConversationPages,
                             pendingScroll = scrollTo ?: it.pendingScroll,
                         )
@@ -1696,6 +1718,8 @@ data class PostDetailUiState(
     val returnOrigin: ReturnOrigin? = null,
     /** Out-of-band floors loaded via Quote Peek or conversation scans without mutating Room. */
     internal val peekedFloors: Map<Int, PeekedFloor> = emptyMap(),
+    /** Loaded tree branches (root floor to source page). Other conversations on the same page stay out of the tree. */
+    internal val retainedTreeBranches: Set<Pair<Int, Int>> = emptySet(),
     /** Thread pages covered out-of-band by conversation scanning during this visit. */
     internal val scannedConversationPages: Set<Int> = emptySet(),
     /** Floors whose subtrees are currently collapsed in [NestedReplyMode.TREE]. */
@@ -1828,6 +1852,20 @@ internal fun PostDetailUiState.commentKey(index: Int): Any {
     return if (isCrossPageHotCopy(index)) "hot:$key" else key
 }
 
+private fun PostDetailUiState.replyGraph(mode: NestedReplyMode, extraFloors: Map<Int, PeekedFloor>) =
+    buildNestedReplyGraph(
+        comments = comments,
+        commentSourcePages = comments.indices.map(::sourcePage),
+        isFeatured = ::isFeaturedReply,
+        isCrossPageHotCopy = ::isCrossPageHotCopy,
+        mode = mode,
+        onlyAuthor = onlyAuthor,
+        showBlockedContent = showBlockedContent,
+        postId = postId,
+        peekedFloors = extraFloors,
+        collapsedTreeFloors = collapsedTreeFloors,
+    )
+
 /** Index the displayed order, not the order in the Room relation. */
 class ReadingIndex internal constructor(
     private val state: PostDetailUiState,
@@ -1856,19 +1894,7 @@ class ReadingIndex internal constructor(
             }
         }
 
-    private fun computeNestedGraph(): NestedReplyGraph =
-        buildNestedReplyGraph(
-            comments = state.comments,
-            commentSourcePages = state.comments.indices.map(state::sourcePage),
-            isFeatured = state::isFeaturedReply,
-            isCrossPageHotCopy = state::isCrossPageHotCopy,
-            mode = state.nestedReplyMode,
-            onlyAuthor = state.onlyAuthor,
-            showBlockedContent = state.showBlockedContent,
-            postId = state.postId,
-            peekedFloors = mergedExtraFloors,
-            collapsedTreeFloors = state.collapsedTreeFloors,
-        )
+    private fun computeNestedGraph(): NestedReplyGraph = state.replyGraph(state.nestedReplyMode, mergedExtraFloors)
 
     // Skip building the conversation graph during ordinary reading when nested display is OFF;
     // compute on demand if the reader opens Quote Peek, a Conversation Sheet, or floor actions.
@@ -1956,6 +1982,41 @@ internal fun PostDetailUiState.readingView(): PostDetailUiState {
     )
 }
 
+private fun PostDetailUiState.withRetainedTreeReplies(): PostDetailUiState {
+    if (nestedReplyMode != NestedReplyMode.TREE || onlyAuthor || retainedTreeBranches.isEmpty()) return this
+    val loaded = firstLoadedPage..lastLoadedPage
+    val pages = retainedTreeBranches.mapTo(mutableSetOf()) { (_, page) -> page }
+    val retained = peekedFloors.filterValues {
+        it.page in pages && it.page !in loaded && it.page <= totalPages && !it.content.isPinned
+    }
+    if (retained.isEmpty()) return this
+
+    // Resolve parents before assigning row indices. A refreshed page can contain unrelated floors,
+    // and edits or deletions can detach a previously nested reply from its root.
+    val graph = replyGraph(NestedReplyMode.OFF, retained)
+    val replies = buildList {
+        for ((root, children) in graph.childrenByRootFloor) {
+            val anchor = graph.floorContentByNumber.getValue(root)
+            if (anchor.page !in loaded || (anchor.content.isBlocked && !showBlockedContent)) continue
+            for (child in children) {
+                if (child.commentIndex != null || child.isMultiTarget) continue
+                // Prepending an earlier page can turn the retained root into an intermediate parent.
+                if (
+                    (root to child.sourcePage) in retainedTreeBranches ||
+                    graph.ancestorFloorsOf(child.floorNumber).any { (it to child.sourcePage) in retainedTreeBranches }
+                ) {
+                    add(child)
+                }
+            }
+        }
+    }
+    if (replies.isEmpty()) return this
+    return copy(
+        comments = comments + replies.map { it.comment },
+        commentPages = commentPages + replies.map { it.sourcePage },
+    )
+}
+
 /**
  * [readingView], kept across the updates that leave what it reads alone.
  *
@@ -1975,7 +2036,7 @@ internal class ReadingViewCache {
         val key = ReadingViewInputs(source)
         val cached = view
         if (cached != null && key == inputs) return source.withReadingFieldsOf(cached)
-        val ordered = source.readingView()
+        val ordered = source.withRetainedTreeReplies().readingView()
         val segmentKey = OpeningSegmentsInputs(ordered)
         val segments =
             if (segmentKey == openingSegmentInputs) {
@@ -2071,6 +2132,7 @@ private data class ReadingViewInputs(
     val onlyAuthor: Boolean,
     val nestedReplyMode: NestedReplyMode,
     val peekedFloors: Map<Int, PeekedFloor>,
+    val retainedTreeBranches: Set<Pair<Int, Int>>,
     val scannedConversationPages: Set<Int>,
     val collapsedTreeFloors: Set<Int>,
     val body: PostContent?,
@@ -2090,6 +2152,7 @@ private data class ReadingViewInputs(
         onlyAuthor = state.onlyAuthor,
         nestedReplyMode = state.nestedReplyMode,
         peekedFloors = state.peekedFloors,
+        retainedTreeBranches = state.retainedTreeBranches,
         scannedConversationPages = state.scannedConversationPages,
         collapsedTreeFloors = state.collapsedTreeFloors,
         body = state.body,
@@ -2161,7 +2224,10 @@ private class PreparedThread(val thread: ThreadSnapshot, state: PostDetailUiStat
     init {
         val source = mergeInto(state)
         loadedFloor = source.lastLoadedFloor()
-        readingViews.viewOf(source)
+        val reading = readingViews.viewOf(source)
+        if (source.retainedTreeBranches.isNotEmpty()) {
+            replyUids.addAll(requireNotNull(reading.readingIndex).authorUids)
+        }
     }
 
     fun mergeInto(state: PostDetailUiState): PostDetailUiState =

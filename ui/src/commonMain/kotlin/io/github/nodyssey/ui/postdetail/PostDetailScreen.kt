@@ -642,7 +642,7 @@ fun PostDetailScreen(
 
                 commentIndex != null -> current.commentPages.getOrNull(commentIndex) ?: current.firstLoadedPage
 
-                else -> current.commentPages.lastOrNull() ?: current.firstLoadedPage
+                else -> current.lastLoadedPage
             }
         }
     }
