@@ -1,3 +1,6 @@
+import java.util.Properties
+import java.util.zip.ZipFile
+
 plugins {
     id("plaza.android.application")
     id("plaza.android.compose")
@@ -200,6 +203,43 @@ android {
     )
 }
 
+// AGP packages the backportable profile in assets/dexopt. ART also looks for a
+// native profile in assets/art-profile when installing a standalone APK.
+@CacheableTask
+abstract class EmbedArtProfile : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val profileOutputs: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun embed() {
+        val index = checkNotNull(profileOutputs.asFileTree.singleOrNull { it.name == "dex-metadata-map.properties" }) {
+            "Expected one dex-metadata-map.properties from ${name.replaceFirst("embed", "compile")}"
+        }
+        val profiles = Properties()
+        index.inputStream().use { profiles.load(it) }
+        // API 31 is the first mapping for ART's 015 format. Older mappings use a different layout.
+        val relativePath = checkNotNull(profiles.getProperty("31")) {
+            "Missing API 31 in $index. Available keys: ${profiles.stringPropertyNames()}"
+        }
+        val metadata = index.resolveSibling(relativePath)
+        val profile = ZipFile(metadata).use { zip ->
+            val entry = checkNotNull(zip.getEntry("primary.prof")) { "Missing primary.prof in $metadata" }
+            zip.getInputStream(entry).use { it.readBytes() }
+        }
+        val header = "pro\u0000015\u0000".encodeToByteArray()
+        check(profile.size > header.size && profile.copyOf(header.size).contentEquals(header)) {
+            "Expected an ART 015 profile in $metadata"
+        }
+        val output = outputDirectory.file("art-profile/baseline.prof").get().asFile
+        output.parentFile.mkdirs()
+        output.writeBytes(profile)
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         val generateShortcuts =
@@ -208,6 +248,17 @@ androidComponents {
                 applicationId.set(variant.applicationId)
             }
         variant.sources.res?.addGeneratedSourceDirectory(generateShortcuts, GenerateShortcuts::outputDirectory)
+
+        if (variant.isMinifyEnabled) {
+            val name = variant.name.replaceFirstChar(Char::uppercaseChar)
+            // AGP exposes no public dex metadata artifact. Drop this task lookup once
+            // AGP packages the native profile or publishes its metadata through Artifacts.
+            val compiledProfile = tasks.named { it == "compile${name}ArtProfile" }
+            val embed = tasks.register<EmbedArtProfile>("embed${name}ArtProfile") {
+                profileOutputs.from(compiledProfile)
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(embed, EmbedArtProfile::outputDirectory)
+        }
     }
 }
 
