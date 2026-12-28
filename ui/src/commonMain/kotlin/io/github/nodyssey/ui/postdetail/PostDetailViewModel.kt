@@ -2000,7 +2000,13 @@ private fun PostDetailUiState.withRetainedTreeReplies(): PostDetailUiState {
             if (anchor.page !in loaded || (anchor.content.isBlocked && !showBlockedContent)) continue
             for (child in children) {
                 if (child.commentIndex != null || child.isMultiTarget) continue
-                if ((root to child.sourcePage) in retainedTreeBranches) add(child)
+                // Prepending an earlier page can turn the retained root into an intermediate parent.
+                if (
+                    (root to child.sourcePage) in retainedTreeBranches ||
+                    graph.ancestorFloorsOf(child.floorNumber).any { (it to child.sourcePage) in retainedTreeBranches }
+                ) {
+                    add(child)
+                }
             }
         }
     }

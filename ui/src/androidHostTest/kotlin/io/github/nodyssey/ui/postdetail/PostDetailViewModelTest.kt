@@ -947,6 +947,15 @@ class PostDetailViewModelTest {
         assertEquals(setOf(21), vm.uiState.value.readingIndex?.foldedFloors)
         vm.toggleTreeBranchCollapsed(11)
         assertEquals(11, vm.uiState.value.readingIndex?.treeRows?.last()?.rootFloor)
+
+        vm.loadPreviousPage()
+        advanceUntilIdle()
+        assertEquals(1..2, repository.cachedPages(42))
+        val rows = requireNotNull(vm.uiState.value.readingIndex).treeRows
+        assertEquals(listOf(1, 11, 21), rows.map { it.floorNumber })
+        assertEquals(1, rows.last().rootFloor)
+        assertEquals(11, rows.last().directParentFloor)
+        assertEquals(0, rows.last().extraCrossPageCount)
     }
 
     @Test
