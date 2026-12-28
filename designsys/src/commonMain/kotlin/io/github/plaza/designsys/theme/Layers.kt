@@ -595,7 +595,7 @@ fun rememberLiquidGlassBackdrop(
  * active); a no-op otherwise.
  */
 fun Modifier.liquidGlassBackdropSource(backdrop: LayerBackdrop?): Modifier =
-    // Backdrop 2.0.1 draws its children both to the screen and to the capture. Reuse the same
+    // Backdrop draws its children both to the screen and to the capture. Reuse the same
     // display list for both draws, especially when the pager sits inside the navigation capture.
     if (backdrop != null) layerBackdrop(backdrop).graphicsLayer() else this
 
