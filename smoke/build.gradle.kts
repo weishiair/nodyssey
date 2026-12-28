@@ -14,7 +14,7 @@ plugins {
 android {
     namespace = "io.github.nodyssey.smoke"
     compileSdk {
-        version = release(37) { minorApiLevel = 1 }
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
