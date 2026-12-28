@@ -22,6 +22,7 @@ import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -49,13 +50,18 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadSurface
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.navigation.TopLevelDestination
+import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.LocalSuspendLiquidGlass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -72,6 +78,9 @@ class NavigationDisplayTest {
     private val predictive = mutableStateOf(false)
     private val list = LazyListState()
     private val input = BackInput()
+    private val captureAllowed = mutableSetOf<NavKey>()
+    private val previewing = mutableStateOf(false)
+    private var feedBackdrop: LayerBackdrop? = null
     private var detailClicks = 0
     private lateinit var sharedScope: SharedTransitionScope
 
@@ -82,6 +91,7 @@ class NavigationDisplayTest {
         initiallyPredictive: Boolean = false,
         settleEntrance: Boolean = true,
         conversation: Boolean = false,
+        glass: Boolean = false,
     ) {
         predictive.value = initiallyPredictive
         val dispatcher = NavigationEventDispatcher().apply { addInput(input) }
@@ -103,6 +113,12 @@ class NavigationDisplayTest {
                         emptyMap()
                     },
                 ) {
+                    if (!LocalSuspendLiquidGlass.current) {
+                        DisposableEffect(key) {
+                            captureAllowed.add(key)
+                            onDispose { captureAllowed.remove(key) }
+                        }
+                    }
                     if (conversation && key is PostDetailKey && stack.topPage() === key) {
                         ModalBottomSheet(onDismissRequest = { error("Back dismissed the conversation") }) {
                             Text("Conversation")
@@ -142,8 +158,12 @@ class NavigationDisplayTest {
             },
         )
         compose.setContent {
-            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+            CompositionLocalProvider(
+                LocalNavigationEventDispatcherOwner provides owner,
+                LocalPlazaLayers provides LocalPlazaLayers.current.copy(frostedGlass = glass),
+            ) {
                 MaterialTheme {
+                    feedBackdrop = rememberFeedBackdrop(stack, previewing.value)
                     SharedTransitionLayout(Modifier.fillMaxSize().testTag("screen")) {
                         sharedScope = this
                         val entries = rememberDecoratedNavEntries(
@@ -157,6 +177,7 @@ class NavigationDisplayTest {
                             eink = false,
                             onBack = { stack.removeLastOrNull() },
                             sharedTransitionScope = this.takeIf { shared },
+                            onBackPreviewChange = { previewing.value = it },
                         )
                     }
                 }
@@ -317,6 +338,59 @@ class NavigationDisplayTest {
             assertEquals(listOf(PostListKey), stack.toList())
         }
         assertImmediateScroll()
+    }
+
+    @Test
+    fun `back preview transfers glass capture to the feed and cancellation restores the thread`() {
+        show(shared = true, initiallyPredictive = true, glass = true)
+        val thread = stack.last()
+        compose.runOnIdle { input.startAndProgress(NavigationEvent.EDGE_LEFT) }
+        advanceSceneFrames()
+        val layer = compose.runOnIdle {
+            assertTrue(captureAllowed.isEmpty())
+            val layer = checkNotNull(feedBackdrop).graphicsLayer
+            input.cancel()
+            layer
+        }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            assertNull(feedBackdrop)
+            assertTrue(layer.isReleased)
+            assertEquals(setOf(thread), captureAllowed)
+        }
+    }
+
+    @Test
+    fun `leaving home releases the pager layer and previewing search does not reacquire it`() {
+        val activeStack = mutableStateOf(listOf<NavKey>(PostListKey))
+        compose.setContent {
+            CompositionLocalProvider(LocalPlazaLayers provides LocalPlazaLayers.current.copy(frostedGlass = true)) {
+                feedBackdrop = rememberFeedBackdrop(activeStack.value, previewing.value)
+            }
+        }
+        val layer = compose.runOnIdle { checkNotNull(feedBackdrop).graphicsLayer }
+        compose.runOnIdle { activeStack.value = listOf(NotificationsKey) }
+        compose.runOnIdle {
+            assertTrue(layer.isReleased)
+            assertNull(feedBackdrop)
+            activeStack.value = listOf(PostListKey, SearchKey(), PostDetailKey(1L))
+            previewing.value = true
+        }
+        compose.runOnIdle { assertNull(feedBackdrop) }
+    }
+
+    @Test
+    fun `committing a back preview keeps the same pager graphics layer`() {
+        show(shared = true, initiallyPredictive = true, glass = true)
+        compose.runOnIdle { input.startAndProgress(NavigationEvent.EDGE_LEFT) }
+        advanceSceneFrames()
+        val layer = compose.runOnIdle { checkNotNull(feedBackdrop).graphicsLayer }
+        compose.runOnIdle { input.commit() }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            assertEquals(listOf(PostListKey), stack.toList())
+            assertSame(layer, checkNotNull(feedBackdrop).graphicsLayer)
+        }
     }
 
     @Test
@@ -488,8 +562,10 @@ class NavigationDisplayTest {
     private class BackInput : NavigationEventInput() {
         fun completeGesture() {
             startAndProgress(NavigationEvent.EDGE_LEFT)
-            dispatchOnBackCompleted()
+            commit()
         }
+
+        fun commit() = dispatchOnBackCompleted()
 
         fun startAndProgress(edge: Int) {
             dispatchOnBackStarted(NavigationEvent(progress = 0f, swipeEdge = edge))

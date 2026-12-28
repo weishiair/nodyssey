@@ -96,6 +96,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.Site
@@ -750,7 +751,7 @@ fun PostListScreen(
         }
     }
 
-    val feedBackdrop = rememberLiquidGlassBackdrop(LocalPlazaLayers.current.page)
+    val feedBackdrop = LocalFeedBackdrop.current ?: rememberLiquidGlassBackdrop()
     val floatingBottomBarHeight = LocalFloatingBottomBarHeight.current
     // Track the retracting/reappearing floating navigation bar with the same spatial spec so
     // scroll-collapsing the controls never drops them ahead of the bar itself.
@@ -1812,6 +1813,8 @@ private val Site.domain: String
  * (the screen, the pager, each board's feed), none of which has anything to do with the answer.
  */
 internal val LocalSelectedPostId = compositionLocalOf<Long?> { null }
+
+internal val LocalFeedBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 
 /**
  * One topic, as a card on the page (Lean 2a).

@@ -30,6 +30,7 @@ class NativeSheetLocalsTest {
             "LocalThreadBackGestureInProgress" to "transition scope of the presenting composition",
             // The tab bar under the presenting screen. The sheet covers it and keeps its own safe area.
             "LocalFloatingBottomBarHeight" to "tab bar under the presenting screen",
+            "LocalFeedBackdrop" to "pager capture shared with the presenting screen's tab bar",
             "LocalFixedBottomBarHeight" to "tab bar under the presenting screen",
             "LocalBottomBarSafeAreaOverlap" to "tab bar under the presenting screen",
             "LocalKeepBottomBarVisibleOnScroll" to "tab bar under the presenting screen",

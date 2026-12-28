@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,11 +39,12 @@ class BottomNavigationTabsTest {
     val compose = createComposeRule()
 
     private val selections = mutableListOf<TopLevelDestination>()
+    private val captureEnabled = mutableStateOf(true)
 
     private fun showGlassTabs() {
         compose.setContent {
             PlazaTheme(frostedGlass = true) {
-                val backdrop = requireNotNull(rememberLiquidGlassBackdrop())
+                val backdrop = rememberLiquidGlassBackdrop(enabled = captureEnabled.value)
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Box(Modifier.fillMaxWidth().height(56.dp).testTag("bottom-tabs")) {
@@ -74,6 +76,24 @@ class BottomNavigationTabsTest {
 
         compose.onNodeWithTag("bottom-tabs").performTouchInput {
             swipe(Offset(width / 6f, center.y), center)
+        }
+
+        compose.runOnIdle { assertEquals(listOf(TopLevelDestination.NOTIFICATIONS), selections) }
+    }
+
+    @Test
+    fun `a drag started during the return transition survives capture resuming`() {
+        captureEnabled.value = false
+        showGlassTabs()
+        val tabs = compose.onNodeWithTag("bottom-tabs")
+        tabs.performTouchInput {
+            down(Offset(width / 6f, center.y))
+            moveTo(Offset(width / 3f, center.y))
+        }
+        compose.runOnIdle { captureEnabled.value = true }
+        tabs.performTouchInput {
+            moveTo(center)
+            up()
         }
 
         compose.runOnIdle { assertEquals(listOf(TopLevelDestination.NOTIFICATIONS), selections) }

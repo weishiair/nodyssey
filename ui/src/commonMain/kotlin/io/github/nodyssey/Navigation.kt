@@ -1,6 +1,7 @@
 package io.github.nodyssey
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
@@ -73,6 +74,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.NotificationTab
 import io.github.nodyssey.data.session.AccountRepository
@@ -111,6 +113,7 @@ import io.github.nodyssey.ui.navigation.NodysseyNavigationItems
 import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.nodyssey.ui.notifications.NotificationsViewModel
 import io.github.nodyssey.ui.postlist.HomeFeedStates
+import io.github.nodyssey.ui.postlist.LocalFeedBackdrop
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.about_privacy
 import io.github.nodyssey.ui.resources.about_rss
@@ -135,7 +138,6 @@ import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.LocalSuspendLiquidGlass
-import io.github.plaza.designsys.theme.backdropGlass
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.flow.first
@@ -707,15 +709,20 @@ fun MainNavigation(
         // a shared-element route transition is in flight so moving scenes are not re-recorded into
         // an offscreen blur/lens pass on every animation frame.
         val webPageVisible = entries.lastOrNull()?.metadata?.get(WebPageKey) == true || composedWebPages.intValue > 0
+        // On return the pager is stationary beneath the departing thread. Sample it once for
+        // both the feed controls and tabs, without recording the moving navigation scene.
+        var previewingBack by remember { mutableStateOf(false) }
+        val feedBackdrop = rememberFeedBackdrop(backStack, previewingBack, enabled = !isListDetailExpanded && !webPageVisible)
         var sharedTransitionActive by remember { mutableStateOf(false) }
         val bottomBarSettled =
             bottomBarVisibility.currentState && bottomBarVisibility.targetState && bottomBarVisibility.isIdle
         val navBackdrop = rememberLiquidGlassBackdrop(
             layers.page,
-            enabled = !webPageVisible && !sharedTransitionActive && layers.backdropGlass && (
+            enabled = feedBackdrop == null && !webPageVisible && !sharedTransitionActive && (
                 bottomBarSettled || clipboardSnackbar.currentSnackbarData != null || composedNotices > 0
                 ),
         )
+        val floatingBackdrop = feedBackdrop ?: navBackdrop
         val overlayBottomClearance = remember { OverlayBottomClearanceState() }
         Box(Modifier.fillMaxSize()) {
             SinglePaneHingeAvoidance(
@@ -750,6 +757,7 @@ fun MainNavigation(
                     val openReportCompare = remember(backStack) { { backStack.add(ReportCompareKey) } }
                     val stickerNavigation = remember(backStack) { backStack.stickerNavigation() }
                     CompositionLocalProvider(
+                        LocalFeedBackdrop provides feedBackdrop,
                         // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                         LocalOpenNetworkCheck provides { openNetworkCheck() },
                         LocalKeepBottomBarVisibleOnScroll provides (touchExploration || isListDetailExpanded),
@@ -774,12 +782,13 @@ fun MainNavigation(
                             sceneStrategies = listOf(listDetailSceneStrategy),
                             sharedTransitionScope = this@SharedTransitionLayout,
                             sharedThreadTransitions = sharedThreadTransitions,
+                            onBackPreviewChange = { previewingBack = it },
                             onBack = navigateBack,
                         )
                     }
                 }
             }
-            CompositionLocalProvider(LocalLiquidGlassBackdrop provides navBackdrop) {
+            CompositionLocalProvider(LocalLiquidGlassBackdrop provides floatingBackdrop) {
                 FloatingBottomBarVisibility(
                     visibleState = bottomBarVisibility,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -791,7 +800,7 @@ fun MainNavigation(
                     )
                 }
             }
-            CompositionLocalProvider(LocalLiquidGlassBackdrop provides navBackdrop) {
+            CompositionLocalProvider(LocalLiquidGlassBackdrop provides floatingBackdrop) {
                 val navigationBottomClearance = if (useFloatingBottomBar && showNavigationSuite) bottomBarClearance else 0.dp
                 val clipboardSnackbarBottomClearance by animateDpAsState(
                     targetValue = maxOf(navigationBottomClearance, overlayBottomClearance.clearance),
@@ -814,6 +823,14 @@ fun MainNavigation(
             }
         }
     }
+}
+
+/** Keep one pager layer from the first back preview through the committed pop. */
+@Composable
+internal fun rememberFeedBackdrop(backStack: List<NavKey>, previewingBack: Boolean, enabled: Boolean = true): LayerBackdrop? {
+    val previewingFeed = previewingBack && backStack.lastOrNull() is PostDetailKey &&
+        backStack.getOrNull(backStack.lastIndex - 1) == PostListKey
+    return rememberLiquidGlassBackdrop(enabled = enabled && (previewingFeed || backStack.topPage() == PostListKey))
 }
 
 /** One notice slot per tab, shared by the page that opens 添加表情 and the page that pops back to it. */
@@ -1295,8 +1312,11 @@ internal fun stackScopedEntryProvider(
             val backGesture = LocalThreadBackGestureInProgress.current
             val sceneTransitionActive by remember(navTransition, sharedTransition) {
                 derivedStateOf {
-                    navTransition.currentState != navTransition.targetState ||
-                        navTransition.isRunning ||
+                    // After a cancelled preview Navigation 3 can leave the idle child at
+                    // PostExit → Visible. Only a pending entrance or exit needs an early pause.
+                    navTransition.isRunning ||
+                        navTransition.currentState == EnterExitState.PreEnter ||
+                        navTransition.targetState == EnterExitState.PostExit ||
                         sharedTransition?.isTransitionActive == true
                 }
             }
