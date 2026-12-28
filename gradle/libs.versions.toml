@@ -57,7 +57,7 @@ kotlinxDatetime = "0.8.0"
 materialColorUtilities = "5.0.1"
 # Kyant's Compose Multiplatform Liquid Glass / backdrop engine (Apache-2.0). Real-time background
 # layer sampling, blur, vibrancy and SDF lens refraction for floating chrome when 毛玻璃质感 is on.
-backdrop = "2.0.1"
+backdrop = "2.0.2"
 # Kyant's continuous-curvature (G2) rounded rectangles and capsules — the shape library `backdrop`
 # already depends on, declared so `:designsys` can draw its corners with it. Keep it on the version
 # `backdrop` resolves.

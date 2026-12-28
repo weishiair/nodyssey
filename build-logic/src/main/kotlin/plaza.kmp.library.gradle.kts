@@ -41,7 +41,7 @@ kotlin {
         // resolving a different compileSdk than the application it ships inside is a class of bug
         // that only shows up at runtime.
         compileSdk {
-            version = release(37) { minorApiLevel = 1 }
+            version = release(37) { minorApiLevel = 2 }
         }
         minSdk = 26
 
