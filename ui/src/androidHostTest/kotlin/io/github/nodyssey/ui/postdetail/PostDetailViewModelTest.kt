@@ -871,6 +871,60 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `tree refresh keeps loaded branches inline until paging takes over`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#1", isHot = true)
+        val other = FakePostRemoteDataSource.content("other").copy(floor = "#13")
+        fun reply(floor: Int) = FakePostRemoteDataSource.content("reply").copy(
+            floor = "#$floor",
+            commentId = floor.toLong(),
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#1", "/post-42-1#1")))),
+        )
+        var secondPage = listOf(reply(11), reply(12), other)
+        var secondPageGate: CompletableDeferred<Unit>? = null
+        remote.detailResult = { postId, page ->
+            if (page == 1) remote.gate = secondPageGate
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(root) else secondPage,
+            )
+        }
+        val vm = viewModel(settings = flowOf(UserSettings(nestedReplyMode = NestedReplyMode.TREE)))
+        advanceUntilIdle()
+        fun rows() = requireNotNull(vm.uiState.value.readingIndex).treeRows
+        fun children() = rows().filter { it.rootFloor == 1 && it.depth > 0 }.map { it.floorNumber }
+
+        vm.openConversation(1)
+        vm.scanConversationPages()
+        advanceUntilIdle()
+        vm.closeConversation()
+        vm.pullRefresh()
+        advanceUntilIdle()
+        assertEquals(2, rows().single().extraCrossPageCount)
+
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+
+        vm.pullRefresh()
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+        assertEquals(listOf(1, 11, 12), rows().map { it.floorNumber })
+        assertEquals(1..1, repository.cachedPages(42))
+
+        secondPage = listOf(reply(11), other, reply(14))
+        val gate = CompletableDeferred<Unit>()
+        secondPageGate = gate
+        vm.refreshPage(1)
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(11, 14), children())
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(1, 11, 14, 13), rows().map { it.floorNumber })
+    }
+
+    @Test
     fun `menu refresh targets the visible page and a failed nested refresh does not block paging back`() = runTest(dispatcher) {
         val root = FakePostRemoteDataSource.content("root").copy(floor = "#11")
         val reply = FakePostRemoteDataSource.content("reply").copy(
