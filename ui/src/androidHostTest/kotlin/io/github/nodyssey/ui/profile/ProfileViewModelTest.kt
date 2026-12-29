@@ -11,6 +11,8 @@ import io.github.nodyssey.data.ProfileRepository
 import io.github.nodyssey.data.UserProfile
 import io.github.nodyssey.data.session.FakeSessionCookieStore
 import io.github.nodyssey.data.session.SessionRepository
+import io.github.nodyssey.data.testSettingsRepository
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
@@ -20,6 +22,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,10 +34,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -267,11 +275,154 @@ class ProfileViewModelTest {
             assertEquals(6, viewModel.uiState.value.attendanceGain)
             assertEquals("签到成功", viewModel.uiState.value.attendanceMessage)
         }
+
+    @Test
+    fun `first check-in in 2027 week shows seasonal banner once and persists dismissal`() =
+        runTest(dispatcher) {
+            val store = testSettingsRepository(backgroundScope)
+            val siteZone = TimeZone.of("Asia/Shanghai")
+            val jan1 = LocalDate(2027, 1, 1).atStartOfDayIn(siteZone).toEpochMilliseconds()
+            val assets =
+                FakeAssetsRepository(
+                    signInResult = AttendanceResult(gain = 10, message = "签到成功"),
+                    attendanceDate = LocalDate(2027, 1, 1),
+                )
+            val viewModel =
+                ProfileViewModel(
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    profileRepository =
+                    FakeProfileRepository(
+                        UserProfile(
+                            uid = 31037,
+                            name = "缭雾",
+                            avatarUrl = "https://www.nodeseek.com/avatar/31037.png",
+                        ),
+                    ),
+                    assetsRepository = assets,
+                    settings = store,
+                    clock = AppClock { jan1 },
+                )
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+
+            viewModel.signInForToday(AttendanceMode.RANDOM)
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.showNewYear2027Banner)
+            assertEquals(1, viewModel.uiState.value.newYear2027CelebrationKey)
+
+            viewModel.consumeNewYear2027Celebration()
+            assertEquals(0, viewModel.uiState.value.newYear2027CelebrationKey)
+
+            viewModel.dismissNewYear2027Banner()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+            assertEquals(0, viewModel.uiState.value.newYear2027CelebrationKey)
+            assertTrue(store.settings.first { it.newYear2027GreetingSeen }.newYear2027GreetingSeen)
+        }
+
+    @Test
+    fun `guest profile banner follows local date across New Year midnight and window end`() =
+        runTest(dispatcher) {
+            val store = testSettingsRepository(backgroundScope)
+            val zone = TimeZone.currentSystemDefault()
+            val dec31 = LocalDate(2026, 12, 31)
+            val viewModel =
+                ProfileViewModel(
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, FakeSessionCookieStore())),
+                    profileRepository = FakeProfileRepository(),
+                    assetsRepository = FakeAssetsRepository(),
+                    settings = store,
+                    clock = AppClock { dec31.atStartOfDayIn(zone).toEpochMilliseconds() },
+                )
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+
+            viewModel.onDateChanged(LocalDate(2027, 1, 1))
+            assertTrue(viewModel.uiState.value.showNewYear2027Banner)
+            assertEquals(1, viewModel.uiState.value.newYear2027CelebrationKey)
+
+            viewModel.consumeNewYear2027Celebration()
+            assertEquals(0, viewModel.uiState.value.newYear2027CelebrationKey)
+
+            viewModel.onDateChanged(LocalDate(2027, 1, 4))
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+        }
+
+    @Test
+    fun `signed-in user crossing midnight with Dec 31 check-in does not misfire 2027 banner until 2027 check-in`() =
+        runTest(dispatcher) {
+            val store = testSettingsRepository(backgroundScope)
+            val siteZone = TimeZone.of("Asia/Shanghai")
+            var nowMillis = LocalDate(2026, 12, 31).atStartOfDayIn(siteZone).toEpochMilliseconds()
+            val assets =
+                FakeAssetsRepository(
+                    gain = 5,
+                    signInResult = AttendanceResult(gain = 10, message = "签到成功"),
+                    attendanceDate = LocalDate(2026, 12, 31),
+                )
+            val viewModel =
+                ProfileViewModel(
+                    session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+                    profileRepository =
+                    FakeProfileRepository(
+                        UserProfile(
+                            uid = 31037,
+                            name = "缭雾",
+                            avatarUrl = "https://www.nodeseek.com/avatar/31037.png",
+                        ),
+                    ),
+                    assetsRepository = assets,
+                    settings = store,
+                    clock = AppClock { nowMillis },
+                )
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.hasSignedInToday)
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+
+            // Crossing Asia/Shanghai midnight refreshes today's attendance receipt so the button
+            // becomes actionable again, while never misfiring the 2027 greeting off Dec 31's receipt.
+            nowMillis = LocalDate(2027, 1, 1).atStartOfDayIn(siteZone).toEpochMilliseconds()
+            assets.attendanceDate = LocalDate(2027, 1, 1)
+            assets.gain = null
+            viewModel.onSiteDateChanged(LocalDate(2027, 1, 1))
+            advanceUntilIdle()
+
+            assertEquals(2, assets.refreshCount)
+            assertFalse(viewModel.uiState.value.hasSignedInToday)
+            assertFalse(viewModel.uiState.value.showNewYear2027Banner)
+            assertEquals(0, viewModel.uiState.value.newYear2027CelebrationKey)
+
+            // Completing an actual 2027 check-in via the chooser flow triggers the greeting once.
+            viewModel.requestAttendance()
+            assertTrue(viewModel.uiState.value.choosingAttendanceMode)
+            viewModel.signInForToday(AttendanceMode.RANDOM)
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.hasSignedInToday)
+            assertTrue(viewModel.uiState.value.showNewYear2027Banner)
+            assertEquals(1, viewModel.uiState.value.newYear2027CelebrationKey)
+        }
+
+    @Test
+    fun `siteDates schedules refresh at Asia Shanghai midnight regardless of device timezone`() =
+        runTest(dispatcher) {
+            val siteZone = TimeZone.of("Asia/Shanghai")
+            val siteMidnight = LocalDate(2027, 1, 1).atStartOfDayIn(siteZone).toEpochMilliseconds()
+            // Start 1 ms before Asia/Shanghai midnight (e.g. 00:59:59.999 in Asia/Tokyo).
+            val clock = AppClock { siteMidnight - 1 + testScheduler.currentTime }
+
+            val emitted = siteDates(clock).take(2).toList()
+            assertEquals(listOf(LocalDate(2026, 12, 31), LocalDate(2027, 1, 1)), emitted)
+            assertEquals(siteMidnight, clock.nowMillis())
+        }
 }
 
 private class FakeAssetsRepository(
-    private val gain: Int? = null,
+    var gain: Int? = null,
     private val signInResult: AttendanceResult? = null,
+    var attendanceDate: LocalDate = TODAY,
 ) : AssetsRepository {
     private val status = MutableStateFlow<AttendanceStatus?>(null)
     var refreshCount = 0
@@ -287,7 +438,7 @@ private class FakeAssetsRepository(
         refreshCount++
         return AttendanceStatus(
             uid = uid,
-            date = TODAY,
+            date = attendanceDate,
             hasSignedIn = gain != null,
             gain = gain,
         ).also { status.value = it }
@@ -298,7 +449,7 @@ private class FakeAssetsRepository(
         val result = requireNotNull(signInResult) { "Not used" }
         // The real repository publishes today's receipt as part of signing in, and 账户与成长 reads
         // the same flow — so does the screen under test.
-        status.value = AttendanceStatus(uid = 31037, date = TODAY, hasSignedIn = true, gain = result.gain)
+        status.value = AttendanceStatus(uid = 31037, date = attendanceDate, hasSignedIn = true, gain = result.gain)
         return result
     }
 

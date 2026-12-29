@@ -209,6 +209,8 @@ class SettingsRepository(
                 updateDevChannel = preferences[KEY_UPDATE_DEV_CHANNEL] ?: devChannelDefault,
                 onboardingSeen = preferences[KEY_ONBOARDING_SEEN] ?: false,
                 oneHandTipDismissed = preferences[KEY_ONE_HAND_TIP_DISMISSED] ?: false,
+                newYear2027ThemeUnlocked = preferences[KEY_NEW_YEAR_2027_THEME_UNLOCKED] ?: false,
+                newYear2027GreetingSeen = preferences[KEY_NEW_YEAR_2027_GREETING_SEEN] ?: false,
             )
         }
 
@@ -415,6 +417,12 @@ class SettingsRepository(
 
     /** The note in 通知's blank saying it is 单手模式 — closed once, closed for good. */
     suspend fun dismissOneHandTip() = edit { it[KEY_ONE_HAND_TIP_DISMISSED] = true }
+
+    /** Records that the 2027 New Year easter egg theme has been unlocked on this device. */
+    suspend fun unlockNewYear2027Theme() = edit { it[KEY_NEW_YEAR_2027_THEME_UNLOCKED] = true }
+
+    /** Records that the seasonal 2027 New Year greeting banner on 我的 has been shown or dismissed. */
+    suspend fun markNewYear2027GreetingSeen() = edit { it[KEY_NEW_YEAR_2027_GREETING_SEEN] = true }
 
     suspend fun setUpdateCheckOnLaunch(enabled: Boolean) =
         edit { it[KEY_UPDATE_CHECK_ON_LAUNCH] = enabled }
@@ -1058,6 +1066,8 @@ class SettingsRepository(
         private val KEY_LAST_CLIPBOARD_POST_LINK = stringPreferencesKey("last_clipboard_post_link")
         private val KEY_ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         private val KEY_ONE_HAND_TIP_DISMISSED = booleanPreferencesKey("one_hand_tip_dismissed")
+        private val KEY_NEW_YEAR_2027_THEME_UNLOCKED = booleanPreferencesKey("new_year_2027_theme_unlocked")
+        private val KEY_NEW_YEAR_2027_GREETING_SEEN = booleanPreferencesKey("new_year_2027_greeting_seen")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         private val KEY_NOTIFICATION_POLL_MINUTES = intPreferencesKey("notification_poll_minutes")
         private val KEY_NOTIFICATIONS_WIFI_ONLY = booleanPreferencesKey("notifications_wifi_only")
@@ -1449,6 +1459,10 @@ data class UserSettings(
      * 通知 is where the blank is most often taken for a layout bug, so it is where the note sits.
      */
     val oneHandTipDismissed: Boolean = false,
+    /** Whether the 2027 New Year easter egg memorial palette has been unlocked. */
+    val newYear2027ThemeUnlocked: Boolean = false,
+    /** Whether the seasonal 2027 New Year greeting card on 我的 has been seen or dismissed. */
+    val newYear2027GreetingSeen: Boolean = false,
 ) {
     /**
      * Whether 毛玻璃质感 is active for the chosen bottom-bar style. Switching to the classic docked

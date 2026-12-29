@@ -2795,4 +2795,27 @@
     <string name="message_thread_note_empty">还没有写备注，记一句方便下次一眼认出</string>
     <string name="message_thread_note_add">写备注</string>
     <string name="message_thread_note_edit">编辑</string>
+
+    <!-- 2027 New Year easter egg: 关于页彩蛋、纪念配色与个人页首签引子 -->
+    <string name="settings_preset_starlight_2027">岁首星辉 2027</string>
+    <string name="settings_new_year_2027_badge">2027 纪念</string>
+    <string name="settings_new_year_2027_hint">彩蛋解锁 · 暖宣鎏金与午夜星辉</string>
+    <string name="settings_new_year_2027_applied">使用中</string>
+    <string name="about_new_year_2027_taps_left">再点 %1$d 下，开启 2027 航程…</string>
+    <string name="about_new_year_2027_logo_cd">应用徽标</string>
+    <string name="new_year_2027_card_kicker">NODYSSEY AIR · 2027 航程纪念卡</string>
+    <string name="new_year_2027_card_title">2027 新年快乐</string>
+    <string name="new_year_2027_card_body">2026 的帖子与节点都已归档。愿新的一年鸡腿常满、线路直连、小鸡稳稳在线，下一程继续同行。</string>
+    <string name="new_year_2027_card_reward_title">已解锁隐藏配色：岁首星辉 2027</string>
+    <string name="new_year_2027_card_reward_hint">浅色暖宣鎏金，深色午夜星辉，随时可在「设置 › 主题」切换。</string>
+    <string name="new_year_2027_card_apply_theme">换上 2027 配色</string>
+    <string name="new_year_2027_card_theme_applied">已使用 2027 配色</string>
+    <string name="new_year_2027_card_share">分享祝福</string>
+    <string name="new_year_2027_card_close">收下祝福</string>
+    <string name="new_year_2027_share_text">🎉 我在 Nodyssey Air %1$s 解锁了 2027 跨年彩蛋与「岁首星辉 2027」纪念配色！祝 2027 鸡腿常满、节点不失联。</string>
+    <string name="profile_new_year_2027_title_signed">2027 新年快乐 · 首签大吉</string>
+    <string name="profile_new_year_2027_title_guest">2027 新年快乐</string>
+    <string name="profile_new_year_2027_body">愿新年鸡腿满满、节点低延迟！去「关于 Nodyssey Air」连点几下 N 徽标，藏着一份 2027 纪念小礼物。</string>
+    <string name="profile_new_year_2027_explore">去「关于」看看</string>
+    <string name="profile_new_year_2027_dismiss">知道了</string>
 </resources>

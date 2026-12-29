@@ -82,6 +82,7 @@ import io.github.nodyssey.ui.resources.settings_seed_edit
 import io.github.nodyssey.ui.resources.settings_seed_name
 import io.github.nodyssey.ui.resources.settings_theme
 import io.github.nodyssey.ui.resources.settings_theme_preview
+import io.github.nodyssey.ui.settings.NewYear2027ThemeCard
 import io.github.nodyssey.ui.settings.SettingsGroup
 import io.github.nodyssey.ui.settings.SettingsItemGap
 import io.github.nodyssey.ui.settings.SettingsMenuRow
@@ -250,6 +251,17 @@ fun ThemeSettingsScreen(
                             onEdit = { sheet = SeedSheetMode.EDIT },
                         )
                 }
+            }
+
+            if (settings.newYear2027ThemeUnlocked || settings.presetId == NEW_YEAR_2027_PRESET_ID) {
+                val starlightSelected =
+                    activeHoliday == null &&
+                        settings.colorSource == ColorSource.PRESET &&
+                        settings.presetId == NEW_YEAR_2027_PRESET_ID
+                NewYear2027ThemeCard(
+                    selected = starlightSelected,
+                    onSelect = { onPresetSelected(NEW_YEAR_2027_PRESET_ID) },
+                )
             }
 
             if (!inHolidaySeason || settings.einkMode) {

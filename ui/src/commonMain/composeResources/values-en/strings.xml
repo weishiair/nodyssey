@@ -2492,4 +2492,26 @@
     <string name="message_thread_note_empty">No note yet — add one to recognise them at a glance</string>
     <string name="message_thread_note_add">Add note</string>
     <string name="message_thread_note_edit">Edit</string>
+
+    <string name="settings_preset_starlight_2027">Starlight 2027</string>
+    <string name="settings_new_year_2027_badge">2027 Edition</string>
+    <string name="settings_new_year_2027_hint">Easter egg · warm gold &amp; midnight blue</string>
+    <string name="settings_new_year_2027_applied">Active</string>
+    <string name="about_new_year_2027_taps_left">%1$d more taps to board 2027…</string>
+    <string name="about_new_year_2027_logo_cd">App emblem</string>
+    <string name="new_year_2027_card_kicker">NODYSSEY AIR · 2027 VOYAGE PASS</string>
+    <string name="new_year_2027_card_title">Happy New Year 2027</string>
+    <string name="new_year_2027_card_body">2026&apos;s threads and nodes are archived. Wishing you full drumsticks, direct routes, and steady uptime throughout 2027.</string>
+    <string name="new_year_2027_card_reward_title">Unlocked hidden theme: Starlight 2027</string>
+    <string name="new_year_2027_card_reward_hint">Warm gold on ivory by day, champagne starlight by night — available anytime in Settings › Theme.</string>
+    <string name="new_year_2027_card_apply_theme">Apply 2027 theme</string>
+    <string name="new_year_2027_card_theme_applied">2027 theme active</string>
+    <string name="new_year_2027_card_share">Share wish</string>
+    <string name="new_year_2027_card_close">Cheers</string>
+    <string name="new_year_2027_share_text">🎉 I unlocked the 2027 New Year easter egg and the Starlight 2027 theme in Nodyssey Air %1$s! Wishing you steady routes and a great 2027.</string>
+    <string name="profile_new_year_2027_title_signed">Happy 2027 · First check-in</string>
+    <string name="profile_new_year_2027_title_guest">Happy New Year 2027</string>
+    <string name="profile_new_year_2027_body">Wishing you plenty of drumsticks and low latency! Try tapping the N badge in About Nodyssey Air a few times for a 2027 keepsake.</string>
+    <string name="profile_new_year_2027_explore">Open About</string>
+    <string name="profile_new_year_2027_dismiss">Dismiss</string>
 </resources>
