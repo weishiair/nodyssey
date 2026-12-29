@@ -5,8 +5,11 @@ import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Typeface
 import android.os.Build
+import androidx.core.graphics.createBitmap
 import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
+import coil3.getExtra
 import coil3.request.Options
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
@@ -14,6 +17,7 @@ import coil3.svg.css
 import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGExternalFileResolver
+import io.github.plaza.designsys.image.InlineSvgPreview
 import okio.Buffer
 import okio.BufferedSource
 import java.util.Locale
@@ -119,9 +123,8 @@ class CompatSvgParser(
 }
 
 /**
- * Parses an SVG into [VectorSvg], whose [asImage] returns a viewport-bounded vector [Picture]
- * instead of Coil's built-in `SvgImage` (which leaves `RenderOptions.viewPort` unset and therefore
- * draws at full window canvas size whenever `renderToBitmap = false`).
+ * [VectorSvg] gives AndroidSVG an explicit viewport for both inline previews and zoomable pictures.
+ * Coil's built-in vector image otherwise takes its viewport from the full window canvas.
  */
 @OptIn(ExperimentalCoilApi::class)
 private object VectorSvgParser : Svg.Parser {
@@ -139,6 +142,7 @@ private class VectorSvg(
     private val declaredHeight: Float = svg.documentHeight
     private val declaredViewBox = svg.documentViewBox
     private var renderOptions: RenderOptions? = null
+    private var inlinePreview = false
 
     override var viewBox: Svg.ViewBox?
         get() = svg.documentViewBox?.let { Svg.ViewBox(it.left, it.top, it.right, it.bottom) }
@@ -162,12 +166,20 @@ private class VectorSvg(
     }
 
     override fun options(options: Options) {
+        inlinePreview = options.getExtra(InlineSvgPreview)
         options.css?.let { css ->
             renderOptions = RenderOptions().css(css)
         }
     }
 
     override fun asImage(width: Int, height: Int): Image {
+        // Coil's renderToBitmap is factory-wide. Rasterize only the measured inline request
+        // at Coil's bounded decode size so scrolling never replays the paths on every frame.
+        if (inlinePreview) {
+            val bitmap = createBitmap(width, height)
+            svg.renderToCanvas(Canvas(bitmap), renderOptions)
+            return bitmap.asImage()
+        }
         val (intrinsicWidth, intrinsicHeight) = intrinsicDimensions(fallbackWidth = width, fallbackHeight = height)
         val picture = svg.renderToPicture(intrinsicWidth, intrinsicHeight, renderOptions)
         return VectorSvgImage(picture = picture, width = intrinsicWidth, height = intrinsicHeight)

@@ -1,5 +1,6 @@
 package io.github.nodyssey.platform
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,10 +11,13 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
+import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.request.SuccessResult
 import coil3.size.Size
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
+import io.github.plaza.designsys.image.inlineSvgPreview
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.FileSystem
@@ -22,7 +26,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
@@ -31,6 +37,36 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CompatSvgParserTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun `scrolling reuses the inline bitmap while zoom keeps the original vector for the same file`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = files.newFile("post.svg")
+        file.writeText("""<svg viewBox="0 0 800 400"><rect width="800" height="400" fill="red"/></svg>""")
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val original = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
+        val preview = original.newBuilder().inlineSvgPreview(320, 160).build()
+        try {
+            val measured = loader.execute(original) as SuccessResult
+            assertEquals(800, measured.image.width)
+            val bitmap = (loader.execute(preview) as SuccessResult).image as BitmapImage
+            assertEquals(320, bitmap.width)
+            assertEquals(160, bitmap.height)
+            assertEquals(Color.RED, bitmap.bitmap.getPixel(319, 159))
+
+            val zoom = loader.execute(original) as SuccessResult
+            assertFalse(zoom.image is BitmapImage)
+            assertEquals(800, zoom.image.width)
+            val cached = loader.execute(preview) as SuccessResult
+            assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
+            assertTrue(cached.image is BitmapImage)
+        } finally {
+            loader.shutdown()
+        }
+    }
+
     /**
      * The regression this exists for, stated as the difference it makes: the same bytes that the
      * stock parser refuses parse fine through ours. A `Check.Place` report is a character grid, so

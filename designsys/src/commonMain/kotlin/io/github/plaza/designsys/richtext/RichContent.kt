@@ -121,6 +121,7 @@ import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.inlineSvgPreview
 import io.github.plaza.designsys.image.naturalSize
 import io.github.plaza.designsys.image.platformDefersBlockImages
 import io.github.plaza.designsys.image.rememberAnimatedPainter
@@ -868,7 +869,7 @@ private fun BlockImage(
                             } else {
                                 with(density) {
                                     val height = displayWidth * (natural.height.toFloat() / natural.width.toFloat())
-                                    size(displayWidth.roundToPx(), height.roundToPx())
+                                    inlineSvgPreview(displayWidth.roundToPx(), height.roundToPx())
                                 }
                             }
                         }
