@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -528,6 +530,11 @@ internal fun ZoomableImage(
 
     var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
     var animation by remember(request) { mutableStateOf<AnimatedSvgImage?>(null) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val player = animation?.takeIf {
+        isCurrentPage && lifecycle == Lifecycle.State.RESUMED && it.width > 0 && it.height > 0
+    }
+    var playing by remember(player) { mutableStateOf(false) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
     val moreLabel = stringResource(Res.string.action_more)
     Box(
@@ -548,25 +555,28 @@ internal fun ZoomableImage(
         contentAlignment = Alignment.Center,
     ) {
         key(retryToken, allowMetered) {
-            val player = animation?.takeIf {
-                val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-                isCurrentPage && lifecycle == Lifecycle.State.RESUMED
-            }
-            var playing by remember(player) { mutableStateOf(false) }
             // ZoomImage stays on top for gestures. Match its displayed bounds without resizing
             // the browser viewport on every pinch or pan.
             if (player != null) {
                 player.Playback(
                     modifier = Modifier
+                        // VerticalReadMode starts at full width, even for multi-screen reports.
+                        .wrapContentHeight(unbounded = true)
+                        .heightIn(max = with(LocalDensity.current) { 8192.toDp() })
                         .aspectRatio(player.width.toFloat() / player.height)
                         .graphicsLayer {
                             val rect = zoom.contentDisplayRectF
+                            if (size.isEmpty() || rect.width <= 0f || rect.height <= 0f) {
+                                alpha = 0f
+                                return@graphicsLayer
+                            }
                             scaleX = rect.width / size.width
                             scaleY = scaleX
                             translationX = rect.center.x - zoom.containerSize.width / 2f
                             translationY = rect.center.y - zoom.containerSize.height / 2f + dragY
                         },
                     onReady = { playing = true },
+                    onFailed = { animation = null },
                 )
             }
             CoilZoomAsyncImage(
@@ -576,7 +586,9 @@ internal fun ZoomableImage(
                     .fillMaxSize()
                     .graphicsLayer {
                         translationY = dragY
-                        alpha = if (playing) 0f else 1f
+                        if (playing && zoom.contentDisplayRectF.width > 0f && zoom.contentDisplayRectF.height > 0f) {
+                            alpha = 0f
+                        }
                     }
                     .semantics {
                         onLongClick(label = moreLabel) {

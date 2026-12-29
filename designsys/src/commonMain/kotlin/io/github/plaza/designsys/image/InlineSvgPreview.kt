@@ -9,10 +9,17 @@ import coil3.request.ImageRequest
 
 internal expect val platformUsesVectorSvg: Boolean
 
+/** An inline still with a play badge. The full-screen request owns the source bytes. */
+class AnimatedSvgPreview(val still: Image) : Image by still
+
 /** Coil draws the still. Only the current full-screen page mounts the player. */
 interface AnimatedSvgImage : Image {
     @Composable
-    fun Playback(modifier: Modifier, onReady: () -> Unit)
+    fun Playback(
+        modifier: Modifier,
+        onReady: () -> Unit,
+        onFailed: () -> Unit,
+    )
 }
 
 val InlineSvgPreview = Extras.Key<IntSize?>(default = null)

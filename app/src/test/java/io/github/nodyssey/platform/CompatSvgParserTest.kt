@@ -18,6 +18,7 @@ import coil3.size.Size
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
 import io.github.plaza.designsys.image.AnimatedSvgImage
+import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.inlineSvgPreview
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
@@ -48,6 +49,7 @@ class CompatSvgParserTest {
         val animations = listOf(
             """<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/>""",
             """<style>@keyframes blink { to { opacity: 0 } } rect { animation: blink 1s infinite }</style>""",
+            """<g style="fill:red; -webkit-animation-name: blink"/>""",
         )
         try {
             animations.forEachIndexed { index, animation ->
@@ -56,13 +58,14 @@ class CompatSvgParserTest {
                 val original = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
                 val preview = original.newBuilder().inlineSvgPreview(40, 20).build()
                 val still = (loader.execute(preview) as SuccessResult).image
-                assertTrue(still is AnimatedSvgImage)
+                assertTrue(still is AnimatedSvgPreview)
+                assertTrue((still as AnimatedSvgPreview).still is BitmapImage)
                 assertEquals(40, still.width)
                 assertTrue(countNonTransparentPixels(still) > 0)
                 val full = (loader.execute(original) as SuccessResult).image
                 assertTrue(full is AnimatedSvgImage)
                 assertEquals(80, full.width)
-                assertTrue((loader.execute(preview) as SuccessResult).image is AnimatedSvgImage)
+                assertTrue((loader.execute(preview) as SuccessResult).image is AnimatedSvgPreview)
             }
         } finally {
             loader.shutdown()
@@ -76,11 +79,49 @@ class CompatSvgParserTest {
     }
 
     @Test
+    fun `disabled CSS animations and animation-like text stay static`() = runTest {
+        val svg = """
+            <svg viewBox="0 0 80 40">
+                <style>@media (prefers-reduced-motion: reduce) { .badge { animation: none; } }</style>
+                <text>animation: spin 1s, style="animation: spin 1s"</text>
+                <rect width="80" height="40" style="animation-name: none !important"/>
+            </svg>
+        """.trimIndent()
+        assertFalse(decodeVector(svg, Size.ORIGINAL).image is AnimatedSvgImage)
+    }
+
+    @Test
     fun `a subpixel SVG divider still decodes to a visible row`() = runTest {
         val svg = """<svg viewBox="0 0 800 1"><rect width="800" height="1" fill="red"/></svg>"""
         val bitmap = previewBitmap(svg, width = 320, height = 0)
         assertEquals(1, bitmap.height)
         assertTrue(Color.alpha(bitmap.getPixel(160, 0)) > 0)
+    }
+
+    @Test
+    fun `inline previews do not retain source bytes for animation playback`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val animatedFile = files.newFile("animated-preview.svg").apply {
+            writeText("""<svg viewBox="0 0 80 40"><animate attributeName="opacity" from="0" to="1" dur="1s"/><rect width="80" height="40"/></svg>""")
+        }
+        val stillFile = files.newFile("still-preview.svg").apply {
+            writeText("""<svg viewBox="0 0 80 40"><rect width="80" height="40"/></svg>""")
+        }
+        try {
+            val animatedOriginal = ImageRequest.Builder(context).data(animatedFile).size(Size.ORIGINAL).build()
+            val original = ImageRequest.Builder(context).data(stillFile).size(Size.ORIGINAL).build()
+            val animatedPreview = (loader.execute(animatedOriginal.newBuilder().inlineSvgPreview(40, 20).build()) as SuccessResult).image
+            val stillPreview = (loader.execute(original.newBuilder().inlineSvgPreview(40, 20).build()) as SuccessResult).image
+            val stillOriginal = (loader.execute(original) as SuccessResult).image
+            val animatedFull = (loader.execute(animatedOriginal) as SuccessResult).image
+
+            assertFalse(animatedPreview is AnimatedSvgImage)
+            assertEquals(stillPreview.size, animatedPreview.size)
+            assertEquals(stillOriginal.size + animatedFile.length(), animatedFull.size)
+        } finally {
+            loader.shutdown()
+        }
     }
 
     @Test

@@ -119,6 +119,7 @@ import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
 import io.github.plaza.designsys.image.AnimatedAsyncImage
 import io.github.plaza.designsys.image.AnimatedSvgImage
+import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
@@ -900,7 +901,7 @@ private fun BlockImage(
                     onSuccess = { success ->
                         phase = InlineImagePhase.Success
                         val image = success.result.image
-                        animated = image is AnimatedSvgImage
+                        animated = image is AnimatedSvgImage || image is AnimatedSvgPreview
                         // First write wins: an SVG's second, sharp decode comes back at display
                         // size in physical pixels, and recording that as "natural" would grow the
                         // image a density-multiple per pass.
@@ -952,20 +953,24 @@ private fun BlockImage(
                     }
                 }
             }
-            if (animated && phase == InlineImagePhase.Success) {
+            if (animated && phase == InlineImagePhase.Success && displayWidth >= 44.dp && pendingHeight >= 40.dp) {
+                val compactBadge = displayWidth < 120.dp || pendingHeight < 48.dp
+                val eink = LocalEinkMode.current
                 Surface(
                     modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.sm),
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f),
-                    contentColor = Color.White,
+                    color = if (eink) MaterialTheme.colorScheme.surface else Color.Black.copy(alpha = 0.62f),
+                    contentColor = if (eink) MaterialTheme.colorScheme.onSurface else Color.White,
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(horizontal = if (compactBadge) 6.dp else 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         PlazaIcon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(stringResource(Res.string.richtext_image_play), style = MaterialTheme.typography.labelMedium)
+                        if (!compactBadge) {
+                            Text(stringResource(Res.string.richtext_image_play), style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

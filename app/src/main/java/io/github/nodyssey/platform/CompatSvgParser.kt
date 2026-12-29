@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Build
 import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.createBitmap
+import coil3.BitmapImage
 import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
@@ -21,6 +22,7 @@ import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGExternalFileResolver
 import io.github.plaza.designsys.image.AndroidAnimatedSvg
+import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.InlineSvgPreview
 import okio.Buffer
 import okio.BufferedSource
@@ -46,10 +48,13 @@ class CompatSvgParser(
         val rewritten = if (declaresNonUtf8Encoding(text)) null else rewriteForAndroidSvg(text, PaintMetrics)
         val parsed = delegate.parse(rewritten?.let { Buffer().writeUtf8(it) } ?: Buffer().write(bytes))
         val markup = if ("<!--" in text || "/*" in text) COMMENTS.replace(text, "") else text
-        if (!ANIMATION.containsMatchIn(markup)) return parsed
+        if (!containsAnimation(markup)) return parsed
         return object : Svg by parsed {
-            override fun asImage(width: Int, height: Int): Image =
-                AndroidAnimatedSvg(parsed.asImage(width, height), bytes.base64())
+            override fun asImage(width: Int, height: Int): Image {
+                val still = parsed.asImage(width, height)
+                if (still is BitmapImage) return AnimatedSvgPreview(still)
+                return AndroidAnimatedSvg(still, bytes.toByteArray())
+            }
         }
     }
 
@@ -111,11 +116,22 @@ class CompatSvgParser(
     }
 
     companion object {
-        private val ANIMATION = Regex(
-            """<(?:[\w.-]+:)?(?:animate(?:Motion|Transform|Color)?|set)\b|(?:^|[\s;{"'])(?:-webkit-)?animation(?:-name)?\s*:""",
+        private val SMIL_ANIMATION = Regex(
+            """<(?:[\w.-]+:)?(?:animate(?:Motion|Transform|Color)?|set)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val CSS_ANIMATION = Regex(
+            """(?:^|[;{])\s*(?:-webkit-)?animation(?:-name)?\s*:(?!\s*none\b)\s*[^\s;}]""",
             RegexOption.IGNORE_CASE,
         )
         private val COMMENTS = Regex("""<!--.*?-->|/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
+
+        private fun containsAnimation(markup: String): Boolean {
+            if (SMIL_ANIMATION.containsMatchIn(markup)) return true
+            if (!markup.contains("animation", ignoreCase = true)) return false
+            return STYLE_BLOCK.findAll(markup).any { CSS_ANIMATION.containsMatchIn(it.groupValues[2]) } ||
+                TAG.findAll(markup).mapNotNull { extractInlineStyle(it.value) }.any(CSS_ANIMATION::containsMatchIn)
+        }
 
         fun decoderFactory(): SvgDecoder.Factory {
             SVG.registerExternalFileResolver(SystemSvgFontResolver)
