@@ -146,6 +146,8 @@ import io.github.nodyssey.ui.resources.settings_shared_element
 import io.github.nodyssey.ui.resources.settings_shared_element_hint
 import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
+import io.github.nodyssey.ui.resources.settings_show_comment_rewards
+import io.github.nodyssey.ui.resources.settings_show_comment_rewards_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts_hint
 import io.github.nodyssey.ui.resources.settings_sticker_preview_caption
@@ -224,6 +226,7 @@ fun SettingsRoute(
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
+        onShowCommentRewardsChange = viewModel::setShowCommentRewards,
         onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
@@ -305,6 +308,7 @@ fun SettingsScreen(
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
+    onShowCommentRewardsChange: (Boolean) -> Unit = {},
     onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
@@ -486,6 +490,16 @@ fun SettingsScreen(
                 icon = PlazaIcons.SwapHoriz,
                 checked = settings.replyActionsSpread,
                 onCheckedChange = onReplyActionsSpreadChange,
+            ),
+        )
+        add(
+            SettingsItem.Toggle(
+                key = "show-comment-rewards",
+                title = stringResource(Res.string.settings_show_comment_rewards),
+                description = stringResource(Res.string.settings_show_comment_rewards_hint),
+                icon = PlazaIcons.Poll,
+                checked = settings.showCommentRewards,
+                onCheckedChange = onShowCommentRewardsChange,
             ),
         )
         add(

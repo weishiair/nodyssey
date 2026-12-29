@@ -77,6 +77,8 @@ import io.github.nodyssey.data.settings.BottomBarStyle
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.assets.PendingAttendance
 import io.github.nodyssey.ui.common.FloatingBottomBarVisibility
 import io.github.nodyssey.ui.common.LocalBottomBarPosition
@@ -187,6 +189,7 @@ fun MainNavigation(
     val notificationsViewModel: NotificationsViewModel =
         viewModel(factory = NotificationsViewModel.factory(container))
     val notificationsState by notificationsViewModel.uiState.collectAsStateWithLifecycle()
+    val commentRewards: CommentRewardsViewModel = viewModel(factory = CommentRewardsViewModel.factory(container))
     val mailMonitor: MailMonitorViewModel =
         viewModel(factory = MailMonitorViewModel.factory(container))
     val mailNotice by mailMonitor.notice.collectAsStateWithLifecycle()
@@ -195,6 +198,7 @@ fun MainNavigation(
     // the foreground" — the moment a badge grown stale overnight is most visibly wrong.
     LifecycleResumeEffect(Unit) {
         notificationsViewModel.refreshIfStale()
+        commentRewards.foreground()
         onPauseOrDispose {}
     }
 
@@ -748,6 +752,7 @@ fun MainNavigation(
                         LocalStickerNavigation provides stickerNavigation,
                         // Bottom floating chrome reported by visible screens so shell notices clear it.
                         LocalOverlayBottomClearance provides overlayBottomClearance,
+                        LocalCommentRewards provides commentRewards,
                     ) {
                         val navigateBack: () -> Unit = {
                             if (backStack.size > 1) {

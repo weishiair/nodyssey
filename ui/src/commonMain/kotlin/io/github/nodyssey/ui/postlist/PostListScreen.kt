@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -105,6 +106,7 @@ import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.assets.CommentRewardsPill
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.CollapsedRailAction
 import io.github.nodyssey.ui.common.CollapsedRailActionButton
@@ -742,7 +744,11 @@ fun PostListScreen(
     // Measure the whole stack (including refresh or page keys) inside the animated navigation padding.
     val density = LocalDensity.current
     var controlsHeight by remember { mutableStateOf(PlazaFabHeight) }
-    val measureControls = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+    var controlsWidth by remember { mutableIntStateOf(0) }
+    val measureControls = Modifier.onSizeChanged {
+        controlsHeight = with(density) { it.height.toDp() }
+        controlsWidth = it.width
+    }
     val animatedBottomBarClearance = animateDpAsState(
         targetValue = targetBottomBarClearance,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -894,6 +900,27 @@ fun PostListScreen(
                     topBarScrollBehavior = topBarScrollBehavior,
                     bottomInset = bottomInset,
                 )
+            }
+
+            if (LocalSelectedPostId.current == null) {
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
+                    CommentRewardsPill(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .bottomPadding { safeBottomInset + bottomBarClearance() }
+                            .padding(Spacing.lg)
+                            // Scaffold only knows its own FAB. Lift the pill when the separate
+                            // horizontal page rail or the expanded reward card needs the same space.
+                            .layout { measurable, constraints ->
+                                val pill = measurable.measure(constraints)
+                                val overlaps = pill.width + controlsWidth + Spacing.sm.roundToPx() > constraints.maxWidth
+                                val lift = if (overlaps) (controlsHeight + Spacing.sm).roundToPx() else 0
+                                layout(pill.width, (pill.height + lift).coerceAtMost(constraints.maxHeight)) {
+                                    pill.placeRelative(0, 0)
+                                }
+                            },
+                    )
+                }
             }
 
             if (showPageBar) {

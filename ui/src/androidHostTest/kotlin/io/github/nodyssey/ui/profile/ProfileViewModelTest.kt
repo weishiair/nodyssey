@@ -283,6 +283,8 @@ private class FakeAssetsRepository(
 
     override suspend fun growth(): GrowthSnapshot = error("Not used")
 
+    override suspend fun commentQuota(): Nothing = error("Not used")
+
     override suspend fun refreshAttendanceStatus(uid: Long): AttendanceStatus {
         refreshCount++
         return AttendanceStatus(

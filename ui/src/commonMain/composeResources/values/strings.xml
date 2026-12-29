@@ -1177,6 +1177,10 @@
     <string name="assets_daily_title">今日额度</string>
     <string name="assets_quota_post">今日发帖可得鸡腿</string>
     <string name="assets_quota_comment">今日评论可得鸡腿</string>
+    <string name="comment_rewards_title">今日评论奖励</string>
+    <string name="comment_rewards_remaining">还可获得 %1$d 个鸡腿</string>
+    <string name="comment_rewards_complete">今日评论奖励已领满</string>
+    <string name="comment_rewards_pending">待更新</string>
     <string name="assets_quota_attendance">今日签到获得鸡腿</string>
     <string name="assets_quota_feeding">今日免费投喂额度</string>
     <string name="assets_quota_value">%1$d / %2$d</string>
@@ -2299,6 +2303,8 @@
     <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
     <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
     <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
+    <string name="settings_show_comment_rewards">显示每日鸡腿进度</string>
+    <string name="settings_show_comment_rewards_hint">在首页、帖子详情和楼中楼显示评论奖励，领满后自动隐藏</string>
     <string name="settings_hide_user_signatures">隐藏用户签名</string>
     <string name="settings_hide_user_signatures_hint">隐藏主帖和回复下方的签名</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>

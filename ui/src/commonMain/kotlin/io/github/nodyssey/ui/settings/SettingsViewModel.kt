@@ -207,6 +207,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setAccountBadgeStyle(value) }
     }
 
+    fun setShowCommentRewards(value: Boolean) {
+        viewModelScope.launch { settings.setShowCommentRewards(value) }
+    }
+
     fun setHideUserSignatures(value: Boolean) {
         viewModelScope.launch { settings.setHideUserSignatures(value) }
     }
