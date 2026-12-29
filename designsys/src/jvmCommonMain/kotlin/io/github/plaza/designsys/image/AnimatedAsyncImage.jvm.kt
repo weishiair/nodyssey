@@ -9,6 +9,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 
 internal actual val platformDefersBlockImages = true
+internal actual val platformUsesVectorSvg = true
 
 @Composable
 actual fun AnimatedAsyncImage(

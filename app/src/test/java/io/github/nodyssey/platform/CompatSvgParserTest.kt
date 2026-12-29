@@ -41,6 +41,41 @@ class CompatSvgParserTest {
     val files = TemporaryFolder()
 
     @Test
+    fun `a subpixel SVG divider still decodes to a visible row`() = runTest {
+        val svg = """<svg viewBox="0 0 800 1"><rect width="800" height="1" fill="red"/></svg>"""
+        val bitmap = previewBitmap(svg, width = 320, height = 0)
+        assertEquals(1, bitmap.height)
+        assertTrue(Color.alpha(bitmap.getPixel(160, 0)) > 0)
+    }
+
+    @Test
+    fun `a report without a viewBox scales to the column and only its visible top is allocated`() = runTest {
+        val svg = """
+            <svg width="800" height="6000">
+                <rect x="700" y="1000" width="100" height="100" fill="red"/>
+                <rect y="1100" width="800" height="4900" fill="blue"/>
+            </svg>
+        """.trimIndent()
+        val bitmap = previewBitmap(svg, width = 1080, height = 8100, maxHeight = 1560)
+        assertEquals(1080, bitmap.width)
+        assertEquals(1560, bitmap.height)
+        assertEquals(Color.RED, bitmap.getPixel(1070, 1400))
+        assertEquals(Color.BLUE, bitmap.getPixel(1070, 1550))
+    }
+
+    private suspend fun previewBitmap(markup: String, width: Int, height: Int, maxHeight: Int = 1560): Bitmap {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = files.newFile("report.svg").apply { writeText(markup) }
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        try {
+            val request = ImageRequest.Builder(context).data(file).inlineSvgPreview(width, height, maxHeight).build()
+            return ((loader.execute(request) as SuccessResult).image as BitmapImage).bitmap
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
     fun `scrolling reuses the inline bitmap while zoom keeps the original vector for the same file`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = files.newFile("post.svg")

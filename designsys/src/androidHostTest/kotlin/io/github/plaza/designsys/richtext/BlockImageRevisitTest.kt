@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import coil3.ColorImage
@@ -23,9 +24,12 @@ import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.decode.DataSource
+import coil3.getExtra
+import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.test.FakeImageLoaderEngine
 import io.github.plaza.core.richtext.RichNode
+import io.github.plaza.designsys.image.PreferDiskCache
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -65,6 +69,45 @@ class BlockImageRevisitTest {
 
     /** Held open from the second request on, so the revisit is asserted while it is still loading. */
     private val neverArrives = CompletableDeferred<Unit>()
+
+    @Test
+    fun `only the SVG preview immediately after measurement skips revalidation`() {
+        val svg = "https://img.example.invalid/report.svg"
+        val diskReads = mutableListOf<Boolean>()
+        val engine = FakeImageLoaderEngine.Builder()
+            .intercept({ it == svg }) { chain ->
+                diskReads += chain.request.getExtra(PreferDiskCache)
+                if (diskReads.size == 2) return@intercept ErrorResult(null, chain.request, IllegalStateException("decode failed"))
+                SuccessResult(
+                    image = ColorImage(width = 800, height = 600),
+                    request = chain.request,
+                    dataSource = DataSource.NETWORK,
+                )
+            }.build()
+        var onScreen by mutableStateOf(true)
+        composeRule.setContent {
+            setSingletonImageLoaderFactory { context ->
+                ImageLoader.Builder(context).components { add(engine) }.build()
+            }
+            PlazaTheme {
+                if (onScreen) {
+                    RichContent(
+                        nodes = listOf(RichNode.BlockImage(url = svg, alt = "Report")),
+                        onLinkClick = {},
+                        onImageClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.waitForIdle()
+        onScreen = false
+        composeRule.waitForIdle()
+        onScreen = true
+        composeRule.waitForIdle()
+        assertEquals(listOf(false, true, false, false), diskReads)
+    }
 
     @Test
     fun `a long post requests a distant image only on its first visit`() {

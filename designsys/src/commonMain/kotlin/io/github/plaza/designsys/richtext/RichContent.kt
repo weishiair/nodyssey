@@ -124,6 +124,7 @@ import io.github.plaza.designsys.image.diagnoseImageFailure
 import io.github.plaza.designsys.image.inlineSvgPreview
 import io.github.plaza.designsys.image.naturalSize
 import io.github.plaza.designsys.image.platformDefersBlockImages
+import io.github.plaza.designsys.image.preferDiskCache
 import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
@@ -801,6 +802,7 @@ private fun BlockImage(
     }
     var allowMetered by remember(node.url) { mutableStateOf(false) }
     var retryToken by remember(node.url) { mutableIntStateOf(0) }
+    val measuring = remember(node.url, retryToken, allowMetered) { naturalSize == null }
     var phase by remember(node.url, allowMetered, retryToken) {
         mutableStateOf(InlineImagePhase.Loading)
     }
@@ -869,7 +871,9 @@ private fun BlockImage(
                             } else {
                                 with(density) {
                                     val height = displayWidth * (natural.height.toFloat() / natural.width.toFloat())
-                                    inlineSvgPreview(displayWidth.roundToPx(), height.roundToPx())
+                                    inlineSvgPreview(displayWidth.roundToPx(), height.roundToPx(), Sizes.maxInlineImageHeight.roundToPx())
+                                    // Reuse the bytes just measured. A revisit or a retry must check freshness.
+                                    preferDiskCache(measuring && retryToken == 0)
                                 }
                             }
                         }

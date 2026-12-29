@@ -5,12 +5,15 @@ import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Typeface
 import android.os.Build
+import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.createBitmap
 import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.getExtra
 import coil3.request.Options
+import coil3.request.maxBitmapSize
+import coil3.size.pxOrElse
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
 import coil3.svg.css
@@ -142,7 +145,7 @@ private class VectorSvg(
     private val declaredHeight: Float = svg.documentHeight
     private val declaredViewBox = svg.documentViewBox
     private var renderOptions: RenderOptions? = null
-    private var inlinePreview = false
+    private var inlinePreview: IntSize? = null
 
     override var viewBox: Svg.ViewBox?
         get() = svg.documentViewBox?.let { Svg.ViewBox(it.left, it.top, it.right, it.bottom) }
@@ -166,21 +169,30 @@ private class VectorSvg(
     }
 
     override fun options(options: Options) {
-        inlinePreview = options.getExtra(InlineSvgPreview)
+        options.getExtra(InlineSvgPreview)?.let { visible ->
+            val limit = options.maxBitmapSize
+            inlinePreview = IntSize(
+                minOf(visible.width, limit.width.pxOrElse { visible.width }),
+                minOf(visible.height, limit.height.pxOrElse { visible.height }),
+            )
+        }
         options.css?.let { css ->
             renderOptions = RenderOptions().css(css)
         }
     }
 
     override fun asImage(width: Int, height: Int): Image {
-        // Coil's renderToBitmap is factory-wide. Rasterize only the measured inline request
-        // at Coil's bounded decode size so scrolling never replays the paths on every frame.
-        if (inlinePreview) {
-            val bitmap = createBitmap(width, height)
-            svg.renderToCanvas(Canvas(bitmap), renderOptions)
+        val (intrinsicWidth, intrinsicHeight) = intrinsicDimensions(fallbackWidth = width, fallbackHeight = height)
+        // Coil fits the entire SVG, which can shrink a tall report or truncate a thin line to zero.
+        // Keep the full viewport at reading width and let the bitmap clip the bottom.
+        inlinePreview?.let { visible ->
+            val bitmap = createBitmap(visible.width, visible.height)
+            val fullHeight = visible.width.toFloat() * intrinsicHeight / intrinsicWidth
+            val viewport = (renderOptions ?: RenderOptions())
+                .viewPort(0f, 0f, visible.width.toFloat(), fullHeight.coerceAtLeast(1f))
+            svg.renderToCanvas(Canvas(bitmap), viewport)
             return bitmap.asImage()
         }
-        val (intrinsicWidth, intrinsicHeight) = intrinsicDimensions(fallbackWidth = width, fallbackHeight = height)
         val picture = svg.renderToPicture(intrinsicWidth, intrinsicHeight, renderOptions)
         return VectorSvgImage(picture = picture, width = intrinsicWidth, height = intrinsicHeight)
     }

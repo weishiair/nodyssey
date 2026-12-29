@@ -1,17 +1,26 @@
 package io.github.plaza.designsys.image
 
+import androidx.compose.ui.unit.IntSize
 import coil3.Extras
 import coil3.request.ImageRequest
 
-val InlineSvgPreview = Extras.Key(default = false)
+internal expect val platformUsesVectorSvg: Boolean
 
-/** Keep the raster preview separate from the vector used for measurement and full-screen zoom. */
+val InlineSvgPreview = Extras.Key<IntSize?>(default = null)
+
+/** The vector decoder reports isSampled=false even for previews, so each raster size needs its own key. */
 fun ImageRequest.Builder.inlineSvgPreview(
     width: Int,
     height: Int,
+    maxHeight: Int = height,
 ): ImageRequest.Builder = apply {
-    size(width, height)
-    extras.set(InlineSvgPreview, true)
-    memoryCacheKeyExtra("inlineSvg", "${width}x$height")
-    preferDiskCache(true)
+    val pixels = IntSize(width.coerceAtLeast(1), height.coerceAtLeast(1))
+    if (!platformUsesVectorSvg) {
+        size(pixels.width, pixels.height)
+        return@apply
+    }
+    val visible = IntSize(pixels.width, minOf(pixels.height, maxHeight.coerceAtLeast(1)))
+    size(visible.width, visible.height)
+    extras.set(InlineSvgPreview, visible)
+    memoryCacheKeyExtra("inlineSvg", "${visible.width}x${visible.height}")
 }
