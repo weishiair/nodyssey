@@ -1,5 +1,7 @@
 package io.github.nodyssey.platform
 
+import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,10 +12,15 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
+import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.request.SuccessResult
 import coil3.size.Size
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
+import io.github.plaza.designsys.image.AnimatedSvgImage
+import io.github.plaza.designsys.image.AnimatedSvgPreview
+import io.github.plaza.designsys.image.inlineSvgPreview
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.FileSystem
@@ -22,15 +29,158 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalCoilApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CompatSvgParserTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun `SMIL and CSS remain playable after Coil caches the preview and the original separately`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val animations = listOf(
+            """<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/>""",
+            """<style>@keyframes blink { to { opacity: 0 } } rect { animation: blink 1s infinite }</style>""",
+            """<g style="fill:red; -webkit-animation-name: blink"/>""",
+        )
+        try {
+            animations.forEachIndexed { index, animation ->
+                val file = files.newFile("motion-$index.svg")
+                file.writeText("""<svg viewBox="0 0 80 40">$animation<rect width="80" height="40" fill="red"/></svg>""")
+                val original = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
+                val preview = original.newBuilder().inlineSvgPreview(40, 20).build()
+                val still = (loader.execute(preview) as SuccessResult).image
+                assertTrue(still is AnimatedSvgPreview)
+                assertTrue((still as AnimatedSvgPreview).still is BitmapImage)
+                assertEquals(40, still.width)
+                assertTrue(countNonTransparentPixels(still) > 0)
+                val full = (loader.execute(original) as SuccessResult).image
+                assertTrue(full is AnimatedSvgImage)
+                assertEquals(80, full.width)
+                assertTrue((loader.execute(preview) as SuccessResult).image is AnimatedSvgPreview)
+            }
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun `a commented out animation leaves the report in the static viewer`() = runTest {
+        val svg = """<svg viewBox="0 0 80 40"><!-- <animate dur="1s"/> --><rect width="80" height="40"/></svg>"""
+        assertFalse(decodeVector(svg, Size.ORIGINAL).image is AnimatedSvgImage)
+    }
+
+    @Test
+    fun `disabled CSS animations and animation-like text stay static`() = runTest {
+        val svg = """
+            <svg viewBox="0 0 80 40">
+                <style>@media (prefers-reduced-motion: reduce) { .badge { animation: none; } }</style>
+                <text>animation: spin 1s, style="animation: spin 1s"</text>
+                <rect width="80" height="40" style="animation-name: none !important"/>
+            </svg>
+        """.trimIndent()
+        assertFalse(decodeVector(svg, Size.ORIGINAL).image is AnimatedSvgImage)
+    }
+
+    @Test
+    fun `a subpixel SVG divider still decodes to a visible row`() = runTest {
+        val svg = """<svg viewBox="0 0 800 1"><rect width="800" height="1" fill="red"/></svg>"""
+        val bitmap = previewBitmap(svg, width = 320, height = 0)
+        assertEquals(1, bitmap.height)
+        assertTrue(Color.alpha(bitmap.getPixel(160, 0)) > 0)
+    }
+
+    @Test
+    fun `inline previews do not retain source bytes for animation playback`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val animatedFile = files.newFile("animated-preview.svg").apply {
+            writeText("""<svg viewBox="0 0 80 40"><animate attributeName="opacity" from="0" to="1" dur="1s"/><rect width="80" height="40"/></svg>""")
+        }
+        val stillFile = files.newFile("still-preview.svg").apply {
+            writeText("""<svg viewBox="0 0 80 40"><rect width="80" height="40"/></svg>""")
+        }
+        try {
+            val animatedOriginal = ImageRequest.Builder(context).data(animatedFile).size(Size.ORIGINAL).build()
+            val original = ImageRequest.Builder(context).data(stillFile).size(Size.ORIGINAL).build()
+            val animatedPreview = (loader.execute(animatedOriginal.newBuilder().inlineSvgPreview(40, 20).build()) as SuccessResult).image
+            val stillPreview = (loader.execute(original.newBuilder().inlineSvgPreview(40, 20).build()) as SuccessResult).image
+            val stillOriginal = (loader.execute(original) as SuccessResult).image
+            val animatedFull = (loader.execute(animatedOriginal) as SuccessResult).image
+
+            assertFalse(animatedPreview is AnimatedSvgImage)
+            assertEquals(stillPreview.size, animatedPreview.size)
+            assertEquals(stillOriginal.size + animatedFile.length(), animatedFull.size)
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun `a report without a viewBox scales to the column and only its visible top is allocated`() = runTest {
+        val svg = """
+            <svg width="800" height="6000">
+                <rect x="700" y="1000" width="100" height="100" fill="red"/>
+                <rect y="1100" width="800" height="4900" fill="blue"/>
+            </svg>
+        """.trimIndent()
+        val bitmap = previewBitmap(svg, width = 1080, height = 8100, maxHeight = 1560)
+        assertEquals(1080, bitmap.width)
+        assertEquals(1560, bitmap.height)
+        assertEquals(Color.RED, bitmap.getPixel(1070, 1400))
+        assertEquals(Color.BLUE, bitmap.getPixel(1070, 1550))
+    }
+
+    private suspend fun previewBitmap(markup: String, width: Int, height: Int, maxHeight: Int = 1560): Bitmap {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = files.newFile("report.svg").apply { writeText(markup) }
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        try {
+            val request = ImageRequest.Builder(context).data(file).inlineSvgPreview(width, height, maxHeight).build()
+            return ((loader.execute(request) as SuccessResult).image as BitmapImage).bitmap
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun `scrolling reuses the inline bitmap while zoom keeps the original vector for the same file`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = files.newFile("post.svg")
+        file.writeText("""<svg viewBox="0 0 800 400"><rect width="800" height="400" fill="red"/></svg>""")
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val original = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
+        val preview = original.newBuilder().inlineSvgPreview(320, 160).build()
+        try {
+            val measured = loader.execute(original) as SuccessResult
+            assertEquals(800, measured.image.width)
+            val bitmap = (loader.execute(preview) as SuccessResult).image as BitmapImage
+            assertEquals(320, bitmap.width)
+            assertEquals(160, bitmap.height)
+            assertEquals(Color.RED, bitmap.bitmap.getPixel(319, 159))
+
+            val zoom = loader.execute(original) as SuccessResult
+            assertFalse(zoom.image is BitmapImage)
+            assertEquals(800, zoom.image.width)
+            val cached = loader.execute(preview) as SuccessResult
+            assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
+            assertTrue(cached.image is BitmapImage)
+        } finally {
+            loader.shutdown()
+        }
+    }
+
     /**
      * The regression this exists for, stated as the difference it makes: the same bytes that the
      * stock parser refuses parse fine through ours. A `Check.Place` report is a character grid, so
