@@ -520,7 +520,9 @@ private class NativeShell(
             }
             sync(destination)
             scope.launch {
-                snapshotFlow { stacks.getValue(destination).toList() }.collect { sync(destination) }
+                // A List would let snapshotFlow conflate a pop and a push of an equal key.
+                // Emit each changed stack so the mirror can compare the actual key instances.
+                snapshotFlow { stacks.getValue(destination).toTypedArray() }.collect { sync(destination) }
             }
         }
         observeSettings()
@@ -788,7 +790,7 @@ private class NativeShell(
                     )
         val reconciled = mirror.reconcile(keys)
         if (reconciled == null && !needsRelayout) {
-            // Re-opening the same detail during a closing squeeze leaves mirror.keys unchanged, so
+            // Restoring the original key instance during a closing squeeze keeps its controller, so
             // reconcile returns null even though the split is still offset toward the right edge.
             if (isRootSplit && currentRootSplit != null && (currentRootSplit.controller.isSqueezing || currentRootSplit.controller.detailsOffset != 0.0)) {
                 val listPage = currentRootSplit.list

@@ -143,6 +143,30 @@ class PaneRoleTest {
     }
 
     @Test
+    fun `a repeated list close cannot pop the page behind it or a new destination`() {
+        val search = SearchKey()
+        val stack = mutableListOf<NavKey>(PostListKey, search, PostDetailKey(1))
+        stack.closeList(search)
+        stack.closeList(search)
+        assertEquals(listOf(PostListKey), stack)
+
+        stack.add(search)
+        stack.add(SignInKey)
+        stack.closeList(search)
+        assertEquals(listOf(PostListKey, search, SignInKey), stack)
+    }
+
+    @Test
+    fun `entry back never removes a tab root`() {
+        for (root in listOf(PostListKey, NotificationsKey, ProfileKey)) {
+            val stack = mutableListOf<NavKey>(root)
+            stack.popIfTop(root)
+            stack.closeList(root)
+            assertEquals(listOf(root), stack)
+        }
+    }
+
+    @Test
     fun `my own lists of threads sit beside what they open`() {
         listOf(MyTopicsKey, MyCommentsKey, BookmarksKey, ReadHistoryKey).forEach { list ->
             val thread = PostDetailKey(1)

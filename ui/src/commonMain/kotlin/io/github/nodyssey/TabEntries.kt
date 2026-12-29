@@ -104,7 +104,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             // A user result now has a screen of its own, so it stays in the app. Finding
             // yourself in search must open the same self-shaped space 我的 opens.
             onUserClick = openSpace,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onSignIn = { backStack.add(SignInKey) },
             onOpenBrowser = openWebUrl,
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
@@ -163,7 +163,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
         MessageThreadRoute(
             viewModel = viewModel,
             showBackButton = !(isListDetailExpanded() && backStack.hidesDetailBackButton(key, LocalIosPad.current)),
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))

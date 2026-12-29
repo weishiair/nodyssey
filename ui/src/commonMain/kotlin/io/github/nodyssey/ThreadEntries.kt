@@ -1,5 +1,6 @@
 package io.github.nodyssey
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -44,7 +45,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
         ImageViewerScreen(
             urls = key.urls,
             initialIndex = key.index,
-            onClose = { backStack.closeViewer(key) },
+            onClose = { backStack.popIfTop(key) },
             // The browser, even for an image hosted on nodeseek.com: this one is the user
             // reaching for downloading and sharing, which is the browser's job and not
             // something the session's web view does better.
@@ -56,17 +57,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
         )
     }
 
-    entry<PostDetailKey>(
-        /*
-         * Keep both page backgrounds stationary when a row supplies the shared thread header.
-         * The header returns to its row when a shared match is present; the surface retires in place.
-         * Without a visible match, the display retains its ordinary whole-page return.
-         * Threads without a preview retain the display's directional entrance too.
-         */
-        metadata = { key ->
-            if (key.preview != null && sharedThreadTransitions()) stationaryPageEntrance() else emptyMap()
-        },
-    ) { key ->
+    postDetailEntry(backStack, sharedThreadTransitions) { key, onBack ->
         // Keyed so navigating to a different post builds a fresh ViewModel.
         val viewModel: PostDetailViewModel =
             viewModel(
@@ -95,7 +86,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
             // is a different page.
             replyCovered = backStack.topPage() !== key,
             showBackButton = !(isListDetailExpanded() && backStack.hidesDetailBackButton(key, LocalIosPad.current)),
-            onBack = { backStack.removeLastOrNull() },
+            onBack = onBack,
             onOpenBrowser = openWebUrl,
             // A link to this same thread stays on this screen; see [PostDetailViewModel.openLinkInPlace].
             onLinkClick = { url -> if (!viewModel.openLinkInPlace(url)) openContentUrl(url) },
@@ -179,7 +170,7 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
                 ?: (NodeSeekSite.BASE_URL + NodeSeekSite.NEW_DISCUSSION_PATH)
         PostComposerRoute(
             viewModel = viewModel,
-            onClose = { backStack.removeLastOrNull() },
+            onClose = backStack.rememberEntryBack(key),
             onSignIn = {
                 backStack.add(SignInKey)
             },
@@ -190,12 +181,32 @@ internal fun EntryProviderScope<NavKey>.threadEntries(nav: StackEntryScope) = wi
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.MANAGE))
             },
             onPublished = { postId ->
-                backStack.removeLastOrNull()
+                if (!backStack.popIfTop(key)) return@PostComposerRoute
                 // An edit returns to the thread it came from, which is already underneath —
                 // pushing it again would stack a second copy of the screen being updated.
                 if (key.edit == null) postId?.let { backStack.add(PostDetailKey(it)) }
             },
         )
+    }
+}
+
+internal fun EntryProviderScope<NavKey>.postDetailEntry(
+    backStack: MutableList<NavKey>,
+    sharedThreadTransitions: () -> Boolean,
+    content: @Composable (PostDetailKey, () -> Unit) -> Unit,
+) {
+    entry<PostDetailKey>(
+        /*
+         * Keep both page backgrounds stationary when a row supplies the shared thread header.
+         * The header returns to its row when a shared match is present; the surface retires in place.
+         * Without a visible match, the display retains its ordinary whole-page return.
+         * Threads without a preview retain the display's directional entrance too.
+         */
+        metadata = { key ->
+            if (key.preview != null && sharedThreadTransitions()) stationaryPageEntrance() else emptyMap()
+        },
+    ) { key ->
+        content(key, backStack.rememberEntryBack(key))
     }
 }
 
@@ -210,9 +221,4 @@ internal fun List<NavKey>.topPage(): NavKey? {
     val top = lastOrNull()
     if (top is ImageViewerKey && top.dialogProperties != null && size > 1) return this[lastIndex - 1]
     return top
-}
-
-// The close button, drag and system back can all arrive before the next composition.
-internal fun MutableList<NavKey>.closeViewer(viewer: ImageViewerKey) {
-    if (lastOrNull() === viewer) removeAt(lastIndex)
 }

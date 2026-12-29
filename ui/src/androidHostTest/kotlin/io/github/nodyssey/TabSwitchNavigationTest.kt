@@ -28,7 +28,6 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
@@ -81,7 +80,7 @@ class TabSwitchNavigationTest {
 
     @Composable
     private fun entries(destination: TopLevelDestination): List<NavEntry<NavKey>> =
-        rememberDecoratedNavEntries(
+        rememberStackEntries(
             backStack = stacks.getValue(destination),
             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
             entryProvider = providers.getValue(destination),
