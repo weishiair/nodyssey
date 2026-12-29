@@ -1,10 +1,19 @@
 package io.github.plaza.designsys.image
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntSize
 import coil3.Extras
+import coil3.Image
 import coil3.request.ImageRequest
 
 internal expect val platformUsesVectorSvg: Boolean
+
+/** Coil draws the still. Only the current full-screen page mounts the player. */
+interface AnimatedSvgImage : Image {
+    @Composable
+    fun Playback(modifier: Modifier, onReady: () -> Unit)
+}
 
 val InlineSvgPreview = Extras.Key<IntSize?>(default = null)
 

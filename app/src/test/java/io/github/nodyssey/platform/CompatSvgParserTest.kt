@@ -17,6 +17,7 @@ import coil3.request.SuccessResult
 import coil3.size.Size
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
+import io.github.plaza.designsys.image.AnimatedSvgImage
 import io.github.plaza.designsys.image.inlineSvgPreview
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
@@ -39,6 +40,40 @@ import org.robolectric.annotation.GraphicsMode
 class CompatSvgParserTest {
     @get:Rule
     val files = TemporaryFolder()
+
+    @Test
+    fun `SMIL and CSS remain playable after Coil caches the preview and the original separately`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loader = ImageLoader.Builder(context).components { add(CompatSvgParser.decoderFactory()) }.build()
+        val animations = listOf(
+            """<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/>""",
+            """<style>@keyframes blink { to { opacity: 0 } } rect { animation: blink 1s infinite }</style>""",
+        )
+        try {
+            animations.forEachIndexed { index, animation ->
+                val file = files.newFile("motion-$index.svg")
+                file.writeText("""<svg viewBox="0 0 80 40">$animation<rect width="80" height="40" fill="red"/></svg>""")
+                val original = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
+                val preview = original.newBuilder().inlineSvgPreview(40, 20).build()
+                val still = (loader.execute(preview) as SuccessResult).image
+                assertTrue(still is AnimatedSvgImage)
+                assertEquals(40, still.width)
+                assertTrue(countNonTransparentPixels(still) > 0)
+                val full = (loader.execute(original) as SuccessResult).image
+                assertTrue(full is AnimatedSvgImage)
+                assertEquals(80, full.width)
+                assertTrue((loader.execute(preview) as SuccessResult).image is AnimatedSvgImage)
+            }
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun `a commented out animation leaves the report in the static viewer`() = runTest {
+        val svg = """<svg viewBox="0 0 80 40"><!-- <animate dur="1s"/> --><rect width="80" height="40"/></svg>"""
+        assertFalse(decodeVector(svg, Size.ORIGINAL).image is AnimatedSvgImage)
+    }
 
     @Test
     fun `a subpixel SVG divider still decodes to a visible row`() = runTest {

@@ -20,6 +20,7 @@ import coil3.svg.css
 import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGExternalFileResolver
+import io.github.plaza.designsys.image.AndroidAnimatedSvg
 import io.github.plaza.designsys.image.InlineSvgPreview
 import okio.Buffer
 import okio.BufferedSource
@@ -37,15 +38,19 @@ class CompatSvgParser(
 ) : Svg.Parser {
     override fun parse(source: BufferedSource): Svg {
         val bytes = source.readByteString()
-        val original = { delegate.parse(Buffer().write(bytes)) }
         // `readByteString` then `utf8()` rather than `readUtf8()` so that a document this rewrite
         // declines still reaches the parser as the bytes that arrived. An SVG announcing some other
         // encoding is one we decline: rewriting it means decoding it, and guessing an encoding to
         // fix a layout quirk would trade a fixable image for a mojibake one.
         val text = bytes.utf8()
-        if (declaresNonUtf8Encoding(text)) return original()
-        val rewritten = rewriteForAndroidSvg(text, PaintMetrics) ?: return original()
-        return delegate.parse(Buffer().writeUtf8(rewritten))
+        val rewritten = if (declaresNonUtf8Encoding(text)) null else rewriteForAndroidSvg(text, PaintMetrics)
+        val parsed = delegate.parse(rewritten?.let { Buffer().writeUtf8(it) } ?: Buffer().write(bytes))
+        val markup = if ("<!--" in text || "/*" in text) COMMENTS.replace(text, "") else text
+        if (!ANIMATION.containsMatchIn(markup)) return parsed
+        return object : Svg by parsed {
+            override fun asImage(width: Int, height: Int): Image =
+                AndroidAnimatedSvg(parsed.asImage(width, height), bytes.base64())
+        }
     }
 
     /**
@@ -106,6 +111,12 @@ class CompatSvgParser(
     }
 
     companion object {
+        private val ANIMATION = Regex(
+            """<(?:[\w.-]+:)?(?:animate(?:Motion|Transform|Color)?|set)\b|(?:^|[\s;{"'])(?:-webkit-)?animation(?:-name)?\s*:""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val COMMENTS = Regex("""<!--.*?-->|/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
+
         fun decoderFactory(): SvgDecoder.Factory {
             SVG.registerExternalFileResolver(SystemSvgFontResolver)
             return SvgDecoder.Factory(parser = CompatSvgParser(), renderToBitmap = false)

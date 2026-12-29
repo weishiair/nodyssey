@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
@@ -63,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImagePainter
@@ -98,6 +103,7 @@ import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.imageLoadFailureText
+import io.github.plaza.designsys.image.AnimatedSvgImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
@@ -521,11 +527,13 @@ internal fun ZoomableImage(
     }
 
     var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
+    var animation by remember(request) { mutableStateOf<AnimatedSvgImage?>(null) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
     val moreLabel = stringResource(Res.string.action_more)
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .pointerInput(canDismissByDrag, dismissDragThresholdPx, onDismiss) {
                 if (!canDismissByDrag) return@pointerInput
                 detectVerticalDragGestures(
@@ -540,12 +548,36 @@ internal fun ZoomableImage(
         contentAlignment = Alignment.Center,
     ) {
         key(retryToken, allowMetered) {
+            val player = animation?.takeIf {
+                val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+                isCurrentPage && lifecycle == Lifecycle.State.RESUMED
+            }
+            var playing by remember(player) { mutableStateOf(false) }
+            // ZoomImage stays on top for gestures. Match its displayed bounds without resizing
+            // the browser viewport on every pinch or pan.
+            if (player != null) {
+                player.Playback(
+                    modifier = Modifier
+                        .aspectRatio(player.width.toFloat() / player.height)
+                        .graphicsLayer {
+                            val rect = zoom.contentDisplayRectF
+                            scaleX = rect.width / size.width
+                            scaleY = scaleX
+                            translationX = rect.center.x - zoom.containerSize.width / 2f
+                            translationY = rect.center.y - zoom.containerSize.height / 2f + dragY
+                        },
+                    onReady = { playing = true },
+                )
+            }
             CoilZoomAsyncImage(
                 model = request,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = dragY }
+                    .graphicsLayer {
+                        translationY = dragY
+                        alpha = if (playing) 0f else 1f
+                    }
                     .semantics {
                         onLongClick(label = moreLabel) {
                             onLongPress()
@@ -555,6 +587,7 @@ internal fun ZoomableImage(
                 zoomState = zoomState,
                 onLongPress = { onLongPress() },
                 onState = { state ->
+                    animation = (state as? AsyncImagePainter.State.Success)?.result?.image as? AnimatedSvgImage
                     loadError = (state as? AsyncImagePainter.State.Error)?.result?.throwable
                 },
             )
