@@ -211,6 +211,10 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setShowCommentRewards(value) }
     }
 
+    fun setKeepCommentRewardsAfterLimit(value: Boolean) {
+        viewModelScope.launch { settings.setKeepCommentRewardsAfterLimit(value) }
+    }
+
     fun setHideUserSignatures(value: Boolean) {
         viewModelScope.launch { settings.setHideUserSignatures(value) }
     }

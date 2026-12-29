@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.data.DailyQuota
 import io.github.nodyssey.data.NODESEEK_ZONE
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.runCatchingExceptCancellation
@@ -31,7 +32,10 @@ internal data class CommentRewardsState(
     val quota: DailyQuota?,
     val stale: Boolean = false,
     val expanded: Boolean = false,
+    val keepAfterLimit: Boolean = false,
 ) {
+    val visible: Boolean get() = expanded || keepAfterLimit || !complete
+
     val complete: Boolean
         get() {
             val used = quota?.used ?: return false
@@ -43,7 +47,7 @@ internal data class CommentRewardsState(
 internal class CommentRewardsViewModel(
     private val session: StateFlow<SessionState>,
     private val clock: AppClock,
-    showRewards: Flow<Boolean>,
+    settings: Flow<UserSettings>,
     private val readQuota: suspend () -> DailyQuota,
 ) : ViewModel() {
     private data class Owner(val account: Int, val day: LocalDate)
@@ -53,6 +57,7 @@ internal class CommentRewardsViewModel(
 
     // Wait for the stored preference before the first read, even on a signed-in cold start.
     private var enabled = false
+    private var keepAfterLimit = false
     private var owner: Owner? = null
     private var readers = 0
     private var needsRefresh = true
@@ -62,10 +67,14 @@ internal class CommentRewardsViewModel(
 
     init {
         viewModelScope.launch {
-            showRewards.distinctUntilChanged().collect {
-                enabled = it
-                sync()
-            }
+            settings.map { it.showCommentRewards to it.keepCommentRewardsAfterLimit }
+                .distinctUntilChanged()
+                .collect { (show, keep) ->
+                    enabled = show
+                    keepAfterLimit = keep
+                    if (show) _state.value = _state.value?.copy(keepAfterLimit = keep)
+                    sync()
+                }
         }
         viewModelScope.launch {
             session.map { if (it.isSignedIn) it.accountFingerprint else null }
@@ -123,7 +132,8 @@ internal class CommentRewardsViewModel(
                 sync()
             }
         }
-        if (_state.value?.complete == true) return
+        // A retained full pill still responds to taps, without polling or replaying the reward on replies.
+        if (_state.value?.complete == true && !(manual && keepAfterLimit)) return
         if (!published && !manual && (readers == 0 || !needsRefresh)) return
         needsRefresh = false
         // Only a new publication invalidates an in-flight read: it may have started before the write.
@@ -136,14 +146,14 @@ internal class CommentRewardsViewModel(
             val quota = runCatchingExceptCancellation { readQuota() }.getOrNull()?.takeIf { it.isKnown }
             if (!isActive || currentOwner() != current) return@launch
             val previous = _state.value
-            val next = CommentRewardsState(quota ?: previous?.quota, stale = quota == null)
+            val next = CommentRewardsState(quota ?: previous?.quota, stale = quota == null, keepAfterLimit = keepAfterLimit)
             val showDetails = published || manual || (next.complete && previous?.quota != null)
             collapse?.cancel()
             _state.value = next.copy(expanded = showDetails)
             if (showDetails) {
                 collapse = viewModelScope.launch {
                     delay(3_000)
-                    _state.value = next
+                    _state.value = _state.value?.copy(expanded = false)
                 }
             }
         }
@@ -155,7 +165,7 @@ internal class CommentRewardsViewModel(
                 CommentRewardsViewModel(
                     session = container.sessionRepository.state,
                     clock = container.clock,
-                    showRewards = container.settingsRepository.settings.map { it.showCommentRewards },
+                    settings = container.settingsRepository.settings,
                 ) {
                     container.assetsRepository.commentQuota()
                 }

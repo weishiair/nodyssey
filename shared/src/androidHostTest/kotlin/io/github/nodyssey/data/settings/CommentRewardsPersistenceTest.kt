@@ -39,13 +39,19 @@ class CommentRewardsPersistenceTest {
         open { setHideUserSignatures(true) }
         open {
             assertTrue(settings.first().showCommentRewards)
+            assertFalse(settings.first().keepCommentRewardsAfterLimit)
+            setKeepCommentRewardsAfterLimit(true)
             setShowCommentRewards(false)
         }
         open {
             assertFalse(settings.first().showCommentRewards)
+            assertTrue(settings.first().keepCommentRewardsAfterLimit)
             assertTrue(settings.first().hideUserSignatures)
             setShowCommentRewards(true)
         }
-        open { assertTrue(settings.first().showCommentRewards) }
+        open {
+            assertTrue(settings.first().showCommentRewards)
+            assertTrue(settings.first().keepCommentRewardsAfterLimit)
+        }
     }
 }

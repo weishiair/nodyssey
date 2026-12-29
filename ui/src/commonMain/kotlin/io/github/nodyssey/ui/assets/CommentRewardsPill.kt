@@ -61,7 +61,7 @@ internal fun visibleCommentRewards(): CommentRewardsState? {
         onPauseOrDispose { rewards.leave() }
     }
     val state by rewards.state.collectAsStateWithLifecycle()
-    return state?.takeUnless { it.complete && !it.expanded }
+    return state?.takeIf { it.visible }
 }
 
 @Composable

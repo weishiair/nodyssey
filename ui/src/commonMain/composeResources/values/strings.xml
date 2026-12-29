@@ -2304,7 +2304,9 @@
     <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
     <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
     <string name="settings_show_comment_rewards">显示每日鸡腿进度</string>
-    <string name="settings_show_comment_rewards_hint">在首页、帖子详情和楼中楼显示评论奖励，领满后自动隐藏</string>
+    <string name="settings_show_comment_rewards_hint">在首页、帖子和楼中楼显示评论奖励</string>
+    <string name="settings_keep_comment_rewards_after_limit">领满后继续显示</string>
+    <string name="settings_keep_comment_rewards_after_limit_hint">当天鸡腿领满后，保留进度胶囊</string>
     <string name="settings_hide_user_signatures">隐藏用户签名</string>
     <string name="settings_hide_user_signatures_hint">隐藏主帖和回复下方的签名</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>

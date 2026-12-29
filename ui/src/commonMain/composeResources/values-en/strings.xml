@@ -2008,7 +2008,9 @@
     <string name="settings_reply_actions_spread">Spread reply actions</string>
     <string name="settings_reply_actions_spread_hint">When off, actions align right to reduce accidental taps while scrolling</string>
     <string name="settings_show_comment_rewards">Show daily comment rewards</string>
-    <string name="settings_show_comment_rewards_hint">Show progress on Home, in threads and in nested replies. Hide it when you reach the daily limit.</string>
+    <string name="settings_show_comment_rewards_hint">Show progress on Home, in threads and in nested replies.</string>
+    <string name="settings_keep_comment_rewards_after_limit">Keep showing progress at the limit</string>
+    <string name="settings_keep_comment_rewards_after_limit_hint">Keep the progress pill visible after earning all daily comment rewards.</string>
     <string name="settings_hide_user_signatures">Hide user signatures</string>
     <string name="settings_hide_user_signatures_hint">Hide signatures below posts and replies</string>
     <string name="settings_show_author_account_info">Show account age</string>

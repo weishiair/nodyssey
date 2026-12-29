@@ -80,6 +80,8 @@ import io.github.nodyssey.ui.resources.settings_hide_user_signatures
 import io.github.nodyssey.ui.resources.settings_hide_user_signatures_hint
 import io.github.nodyssey.ui.resources.settings_home_page_bar
 import io.github.nodyssey.ui.resources.settings_home_page_bar_hint
+import io.github.nodyssey.ui.resources.settings_keep_comment_rewards_after_limit
+import io.github.nodyssey.ui.resources.settings_keep_comment_rewards_after_limit_hint
 import io.github.nodyssey.ui.resources.settings_language
 import io.github.nodyssey.ui.resources.settings_language_en
 import io.github.nodyssey.ui.resources.settings_language_restart_hint
@@ -227,6 +229,7 @@ fun SettingsRoute(
         onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
         onShowCommentRewardsChange = viewModel::setShowCommentRewards,
+        onKeepCommentRewardsAfterLimitChange = viewModel::setKeepCommentRewardsAfterLimit,
         onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
@@ -309,6 +312,7 @@ fun SettingsScreen(
     onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
     onShowCommentRewardsChange: (Boolean) -> Unit = {},
+    onKeepCommentRewardsAfterLimitChange: (Boolean) -> Unit = {},
     onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
@@ -502,6 +506,18 @@ fun SettingsScreen(
                 onCheckedChange = onShowCommentRewardsChange,
             ),
         )
+        if (settings.showCommentRewards) {
+            add(
+                SettingsItem.Toggle(
+                    key = "keep-comment-rewards-after-limit",
+                    title = stringResource(Res.string.settings_keep_comment_rewards_after_limit),
+                    description = stringResource(Res.string.settings_keep_comment_rewards_after_limit_hint),
+                    icon = PlazaIcons.Visibility,
+                    checked = settings.keepCommentRewardsAfterLimit,
+                    onCheckedChange = onKeepCommentRewardsAfterLimitChange,
+                ),
+            )
+        }
         add(
             SettingsItem.Toggle(
                 key = "hide-user-signatures",

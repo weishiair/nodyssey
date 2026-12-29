@@ -121,6 +121,7 @@ class SettingsRepository(
                     ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
                 showCommentRewards = preferences[KEY_SHOW_COMMENT_REWARDS] ?: true,
+                keepCommentRewardsAfterLimit = preferences[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] ?: false,
                 hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
@@ -486,6 +487,8 @@ class SettingsRepository(
 
     suspend fun setShowCommentRewards(enabled: Boolean) = edit { it[KEY_SHOW_COMMENT_REWARDS] = enabled }
 
+    suspend fun setKeepCommentRewardsAfterLimit(enabled: Boolean) = edit { it[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] = enabled }
+
     suspend fun setHideUserSignatures(enabled: Boolean) = edit { it[KEY_HIDE_USER_SIGNATURES] = enabled }
 
     suspend fun setShowAuthorAccountInfo(enabled: Boolean) = edit { it[KEY_SHOW_AUTHOR_ACCOUNT_INFO] = enabled }
@@ -802,6 +805,7 @@ class SettingsRepository(
         private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
         private val KEY_SHOW_COMMENT_REWARDS = booleanPreferencesKey("show_comment_rewards")
+        private val KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT = booleanPreferencesKey("keep_comment_rewards_after_limit")
         private val KEY_HIDE_USER_SIGNATURES = booleanPreferencesKey("hide_user_signatures")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
@@ -1053,6 +1057,8 @@ data class UserSettings(
     val replyActionsSpread: Boolean = false,
     /** Show the daily comment reward pill on the feed, thread and conversation sheet. */
     val showCommentRewards: Boolean = true,
+    /** Keep the collapsed pill after today's comment rewards have been exhausted. */
+    val keepCommentRewardsAfterLimit: Boolean = false,
     /** Hide signatures on opening posts and replies without removing them from offline copies. */
     val hideUserSignatures: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
