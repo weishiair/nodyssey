@@ -16,11 +16,19 @@ import io.github.nodyssey.data.UserProfile
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.mail.MailRepository
 import io.github.nodyssey.data.session.SessionRepository
+import io.github.nodyssey.data.settings.SettingsRepository
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.postlist.toSiteError
+import io.github.nodyssey.ui.settings.isNewYear2027GuestSeason
+import io.github.nodyssey.ui.settings.isNewYear2027Season
+import io.github.nodyssey.ui.settings.theme.localDate
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +38,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -37,6 +46,13 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 /**
  * State holder for "我的".
@@ -55,6 +71,8 @@ class ProfileViewModel(
     private val assetsRepository: AssetsRepository,
     lotteryRepository: LotteryRepository? = null,
     mailRepository: MailRepository? = null,
+    private val settings: SettingsRepository? = null,
+    private val clock: AppClock = AppClock.System,
 ) : ViewModel() {
     private var loadJob: Job? = null
     private var profileJob: Job? = null
@@ -62,6 +80,11 @@ class ProfileViewModel(
     private var attendanceBoardJob: Job? = null
     private var signInJob: Job? = null
     private var attendanceCheckedUid: Long? = null
+    private var signedInDate: LocalDate? = null
+    private var latestSettings: UserSettings? = null
+    private var currentDate: LocalDate = clock.localDate()
+    private var lastSiteDate: LocalDate = currentSiteDate()
+    private var newYear2027CelebratedThisSession = false
     private val _uiState =
         MutableStateFlow(
             ProfileUiState(
@@ -88,6 +111,11 @@ class ProfileViewModel(
             ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     init {
+        settings?.settings
+            ?.onEach { prefs ->
+                latestSettings = prefs
+                refreshNewYear2027Banner(fromCheckIn = false)
+            }?.launchIn(viewModelScope)
         assetsRepository
             .observeAttendanceStatus()
             .filterNotNull()
@@ -105,7 +133,9 @@ class ProfileViewModel(
                     attendanceBoardJob?.cancel()
                     signInJob?.cancel()
                     attendanceCheckedUid = null
+                    signedInDate = null
                     _uiState.value = ProfileUiState()
+                    refreshNewYear2027Banner(fromCheckIn = false)
                 }
             }.launchIn(viewModelScope)
     }
@@ -115,9 +145,37 @@ class ProfileViewModel(
         refresh(session.state.value.fingerprint)
     }
 
-    /** Re-checks today's receipt when the retained profile tab becomes active again. */
+    /** Re-checks today's receipt and seasonal greeting date when the profile tab returns to foreground. */
     fun refreshAttendance() {
+        val localDate = clock.localDate()
+        val siteToday = currentSiteDate()
+        val changed = currentDate != localDate || lastSiteDate != siteToday
+        currentDate = localDate
+        lastSiteDate = siteToday
         _uiState.value.uid?.let(::refreshAttendance)
+        if (changed) refreshNewYear2027Banner(fromCheckIn = false)
+    }
+
+    /** Emits NodeSeek's calendar day (Asia/Shanghai) immediately and at each site midnight. */
+    internal fun siteDates(): Flow<LocalDate> = siteDates(clock)
+
+    /** Re-evaluates the guest seasonal greeting across device-local midnight changes. */
+    fun onDateChanged(date: LocalDate) {
+        val localChanged = currentDate != date
+        currentDate = date
+        if (localChanged) {
+            refreshNewYear2027Banner(fromCheckIn = false)
+        }
+    }
+
+    /** Refreshes attendance and signed-in greeting eligibility across Asia/Shanghai midnight. */
+    fun onSiteDateChanged(siteDate: LocalDate) {
+        val siteChanged = lastSiteDate != siteDate
+        lastSiteDate = siteDate
+        if (siteChanged) {
+            _uiState.value.uid?.let(::refreshAttendance)
+            refreshNewYear2027Banner(fromCheckIn = false)
+        }
     }
 
     private fun observeAndRefresh(sessionFingerprint: Int) {
@@ -127,6 +185,7 @@ class ProfileViewModel(
         attendanceBoardJob?.cancel()
         signInJob?.cancel()
         attendanceCheckedUid = null
+        signedInDate = null
         _uiState.value = ProfileUiState(isSignedIn = true, isLoading = true)
         profileJob =
             profileRepository
@@ -157,9 +216,12 @@ class ProfileViewModel(
                             current.isLoadingBoard.takeIf { current.uid == profile.uid } ?: false,
                             board = current.board.takeIf { current.uid == profile.uid }.orEmpty(),
                             boardError = current.boardError.takeIf { current.uid == profile.uid },
+                            showNewYear2027Banner = current.showNewYear2027Banner,
+                            newYear2027CelebrationKey = current.newYear2027CelebrationKey,
                         )
                     }
                     if (attendanceCheckedUid != profile.uid) refreshAttendance(profile.uid)
+                    refreshNewYear2027Banner(fromCheckIn = false)
                 }.launchIn(viewModelScope)
         refresh(sessionFingerprint)
     }
@@ -189,6 +251,8 @@ class ProfileViewModel(
                             isLoadingBoard = current.isLoadingBoard,
                             board = current.board,
                             boardError = current.boardError,
+                            showNewYear2027Banner = current.showNewYear2027Banner,
+                            newYear2027CelebrationKey = current.newYear2027CelebrationKey,
                         )
                     }
                 }
@@ -232,6 +296,9 @@ class ProfileViewModel(
     }
 
     private fun applyAttendanceStatus(status: AttendanceStatus) {
+        if (_uiState.value.uid == status.uid) {
+            signedInDate = if (status.hasSignedIn) status.date else null
+        }
         _uiState.update { current ->
             if (current.uid != status.uid) {
                 current
@@ -244,6 +311,7 @@ class ProfileViewModel(
                 )
             }
         }
+        refreshNewYear2027Banner(fromCheckIn = false)
     }
 
     fun requestAttendance() {
@@ -279,6 +347,8 @@ class ProfileViewModel(
                                 attendanceMessage = result.message,
                             )
                         }
+                        signedInDate = currentSiteDate()
+                        refreshNewYear2027Banner(fromCheckIn = true)
                         // Chicken earned is chicken the header is showing, so the profile is re-read
                         // rather than patched locally.
                         refresh()
@@ -289,6 +359,64 @@ class ProfileViewModel(
                     }
             }
     }
+
+    /** Dismisses the one-time seasonal 2027 greeting card on 我的 and persists the dismissal. */
+    fun dismissNewYear2027Banner() {
+        _uiState.update { it.copy(showNewYear2027Banner = false, newYear2027CelebrationKey = 0) }
+        val repo = settings ?: return
+        viewModelScope.launch { repo.markNewYear2027GreetingSeen() }
+    }
+
+    /** Clears the one-shot celebration key after playback or tab disposal so returning never replays it. */
+    fun consumeNewYear2027Celebration() {
+        _uiState.update { current ->
+            if (current.newYear2027CelebrationKey != 0) current.copy(newYear2027CelebrationKey = 0) else current
+        }
+    }
+
+    private fun refreshNewYear2027Banner(fromCheckIn: Boolean) {
+        val prefs = latestSettings ?: return
+        if (prefs.newYear2027GreetingSeen || prefs.newYear2027ThemeUnlocked) {
+            _uiState.update { current ->
+                if (current.showNewYear2027Banner || current.newYear2027CelebrationKey != 0) {
+                    current.copy(showNewYear2027Banner = false, newYear2027CelebrationKey = 0)
+                } else {
+                    current
+                }
+            }
+            return
+        }
+        val today = currentDate
+        val siteToday = currentSiteDate()
+        val checkedInDate = signedInDate
+        _uiState.update { current ->
+            val eligible = if (current.isSignedIn) {
+                isNewYear2027Season(siteToday) &&
+                    checkedInDate != null &&
+                    isNewYear2027Season(checkedInDate) &&
+                    (fromCheckIn || current.hasSignedInToday)
+            } else {
+                isNewYear2027GuestSeason(today)
+            }
+            if (!eligible) {
+                if (current.showNewYear2027Banner || current.newYear2027CelebrationKey != 0) {
+                    current.copy(showNewYear2027Banner = false, newYear2027CelebrationKey = 0)
+                } else {
+                    current
+                }
+            } else {
+                val shouldCelebrate = (fromCheckIn || !current.showNewYear2027Banner) && !newYear2027CelebratedThisSession
+                if (shouldCelebrate) newYear2027CelebratedThisSession = true
+                current.copy(
+                    showNewYear2027Banner = true,
+                    newYear2027CelebrationKey =
+                    if (shouldCelebrate) current.newYear2027CelebrationKey + 1 else current.newYear2027CelebrationKey,
+                )
+            }
+        }
+    }
+
+    internal fun currentSiteDate(): LocalDate = clock.siteDate()
 
     /** Clears the sign-in failure once its snackbar has been shown. */
     fun attendanceFailureShown() {
@@ -338,6 +466,8 @@ class ProfileViewModel(
                         assetsRepository = container.assetsRepository,
                         lotteryRepository = container.lotteryRepository,
                         mailRepository = container.mailRepository,
+                        settings = container.settingsRepository,
+                        clock = container.clock,
                     )
                 }
             }
@@ -395,6 +525,8 @@ data class ProfileUiState(
     val isLoadingBoard: Boolean = false,
     val board: List<AttendanceBoardEntry> = emptyList(),
     val boardError: SiteError? = null,
+    val showNewYear2027Banner: Boolean = false,
+    val newYear2027CelebrationKey: Int = 0,
 ) {
     val hasProfile: Boolean
         get() = uid != null && displayName.isNotBlank()
@@ -417,3 +549,19 @@ data class ProfileUiState(
 }
 
 private val REGISTERED_YEAR_MONTH = Regex("""^(\d{4})-(\d{2})""")
+private val NODESEEK_ZONE: TimeZone = TimeZone.of("Asia/Shanghai")
+
+private fun AppClock.siteDate(): LocalDate =
+    Instant.fromEpochMilliseconds(nowMillis())
+        .toLocalDateTime(NODESEEK_ZONE)
+        .date
+
+internal fun siteDates(clock: AppClock): Flow<LocalDate> = flow {
+    while (true) {
+        val now = clock.nowMillis()
+        val date = clock.siteDate()
+        emit(date)
+        val midnight = date.plus(1, DateTimeUnit.DAY).atStartOfDayIn(NODESEEK_ZONE)
+        delay((midnight.toEpochMilliseconds() - now).coerceAtLeast(1L))
+    }
+}

@@ -18,6 +18,7 @@ import io.github.nodyssey.ui.resources.settings_preset_mint_green
 import io.github.nodyssey.ui.resources.settings_preset_mist_violet
 import io.github.nodyssey.ui.resources.settings_preset_pure_white
 import io.github.nodyssey.ui.resources.settings_preset_reimu
+import io.github.nodyssey.ui.resources.settings_preset_starlight_2027
 import io.github.nodyssey.ui.resources.settings_preset_tianyi
 import io.github.nodyssey.ui.resources.settings_preset_twins
 import io.github.nodyssey.ui.resources.settings_preset_warm_sand
@@ -153,9 +154,25 @@ internal val ThemePresets =
         ),
     )
 
+/** Preset id for the hidden 2027 New Year memorial palette unlocked from 关于软件. */
+internal const val NEW_YEAR_2027_PRESET_ID: String = "starlight_2027"
+
+internal val NewYear2027Preset =
+    ThemePreset(
+        id = NEW_YEAR_2027_PRESET_ID,
+        label = Res.string.settings_preset_starlight_2027,
+        palette = null,
+        avatar = null,
+        swatch = Color(0xFF9F6412),
+        companion = Color(0xFF2F4F8A),
+        softPalette = PlazaSoftPalette.STARLIGHT_2027,
+    )
+
 /** Unknown stored ids fall back to the current default without overwriting a saved choice. */
 internal fun presetById(id: String): ThemePreset =
-    ThemePresets.firstOrNull { it.id == id } ?: ThemePresets.first { it.id == SettingsRepository.DEFAULT_PRESET_ID }
+    ThemePresets.firstOrNull { it.id == id }
+        ?: NewYear2027Preset.takeIf { it.id == id }
+        ?: ThemePresets.first { it.id == SettingsRepository.DEFAULT_PRESET_ID }
 
 /** `#RRGGBB`, upper case — the form the hex field reads back and the form the labels print. */
 internal fun Color.toHexString(): String =
