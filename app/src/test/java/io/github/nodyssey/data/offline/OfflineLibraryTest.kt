@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -375,6 +376,42 @@ class OfflineLibraryTest {
         }
 
     @Test
+    fun `cancelling a catch-up during the second image registers the first and skips the second`() =
+        runTest {
+            val library = library(testPreferenceStore(backgroundScope))
+            library.download(listOf(8L))
+            library.drainQueue()
+            val bytesBefore = expectedBytes(library, 8L)
+
+            val firstUrl = "https://img.example/catchup-a.png"
+            val secondUrl = "https://img.example/catchup-b.png"
+            val updatedBody =
+                FakePostRemoteDataSource.content("pictures").copy(
+                    nodes = listOf(firstUrl, secondUrl).map { RichNode.BlockImage(it, alt = null) },
+                )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, commentCount = 0, totalPages = 1).copy(body = updatedBody)
+            }
+            images.onFetch = { url -> if (url == secondUrl) library.cancel(8L) }
+
+            library.download(listOf(8L))
+            library.drainQueue()
+
+            assertTrue(files.hasStored(firstUrl))
+            assertFalse(files.hasStored(secondUrl))
+            assertEquals(bytesBefore + images.bytes.size, expectedBytes(library, 8L))
+
+            // A subsequent catch-up reuses the registered first picture instead of downloading it again.
+            images.fetched.clear()
+            images.onFetch = {}
+            library.download(listOf(8L))
+            library.drainQueue()
+
+            assertEquals(listOf(secondUrl), images.fetched)
+            assertTrue(files.hasStored(secondUrl))
+        }
+
+    @Test
     fun `pictures are stored once and shared between the threads that use them`() =
         runTest {
             remote.detailResult = { postId, page ->
@@ -529,7 +566,7 @@ class OfflineLibraryTest {
     }
 
     private class FakeImageSource : OfflineImageSource {
-        var onFetch: suspend () -> Unit = {}
+        var onFetch: suspend (String) -> Unit = {}
         val fetched = mutableListOf<String>()
         val bytes = ByteArray(64) { it.toByte() }
 
@@ -538,7 +575,7 @@ class OfflineLibraryTest {
             maxBytes: Long,
         ): ByteArray? {
             fetched += url
-            onFetch()
+            onFetch(url)
             return bytes
         }
     }
