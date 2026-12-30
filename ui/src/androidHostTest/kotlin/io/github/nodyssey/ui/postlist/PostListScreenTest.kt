@@ -1,6 +1,7 @@
 package io.github.nodyssey.ui.postlist
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -42,16 +44,24 @@ import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.nodyssey.data.Board
+import io.github.nodyssey.data.DailyQuota
 import io.github.nodyssey.data.FeedPost
+import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.navigation.FloatingGlassTestContent
 import io.github.nodyssey.ui.navigation.TopLevelDestination
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.designsys.theme.PlazaTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -785,6 +795,44 @@ class PostListScreenTest {
             totalPages = 217,
             startPages = mapOf(null to startPage),
         )
+
+    @Test
+    fun `the feed ignores a reply toast and keeps the pill anchored when its details expand beside the page rail`() {
+        val settings = MutableStateFlow(UserSettings())
+        lateinit var rewards: CommentRewardsViewModel
+        composeRule.setContent {
+            rewards = viewModel {
+                CommentRewardsViewModel(MutableStateFlow(SessionState(isSignedIn = true)), AppClock { 0L }, settings) {
+                    DailyQuota(14, 20)
+                }
+            }
+            CompositionLocalProvider(LocalCommentRewards provides rewards) {
+                PlazaTheme(frostedGlass = true) {
+                    ScreenUnderTest(
+                        posts = listOf(feedPost(1, "post 1", page = 1)),
+                        refresh = LoadState.NotLoading(false),
+                        append = LoadState.NotLoading(true),
+                        state = pagedState(),
+                        onPostClick = {},
+                        onBoardClick = {},
+                        onSortChange = {},
+                        onRecoverInBrowser = {},
+                    )
+                }
+            }
+        }
+        val pill = composeRule.onNodeWithContentDescription("今日评论奖励", substring = true)
+        pill.assertDoesNotExist()
+        composeRule.runOnIdle { rewards.published() }
+        pill.assertDoesNotExist()
+        composeRule.onNodeWithText("今日评论奖励", substring = true).assertDoesNotExist()
+
+        composeRule.runOnIdle { settings.value = UserSettings(commentRewardsDisplayMode = CommentRewardsDisplayMode.PILL) }
+        val before = pill.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        pill.performClick()
+        composeRule.onNodeWithText("今日评论奖励").assertIsDisplayed()
+        assertEquals(before, pill.fetchSemanticsNode().boundsInRoot.top, 0.5f)
+    }
 
     @Test
     fun `the top arrow returns to zero offset within the first page without fetching another page`() {

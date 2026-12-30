@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.postdetail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +33,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -42,25 +45,37 @@ import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.size.Size
 import io.github.nodyssey.ThreadPreview
+import io.github.nodyssey.data.DailyQuota
+import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 
 /** Screen-level tests for the thread view, including the offline-first error behaviour. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -150,6 +165,62 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                 )
             }
         }
+    }
+
+    @Test
+    fun `a reply toast leaves the thread reading area intact`() = checkReplyToast(sheet = null)
+
+    @Test
+    fun `a nested reply shows one toast inside the sheet without reducing its reading area`() =
+        checkReplyToast(sheet = ConversationSheetState(rootFloor = 1))
+
+    private fun checkReplyToast(sheet: ConversationSheetState?) {
+        val settings = MutableStateFlow(UserSettings(commentRewardsDisplayMode = CommentRewardsDisplayMode.OFF))
+        val state = jumpedState(floors = (1..10).toList(), page = 1).copy(conversationSheet = sheet)
+        lateinit var rewards: CommentRewardsViewModel
+        composeRule.setContent {
+            rewards = viewModel {
+                CommentRewardsViewModel(MutableStateFlow(SessionState(isSignedIn = true)), AppClock { 0L }, settings) {
+                    DailyQuota(14, 20)
+                }
+            }
+            CompositionLocalProvider(LocalCommentRewards provides rewards) {
+                PlazaTheme(frostedGlass = frostedGlass) {
+                    PostDetailScreen(
+                        state = state,
+                        postUrl = "https://www.nodeseek.com/post-1-1",
+                        onBack = {},
+                        onOpenBrowser = {},
+                        onImageClick = {},
+                        onRetry = {},
+                        onLoadMore = {},
+                        onVerify = {},
+                    )
+                }
+            }
+        }
+        val list = composeRule.onAllNodes(hasScrollToIndexAction()).onLast()
+
+        // LazyColumn reports the viewport with its content padding subtracted.
+        fun readingHeight(): Float {
+            val length = mutableListOf<Float>()
+            list.performSemanticsAction(SemanticsActions.GetScrollViewportLength) { it(length) }
+            return length.single()
+        }
+
+        val height = readingHeight()
+        val toast = composeRule.onNodeWithText("还可领", substring = true)
+        composeRule.runOnIdle { settings.value = UserSettings() }
+        toast.assertDoesNotExist()
+        assertEquals(height, readingHeight(), 0.5f)
+        composeRule.runOnIdle { rewards.published() }
+        val notice = toast.assertIsDisplayed().fetchSemanticsNode()
+        val reader = list.fetchSemanticsNode()
+        assertSame(reader.root, notice.root)
+        assertTrue(notice.boundsInRoot.bottom < reader.boundsInRoot.center.y)
+        assertEquals(height, readingHeight(), 0.5f)
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        toast.assertDoesNotExist()
     }
 
     /** What a feed row hands over, and what the thread then draws before the network answers. */

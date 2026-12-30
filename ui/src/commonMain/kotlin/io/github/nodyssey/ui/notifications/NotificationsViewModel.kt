@@ -21,9 +21,11 @@ import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.isRecoverableInBrowser
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +51,8 @@ class NotificationsViewModel(
     private val _uiState =
         MutableStateFlow(NotificationsUiState(isSignedIn = session.state.value.isSignedIn))
     val uiState: StateFlow<NotificationsUiState> = _uiState.asStateFlow()
+    internal var notificationsVisible = false
+    private var pollingBlocked = false
     private var homeRefreshJob: Job? = null
     private var loadJob: Job? = null
     private var loadJobStartReadVersion = 0L
@@ -84,6 +88,7 @@ class NotificationsViewModel(
                 // across same-account cookie updates such as `cf_clearance`.
                 repository.reconcileSession(value.isSignedIn, value.accountFingerprint)
                 if (!value.isSignedIn || switchedAccount) {
+                    pollingBlocked = false
                     homeRefreshJob?.cancel()
                     loadJob?.cancel()
                     loadJobStartReadVersion = 0L
@@ -167,6 +172,32 @@ class NotificationsViewModel(
         refresh()
     }
 
+    /** A manual refresh or a session change can clear a challenge even while the timer is paused. */
+    private suspend fun refreshBadge() =
+        runCatchingExceptCancellation { repository.refreshCounts() }
+            .onSuccess { pollingBlocked = false }
+            .onFailure { pollingBlocked = it.toSiteError().isRecoverableInBrowser }
+            .getOrNull()
+
+    /** The root cancels this on pause. Off-screen lists keep their own refresh timestamp. */
+    internal suspend fun pollUnreadCounts() {
+        session.state
+            .distinctUntilChangedBy { Triple(it.isSignedIn, it.accountFingerprint, it.clearanceGeneration) }
+            .collectLatest { account ->
+                if (!account.isSignedIn) return@collectLatest
+                while (true) {
+                    delay(FOREGROUND_POLL_MILLIS)
+                    if (pollingBlocked || loadJob?.isActive == true || homeRefreshJob?.isActive == true) continue
+                    val previous = repository.counts.value
+                    val counts = refreshBadge() ?: continue
+                    if (!notificationsVisible || loadJob?.isActive == true || homeRefreshJob?.isActive == true) continue
+                    if (counts.interactions > previous.interactions || counts.messages > previous.messages) {
+                        loadNotifications(refreshCounts = false)
+                    }
+                }
+            }
+    }
+
     /** A manual feed refresh checks the badge even inside the tab-return throttle. */
     fun refreshFromHome() {
         val account = session.state.value
@@ -176,7 +207,7 @@ class NotificationsViewModel(
         homeRefreshJob =
             viewModelScope.launch {
                 val previous = repository.counts.value
-                val counts = runCatchingExceptCancellation { repository.refreshCounts() }.getOrNull() ?: return@launch
+                val counts = refreshBadge() ?: return@launch
                 val current = session.state.value
                 if (!current.isSignedIn || current.accountFingerprint != account.accountFingerprint) return@launch
                 // A read during the request can make refreshCounts return the optimistic local count.
@@ -229,7 +260,7 @@ class NotificationsViewModel(
                 // The counts land on screen through the repository's own flow, which is also what
                 // the merged load corrects a moment later — copying the returned value into the
                 // state here would race that correction and sometimes win.
-                if (refreshCounts) runCatchingExceptCancellation { repository.refreshCounts() }
+                if (refreshCounts) refreshBadge()
                 val loadedItems = interactions.await()
                 val loadedConversations = conversations.await()
                 if (!session.state.value.isSignedIn || session.state.value.accountFingerprint != account.accountFingerprint) return@launch
@@ -674,6 +705,8 @@ class NotificationsViewModel(
     }
 
     companion object {
+        private const val FOREGROUND_POLL_MILLIS = 60_000L
+
         /** How recent "recent enough" is; see [refreshIfStale]. */
         private const val REFRESH_THROTTLE_MILLIS = 30_000L
 

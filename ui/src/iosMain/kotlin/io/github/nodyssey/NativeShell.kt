@@ -137,6 +137,8 @@ import platform.QuartzCore.kCATransitionFade
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationState
+import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIDevice
 import platform.UIKit.UIGestureRecognizer
@@ -456,6 +458,7 @@ private class NativeShell(
     private val navigationDelegates = TopLevelDestination.entries.associateWith { NavigationDelegate(it) }
     private val popGestureDelegates = TopLevelDestination.entries.associateWith { PopGestureDelegate(it) }
     private var foregroundObserver: Any? = null
+    private var inactiveObserver: Any? = null
     private var clipboardCheckJob: Job? = null
     private var clipboardOffer by mutableStateOf<ClipboardPost?>(null)
     private var activePageState by mutableStateOf<PageState?>(null)
@@ -478,6 +481,7 @@ private class NativeShell(
         finishSqueeze()
         scope.cancel()
         foregroundObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        inactiveObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         splits.values.forEach { pairs ->
             pairs.values.forEach { it.empty() }
             pairs.clear()
@@ -1392,18 +1396,29 @@ private class NativeShell(
                         unread.takeIf { it > 0 }?.toString()
                 }
         }
-        // The Android root refreshes the badge on every resume, because a count grown stale overnight
-        // is most visibly wrong the moment the app comes back. This is that resume.
-        notificationsViewModel.refreshIfStale()
+        var polling: Job? = null
+        fun resumeNotifications() {
+            notificationsViewModel.refreshIfStale()
+            polling?.cancel()
+            polling = scope.launch { notificationsViewModel.pollUnreadCounts() }
+        }
+        if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) {
+            resumeNotifications()
+        }
         foregroundObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             name = UIApplicationDidBecomeActiveNotification,
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
-            notificationsViewModel.refreshIfStale()
+            resumeNotifications()
             commentRewards.foreground()
             checkClipboardPost()
         }
+        inactiveObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = UIApplicationWillResignActiveNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ -> polling?.cancel() }
     }
 
     private fun selectTab(destination: TopLevelDestination) {

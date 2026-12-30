@@ -5,7 +5,10 @@ import androidx.compose.ui.test.assertAll
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import io.github.nodyssey.data.attendance.AutoAttendanceConfig
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -184,6 +188,33 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `only the floating pill offers to keep showing rewards after the limit`() {
+        val settings = mutableStateOf(UserSettings())
+        showSettings(
+            state = { SettingsUiState(settings.value) },
+            onCommentRewardsDisplayModeChange = { settings.value = settings.value.copy(commentRewardsDisplayMode = it) },
+        )
+        val afterReply = composeRule.onNodeWithText("回复后提示")
+        val pill = composeRule.onNodeWithText("悬浮胶囊")
+        val off = composeRule.onNode(hasText("关闭") and hasAnySibling(hasText("悬浮胶囊")))
+        val keepAfterLimit = composeRule.onNodeWithText("领满后继续显示")
+        afterReply.performScrollTo().assertIsSelected()
+        keepAfterLimit.assertDoesNotExist()
+
+        pill.performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.PILL, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.performScrollTo().assertExists()
+
+        off.performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.OFF, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.assertDoesNotExist()
+
+        afterReply.performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.AFTER_REPLY, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.assertDoesNotExist()
+    }
+
+    @Test
     fun `the display density segment sends the chosen density enum`() {
         var selected: DisplayDensity? = null
         showSettings(
@@ -260,6 +291,7 @@ class SettingsScreenTest {
         state: () -> SettingsUiState,
         attendanceConfig: AutoAttendanceConfig = AutoAttendanceConfig(),
         onDisplayDensityChange: (DisplayDensity) -> Unit = {},
+        onCommentRewardsDisplayModeChange: (CommentRewardsDisplayMode) -> Unit = {},
         onReadMarkStyleChange: (ReadMarkStyle) -> Unit = {},
         onReadMarkColorChange: (Int?) -> Unit = {},
         onReportFormatChange: (ReportFormat) -> Unit = {},
@@ -277,6 +309,7 @@ class SettingsScreenTest {
                     onOpenTheme = {},
                     onThemeModeChange = {},
                     onDisplayDensityChange = onDisplayDensityChange,
+                    onCommentRewardsDisplayModeChange = onCommentRewardsDisplayModeChange,
                     onReadMarkStyleChange = onReadMarkStyleChange,
                     onReadMarkColorChange = onReadMarkColorChange,
                     onOneHandModeChange = {},
