@@ -62,6 +62,7 @@ internal class CommentRewardsViewModel(
     private var readers = 0
     private var needsRefresh = true
     private var request: Job? = null
+    private var expandOnResult = false
     private var collapse: Job? = null
     private var midnight: Job? = null
 
@@ -137,17 +138,18 @@ internal class CommentRewardsViewModel(
         if (!published && !manual && (readers == 0 || !needsRefresh)) return
         needsRefresh = false
         // Only a new publication invalidates an in-flight read: it may have started before the write.
-        if (published) {
-            request?.cancel()
-        } else if (request?.isActive == true) {
+        if (published) request?.cancel()
+        if (request?.isActive == true) {
+            if (manual) expandOnResult = true
             return
         }
+        expandOnResult = published || manual
         request = viewModelScope.launch {
             val quota = runCatchingExceptCancellation { readQuota() }.getOrNull()?.takeIf { it.isKnown }
             if (!isActive || currentOwner() != current) return@launch
             val previous = _state.value
             val next = CommentRewardsState(quota ?: previous?.quota, stale = quota == null, keepAfterLimit = keepAfterLimit)
-            val showDetails = published || manual || (next.complete && previous?.quota != null)
+            val showDetails = expandOnResult || (next.complete && previous?.quota != null)
             collapse?.cancel()
             _state.value = next.copy(expanded = showDetails)
             if (showDetails) {

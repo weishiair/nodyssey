@@ -137,6 +137,28 @@ class CommentRewardsViewModelTest {
     }
 
     @Test
+    fun `a tap during foreground refresh shows details when the shared request finishes`() = runRewardsTest {
+        val pending = CompletableDeferred<DailyQuota>()
+        var calls = 0
+        start {
+            if (++calls == 1) return@start DailyQuota(8, 20)
+            pending.await()
+        }
+        runCurrent()
+        rewards.foreground()
+        runCurrent()
+        rewards.tap()
+        advanceTimeBy(4_000)
+        pending.complete(DailyQuota(9, 20))
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(CommentRewardsState(DailyQuota(9, 20), expanded = true), rewards.state.value)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertFalse(rewards.state.value!!.expanded)
+    }
+
+    @Test
     fun `failed refresh retains only today's last known value and a tap can recover`() = runRewardsTest {
         var response: DailyQuota? = null
         start { response ?: error("offline") }
