@@ -166,24 +166,19 @@ data class SessionState(
      * site preferences. Stable when the same account only renews `cf_clearance`.
      */
     val accountFingerprint: Int = fingerprint,
-    internal val clearanceFingerprints: Set<Int> = emptySet(),
+    val clearanceFingerprints: Set<Int> = emptySet(),
     /** Last published clearance issuance, so a returning screen can distinguish Back from success. */
     val clearanceGeneration: Int = 0,
     internal val legacyFingerprint: Int? = null,
 ) {
     /**
-     * Opaque digest of the current `cf_clearance` values (`0` when absent). Persisted by
-     * background runners such as auto-attendance and lottery checks so passing a Cloudflare
-     * challenge unblocks them across process restarts without changing the account [fingerprint].
+     * True when at least one currently held `cf_clearance` was not present in [previousClearances].
+     * Using the set instead of a combined digest ensures partial expiration across hosts
+     * (`{A, B} -> {A}`) never looks like a freshly passed challenge.
      */
-    val clearanceFingerprint: Int
-        get() =
-            if (clearanceFingerprints.isEmpty()) {
-                0
-            } else {
-                clearanceFingerprints.sorted().joinToString(",").hashCode().let { if (it == 0) 1 else it }
-            }
+    fun hasNewClearanceSince(previousClearances: Set<Int>): Boolean =
+        hasClearance && clearanceFingerprints.any { it !in previousClearances }
 
     fun hasNewClearanceSince(previous: SessionState): Boolean =
-        hasClearance && clearanceFingerprints.any { it !in previous.clearanceFingerprints }
+        hasNewClearanceSince(previous.clearanceFingerprints)
 }

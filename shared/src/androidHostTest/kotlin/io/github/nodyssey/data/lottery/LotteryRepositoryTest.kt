@@ -44,7 +44,7 @@ class LotteryRepositoryTest {
     ) {
         var now = draw.drawAtMillis - 10_000
         var fingerprint = 1
-        var clearanceFingerprint = 0
+        var clearanceFingerprints: Set<Int> = emptySet()
         var profile = UserProfile(7767, "winner", "")
         var loadProfile: suspend () -> UserProfile = { profile }
         var floorBody = Fixtures.load("lottery-1024765-floors.json")
@@ -91,7 +91,7 @@ class LotteryRepositoryTest {
             platform = platform,
             currentProfile = { loadProfile() },
             sessionFingerprint = { fingerprint },
-            clearanceFingerprint = { clearanceFingerprint },
+            clearanceFingerprints = { clearanceFingerprints },
             clock = AppClock { now },
             site = Site.NODESEEK,
             dispatchers = AppDispatchers(io = io),
@@ -315,7 +315,7 @@ class LotteryRepositoryTest {
     fun `renewing cf_clearance unblocks paused lottery checks without changing account fingerprint`() = runTest {
         val h = Harness(backgroundScope)
         val second = draw.copy(prizeCount = 2)
-        h.clearanceFingerprint = 11
+        h.clearanceFingerprints = setOf(11, 22)
         h.repository.watch(draw, "first")
         h.repository.watch(second, "second")
         h.now = draw.drawAtMillis + 1_000
@@ -323,21 +323,27 @@ class LotteryRepositoryTest {
         h.repository.refreshDue()
         assertEquals(1, h.floorCalls)
 
-        // Still blocked even past nextCheckMillis while clearance has not changed.
+        // Still blocked even past nextCheckMillis while clearances have not changed.
         h.floorFailure = null
         h.now += NetworkLotteryRepository.RETRY_MILLIS + 1_000
         h.repository.refreshDue()
         assertEquals(1, h.floorCalls)
 
-        // Natural expiration (clearance -> 0) must keep the queue blocked until a new clearance arrives.
-        h.clearanceFingerprint = 0
+        // Partial expiration across hosts ({11, 22} -> {11}) must keep the queue blocked.
+        h.clearanceFingerprints = setOf(11)
         h.repository.refreshDue()
         assertEquals(1, h.floorCalls)
-        assertEquals(true, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, 0))
+        assertEquals(true, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, setOf(11)))
 
-        // Clearance changes to a valid new value while account fingerprint stays identical: queue resumes.
-        h.clearanceFingerprint = 42
-        assertEquals(false, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, 42))
+        // Full expiration ({11} -> empty) must also keep the queue blocked.
+        h.clearanceFingerprints = emptySet()
+        h.repository.refreshDue()
+        assertEquals(1, h.floorCalls)
+        assertEquals(true, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, emptySet()))
+
+        // A genuinely new clearance arrives while account fingerprint stays identical: queue resumes.
+        h.clearanceFingerprints = setOf(11, 42)
+        assertEquals(false, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, setOf(11, 42)))
         h.repository.refreshDue()
         assertEquals(3, h.floorCalls)
         assertEquals(LotteryOutcome.WON, h.store.all().first { it.key == draw.key }.outcome)

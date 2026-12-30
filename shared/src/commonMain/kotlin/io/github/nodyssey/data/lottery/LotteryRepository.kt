@@ -52,7 +52,7 @@ data class LotteryEntry(
     val failure: LotteryFailure? = null,
     val verificationUrl: String? = null,
     val blockedFingerprint: Int? = null,
-    val blockedClearanceFingerprint: Int? = null,
+    val blockedClearanceFingerprints: Set<Int>? = null,
     val resultNotified: Boolean = false,
     val failureSource: LotteryFailureSource? = null,
     val failureHttpStatus: Int? = null,
@@ -63,17 +63,17 @@ data class LotteryEntry(
 
     /**
      * Whether this subscription is still paused by a Cloudflare wall for the given session and
-     * clearance digest (`0` means no `cf_clearance` is currently held). An expired clearance does
-     * not lift the pause; only a different account or a newly issued clearance does.
+     * clearance set. Full or partial expiration across hosts (`{A, B} -> {A}` or `{}`) does not
+     * lift the pause; only a different account or a newly issued clearance does.
      */
     fun isVerificationBlocked(
         sessionFingerprint: Int,
-        clearanceFingerprint: Int,
+        clearanceFingerprints: Set<Int>,
     ): Boolean =
         outcome == null &&
             blockedFingerprint != null &&
             blockedFingerprint == sessionFingerprint &&
-            (clearanceFingerprint == 0 || blockedClearanceFingerprint == clearanceFingerprint)
+            clearanceFingerprints.none { it !in blockedClearanceFingerprints.orEmpty() }
 }
 
 /** The local owner of a subscription is captured on creation, never inferred at draw time. */
@@ -163,7 +163,7 @@ class NetworkLotteryRepository(
     private val platform: LotteryPlatform,
     private val currentProfile: suspend () -> UserProfile,
     private val sessionFingerprint: () -> Int,
-    private val clearanceFingerprint: () -> Int = { 0 },
+    private val clearanceFingerprints: () -> Set<Int> = { emptySet() },
     private val clock: AppClock,
     private val site: Site,
     private val dispatchers: AppDispatchers,
@@ -195,8 +195,8 @@ class NetworkLotteryRepository(
         val now = clock.nowMillis()
         val rows = store.all()
         val currentFingerprint = sessionFingerprint()
-        val currentClearance = clearanceFingerprint()
-        val blocked = rows.any { it.isVerificationBlocked(currentFingerprint, currentClearance) }
+        val currentClearances = clearanceFingerprints()
+        val blocked = rows.any { it.isVerificationBlocked(currentFingerprint, currentClearances) }
         val beacons = mutableMapOf<Long, String>()
         for (entry in rows) {
             if (key != null && entry.key != key) continue
@@ -207,7 +207,7 @@ class NetworkLotteryRepository(
             if (now <= entry.draw.drawAtMillis) continue
             if (!force && (blocked || now < entry.nextCheckMillis)) continue
             val requestFingerprint = sessionFingerprint()
-            val requestClearance = clearanceFingerprint()
+            val requestClearances = clearanceFingerprints()
             var failureSource = LotteryFailureSource.FORUM
             try {
                 val draw = entry.draw
@@ -243,7 +243,7 @@ class NetworkLotteryRepository(
                         failure = null,
                         verificationUrl = null,
                         blockedFingerprint = null,
-                        blockedClearanceFingerprint = null,
+                        blockedClearanceFingerprints = null,
                         failureSource = null,
                         failureHttpStatus = null,
                     )
@@ -265,7 +265,7 @@ class NetworkLotteryRepository(
                         verificationUrl = ((failure as? SiteException)?.error as? SiteError.Cloudflare)?.url,
                         nextCheckMillis = now + RETRY_MILLIS,
                         blockedFingerprint = if (reason == LotteryFailure.VERIFICATION) requestFingerprint else null,
-                        blockedClearanceFingerprint = if (reason == LotteryFailure.VERIFICATION) requestClearance else null,
+                        blockedClearanceFingerprints = if (reason == LotteryFailure.VERIFICATION) requestClearances else null,
                         failureSource = failureSource,
                         failureHttpStatus = ((failure as? SiteException)?.error as? SiteError.Http)?.statusCode,
                     )

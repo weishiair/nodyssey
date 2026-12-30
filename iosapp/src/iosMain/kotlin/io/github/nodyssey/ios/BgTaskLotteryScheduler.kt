@@ -47,12 +47,12 @@ class BgTaskLotteryScheduler(
     fun sync(
         entries: List<LotteryEntry>,
         sessionFingerprint: Int,
-        clearanceFingerprint: Int,
+        clearanceFingerprints: Set<Int>,
     ) {
         if (!registered) return
         val scheduler = BGTaskScheduler.sharedScheduler
         scheduler.cancelTaskRequestWithIdentifier(TASK_ID)
-        if (entries.any { it.isVerificationBlocked(sessionFingerprint, clearanceFingerprint) }) return
+        if (entries.any { it.isVerificationBlocked(sessionFingerprint, clearanceFingerprints) }) return
         val next = entries.filter { it.outcome == null }
             .minOfOrNull { maxOf(it.draw.drawAtMillis + 1_000, it.nextCheckMillis) } ?: return
         val now = (NSDate().timeIntervalSince1970 * 1000).toLong()

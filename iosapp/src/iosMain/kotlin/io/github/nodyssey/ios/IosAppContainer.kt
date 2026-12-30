@@ -373,14 +373,14 @@ class IosAppContainer(
                 site = site,
                 scheduler = lotteryScheduler,
                 sessionFingerprint = { sessionRepository.peek().fingerprint },
-                clearanceFingerprint = { sessionRepository.peek().clearanceFingerprint },
+                clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
             ),
             currentProfile = {
                 if (!sessionRepository.peek().isSignedIn) throw SiteException(SiteError.LoginRequired)
                 profileRepository.profile()
             },
             sessionFingerprint = { sessionRepository.peek().fingerprint },
-            clearanceFingerprint = { sessionRepository.peek().clearanceFingerprint },
+            clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
             clock = clock,
             site = site,
         )
