@@ -75,6 +75,7 @@ import io.github.nodyssey.ui.common.clipboardPostToOffer
 import io.github.nodyssey.ui.common.iosPadReadableWidthSpec
 import io.github.nodyssey.ui.compare.LocalOpenReportCompare
 import io.github.nodyssey.ui.composer.PendingComposerShare
+import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.navigation.PaneGroup
 import io.github.nodyssey.ui.navigation.PaneKind
 import io.github.nodyssey.ui.navigation.StackMirror
@@ -487,7 +488,7 @@ private class NativeShell(
         root.overrideUserInterfaceStyle = initialSettings.nativeInterfaceStyle()
         scope.launch {
             container.sessionRepository.state.collectLatest { session ->
-                container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint, session.legacyFingerprint)
+                container.postRepository.prepareSession(session, initial = true)
                 if (session.isSignedIn) {
                     runCatchingExceptCancellation {
                         val profile = container.profileRepository.profile()

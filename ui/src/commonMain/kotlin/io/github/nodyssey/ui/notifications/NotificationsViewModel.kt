@@ -135,6 +135,7 @@ class NotificationsViewModel(
                 session.state.distinctUntilChangedBy { it.isSignedIn to it.fingerprint }.collectLatest { account ->
                     _uiState.update { it.copy(drafts = emptyMap()) }
                     if (account.isSignedIn) {
+                        runCatchingExceptCancellation { drafts.reconcileSession(account) }
                         runCatchingExceptCancellation {
                             val owner = profiles?.observeProfile(account.fingerprint)?.first()?.uid ?: profiles?.profile()?.uid
                             if (owner != null) drafts.identify(account.fingerprint, owner)

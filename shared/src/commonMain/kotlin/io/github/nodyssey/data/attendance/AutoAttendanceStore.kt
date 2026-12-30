@@ -77,6 +77,7 @@ internal data class AutoAttendanceRecord(
     val completed: Boolean = false,
     val gain: Int? = null,
     val failure: AutoAttendanceFailure? = null,
+    val clearanceFingerprint: Int? = null,
 )
 
 @Serializable

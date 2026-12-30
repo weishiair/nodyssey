@@ -156,6 +156,8 @@ class SessionCacheReconciliationTest {
         assertEquals(1, database.collectedPostMetaDao().observeAll().first().size)
         assertEquals("uid:71", accounts.currentOwner())
         assertEquals(upgraded.fingerprint, database.readingHistoryAccountDao().active()?.fingerprint)
+        assertEquals(71L, database.profileDao().find(upgraded.fingerprint)?.uid)
+        assertNull(database.profileDao().find(legacyFp))
         val cacheSession = database.cacheSessionDao().find()
         assertEquals(upgraded.fingerprint, cacheSession?.fingerprint)
         assertEquals(CacheSessionEntity.CURRENT_VERSION, cacheSession?.fingerprintVersion)

@@ -629,20 +629,30 @@ fun PostListScreen(
      * wall every time, with the web view that would clear it on a screen they never reached.
      */
     val snackbarHostState = remember { SnackbarHostState() }
-    val staleRefreshError =
+    val refreshErrorOnContent =
         (refreshState as? LoadState.Error)
             ?.takeIf { posts.itemCount > 0 }
             ?.error
             ?.toSiteError()
-            ?: (posts.loadState.append as? LoadState.Error)
-                ?.takeIf { posts.itemCount > 0 }
-                ?.error
-                ?.toSiteError() as? SiteError.Cloudflare
+    val appendChallengeError =
+        (posts.loadState.append as? LoadState.Error)
+            ?.takeIf { posts.itemCount > 0 }
+            ?.error
+            ?.toSiteError() as? SiteError.Cloudflare
+    val staleRefreshError = refreshErrorOnContent ?: appendChallengeError
     val staleChallengeAction =
-        if (staleRefreshError is SiteError.Cloudflare) {
-            rememberChallengeAction(staleRefreshError, onRecoverInBrowser, retry = null)
-        } else {
-            null
+        when {
+            refreshErrorOnContent is SiteError.Cloudflare ->
+                rememberChallengeAction(refreshErrorOnContent, onRecoverInBrowser) {
+                    if (posts.loadState.refresh is LoadState.Error) posts.refresh()
+                }
+
+            appendChallengeError != null ->
+                rememberChallengeAction(appendChallengeError, onRecoverInBrowser) {
+                    if (posts.loadState.append is LoadState.Error) posts.retry()
+                }
+
+            else -> null
         }
     // The site's check over a cached feed says just that, and offers the page rather than 重试 —
     // which earns the same refusal for as long as the check stands.
@@ -1116,7 +1126,6 @@ private fun BoardFeed(
             val error = refreshError.toSiteError()
             val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
-                reloadsOnSessionChange = true,
                 autoVerify = selected,
                 error = error,
                 onRetry = {

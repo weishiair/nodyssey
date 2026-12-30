@@ -73,10 +73,16 @@ class AutoAttendance(
             mutableState.value = AutoAttendanceState(completed = true, gain = previous.gain)
             return@withLock AutoAttendanceOutcome.COMPLETED
         }
-        // Browser intervention must change the session before another request, even on a new day.
-        if (previous?.fingerprint == snapshot.fingerprint &&
-            (previous.failure == AutoAttendanceFailure.VERIFICATION || previous.failure == AutoAttendanceFailure.SIGN_IN)
-        ) {
+        // Browser intervention must change the relevant cookie before another request, even on a
+        // new day: a new session for SIGN_IN, or a new cf_clearance for VERIFICATION.
+        val blockedBySignIn =
+            previous?.fingerprint == snapshot.fingerprint &&
+                previous.failure == AutoAttendanceFailure.SIGN_IN
+        val blockedByVerification =
+            previous?.fingerprint == snapshot.fingerprint &&
+                previous.failure == AutoAttendanceFailure.VERIFICATION &&
+                (previous.clearanceFingerprint?.let { it == snapshot.clearanceFingerprint } ?: !snapshot.hasClearance)
+        if (blockedBySignIn || blockedByVerification) {
             mutableState.value = AutoAttendanceState(failure = previous.failure)
             return@withLock AutoAttendanceOutcome.BLOCKED
         }
@@ -91,7 +97,14 @@ class AutoAttendance(
         }
         // Persist before any network request: expiration, process death and profile failures also
         // spend an attempt, so relaunching the app cannot create an unbounded retry loop.
-        var record = AutoAttendanceRecord(snapshot.fingerprint, today, attempts + 1, now, uid = expectedUid)
+        var record = AutoAttendanceRecord(
+            fingerprint = snapshot.fingerprint,
+            date = today,
+            attempts = attempts + 1,
+            attemptedAtMillis = now,
+            uid = expectedUid,
+            clearanceFingerprint = snapshot.clearanceFingerprint,
+        )
         store.save(record)
         mutableState.value = AutoAttendanceState(running = true)
         try {

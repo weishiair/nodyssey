@@ -110,12 +110,13 @@ class ReadingHistoryAccounts(
         if (previous != null && previous.authenticated && isSignedIn &&
             legacyFingerprint != null && previous.fingerprint == legacyFingerprint
         ) {
+            database.profileDao().migrateFingerprint(legacyFingerprint, fingerprint)
             val upgradedOwner =
                 when {
                     previous.ownerKey.startsWith("uid:") -> previous.ownerKey
 
                     else ->
-                        (database.profileDao().find(fingerprint) ?: database.profileDao().find(legacyFingerprint))
+                        database.profileDao().find(fingerprint)
                             ?.uid
                             ?.let { "uid:$it" }
                             ?: "session:$fingerprint"

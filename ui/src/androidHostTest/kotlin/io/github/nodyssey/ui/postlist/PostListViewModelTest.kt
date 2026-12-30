@@ -235,6 +235,27 @@ class PostListViewModelTest {
             assertNull(repository.thread(42).first())
             assertEquals(null, vm.uiState.value.categorySlug)
         }
+
+    @Test
+    fun `a clearance-only renewal keeps the active pager instead of rebuilding from page one`() =
+        runTest(dispatcher) {
+            val repository = RecordingFeedRepository(OfflineFirstPostRepository(database, remote, clock))
+            val vm =
+                PostListViewModel(
+                    repository = repository,
+                    categoryRepository = CategoryRepository(failingJson, database.boardDao(), clock),
+                    settingsRepository = testSettingsRepository(backgroundScope),
+                    session = session,
+                )
+            backgroundScope.launch { vm.feed(null).collect { } }
+            advanceUntilIdle()
+            assertEquals(1, repository.feedSorts.size)
+
+            session.value = SessionState(isSignedIn = false, fingerprint = 0, hasClearance = true, generation = 1, clearanceGeneration = 1)
+            advanceUntilIdle()
+
+            assertEquals("clearance renewal should not rebuild the Pager", 1, repository.feedSorts.size)
+        }
 }
 
 /**

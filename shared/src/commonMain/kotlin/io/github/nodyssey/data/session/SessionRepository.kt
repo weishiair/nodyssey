@@ -171,6 +171,19 @@ data class SessionState(
     val clearanceGeneration: Int = 0,
     internal val legacyFingerprint: Int? = null,
 ) {
+    /**
+     * Opaque digest of the current `cf_clearance` values (`0` when absent). Persisted by
+     * background runners such as auto-attendance and lottery checks so passing a Cloudflare
+     * challenge unblocks them across process restarts without changing the account [fingerprint].
+     */
+    val clearanceFingerprint: Int
+        get() =
+            if (clearanceFingerprints.isEmpty()) {
+                0
+            } else {
+                clearanceFingerprints.sorted().joinToString(",").hashCode()
+            }
+
     fun hasNewClearanceSince(previous: SessionState): Boolean =
         hasClearance && clearanceFingerprints.any { it !in previous.clearanceFingerprints }
 }

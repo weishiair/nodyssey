@@ -375,6 +375,7 @@ class IosAppContainer(
                 profileRepository.profile()
             },
             sessionFingerprint = { sessionRepository.peek().fingerprint },
+            clearanceFingerprint = { sessionRepository.peek().clearanceFingerprint },
             clock = clock,
             site = site,
         )

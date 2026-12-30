@@ -44,6 +44,7 @@ class LotteryRepositoryTest {
     ) {
         var now = draw.drawAtMillis - 10_000
         var fingerprint = 1
+        var clearanceFingerprint = 0
         var profile = UserProfile(7767, "winner", "")
         var loadProfile: suspend () -> UserProfile = { profile }
         var floorBody = Fixtures.load("lottery-1024765-floors.json")
@@ -90,6 +91,7 @@ class LotteryRepositoryTest {
             platform = platform,
             currentProfile = { loadProfile() },
             sessionFingerprint = { fingerprint },
+            clearanceFingerprint = { clearanceFingerprint },
             clock = AppClock { now },
             site = Site.NODESEEK,
             dispatchers = AppDispatchers(io = io),
@@ -307,5 +309,30 @@ class LotteryRepositoryTest {
         assertEquals(true, saved.resultNotified)
         assertEquals(true, saved.resultRead)
         assertEquals(emptyList(), LotteryStore(reopened, Site.DEEPFLOOD).all())
+    }
+
+    @Test
+    fun `renewing cf_clearance unblocks paused lottery checks without changing account fingerprint`() = runTest {
+        val h = Harness(backgroundScope)
+        val second = draw.copy(prizeCount = 2)
+        h.repository.watch(draw, "first")
+        h.repository.watch(second, "second")
+        h.now = draw.drawAtMillis + 1_000
+        h.floorFailure = SiteError.Cloudflare("https://www.nodeseek.com/api/content/floor-data")
+        h.repository.refreshDue()
+        assertEquals(1, h.floorCalls)
+
+        // Still blocked even past nextCheckMillis while clearance has not changed.
+        h.floorFailure = null
+        h.now += NetworkLotteryRepository.RETRY_MILLIS + 1_000
+        h.repository.refreshDue()
+        assertEquals(1, h.floorCalls)
+
+        // Clearance changes while account fingerprint stays identical: queue resumes automatically.
+        h.clearanceFingerprint = 42
+        h.repository.refreshDue()
+        assertEquals(3, h.floorCalls)
+        assertEquals(LotteryOutcome.WON, h.store.all().first { it.key == draw.key }.outcome)
+        assertEquals(LotteryOutcome.WON, h.store.all().first { it.key == second.key }.outcome)
     }
 }

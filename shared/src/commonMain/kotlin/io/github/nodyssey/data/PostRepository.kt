@@ -215,9 +215,10 @@ interface PostRepository {
     suspend fun prepareSession(
         state: SessionState,
         initial: Boolean,
+        invalidateOnSameSession: Boolean = !initial,
     ): Boolean {
         val cleared = reconcileSession(state.isSignedIn, state.fingerprint, state.legacyFingerprint)
-        if (!initial && !cleared) invalidateCaches()
+        if (invalidateOnSameSession && !cleared) invalidateCaches()
         return cleared
     }
 
@@ -556,7 +557,16 @@ class OfflineFirstPostRepository(
                 else -> false
             }
             val mustClear = previous?.authenticated == true && (!current.authenticated || !sameOwner)
-            if (mustClear) clearPostData()
+            if (mustClear) {
+                clearPostData()
+            } else if (
+                previous?.fingerprintVersion == 0 &&
+                current.authenticated &&
+                effectiveLegacy != null &&
+                previous.fingerprint == effectiveLegacy
+            ) {
+                database.profileDao().migrateFingerprint(effectiveLegacy, current.fingerprint)
+            }
             database.cacheSessionDao().upsert(
                 CacheSessionEntity(
                     authenticated = current.authenticated,

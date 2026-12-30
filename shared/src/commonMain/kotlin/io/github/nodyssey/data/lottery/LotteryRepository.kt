@@ -52,6 +52,7 @@ data class LotteryEntry(
     val failure: LotteryFailure? = null,
     val verificationUrl: String? = null,
     val blockedFingerprint: Int? = null,
+    val blockedClearanceFingerprint: Int? = null,
     val resultNotified: Boolean = false,
     val failureSource: LotteryFailureSource? = null,
     val failureHttpStatus: Int? = null,
@@ -148,6 +149,7 @@ class NetworkLotteryRepository(
     private val platform: LotteryPlatform,
     private val currentProfile: suspend () -> UserProfile,
     private val sessionFingerprint: () -> Int,
+    private val clearanceFingerprint: () -> Int = { 0 },
     private val clock: AppClock,
     private val site: Site,
     private val dispatchers: AppDispatchers,
@@ -178,7 +180,13 @@ class NetworkLotteryRepository(
     override suspend fun refreshDue(key: String?, force: Boolean) = mutex.withLock {
         val now = clock.nowMillis()
         val rows = store.all()
-        val blocked = rows.any { it.outcome == null && it.blockedFingerprint == sessionFingerprint() }
+        val currentFingerprint = sessionFingerprint()
+        val currentClearance = clearanceFingerprint()
+        val blocked = rows.any {
+            it.outcome == null &&
+                it.blockedFingerprint == currentFingerprint &&
+                (it.blockedClearanceFingerprint?.let { saved -> saved == currentClearance } ?: (currentClearance == 0))
+        }
         val beacons = mutableMapOf<Long, String>()
         for (entry in rows) {
             if (key != null && entry.key != key) continue
@@ -189,6 +197,7 @@ class NetworkLotteryRepository(
             if (now <= entry.draw.drawAtMillis) continue
             if (!force && (blocked || now < entry.nextCheckMillis)) continue
             val requestFingerprint = sessionFingerprint()
+            val requestClearance = clearanceFingerprint()
             var failureSource = LotteryFailureSource.FORUM
             try {
                 val draw = entry.draw
@@ -224,6 +233,7 @@ class NetworkLotteryRepository(
                         failure = null,
                         verificationUrl = null,
                         blockedFingerprint = null,
+                        blockedClearanceFingerprint = null,
                         failureSource = null,
                         failureHttpStatus = null,
                     )
@@ -245,6 +255,7 @@ class NetworkLotteryRepository(
                         verificationUrl = ((failure as? SiteException)?.error as? SiteError.Cloudflare)?.url,
                         nextCheckMillis = now + RETRY_MILLIS,
                         blockedFingerprint = if (reason == LotteryFailure.VERIFICATION) requestFingerprint else null,
+                        blockedClearanceFingerprint = if (reason == LotteryFailure.VERIFICATION) requestClearance else null,
                         failureSource = failureSource,
                         failureHttpStatus = ((failure as? SiteException)?.error as? SiteError.Http)?.statusCode,
                     )

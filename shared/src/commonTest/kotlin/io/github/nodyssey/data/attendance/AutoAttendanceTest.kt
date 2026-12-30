@@ -191,6 +191,33 @@ class AutoAttendanceTest {
     }
 
     @Test
+    fun `renewing a stale clearance unblocks verification while leaving sign-in failures blocked`() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.cookies.header = "session=valid; cf_clearance=stale"
+        fixture.session.sync()
+        fixture.store.setEnabled(true)
+        fixture.assets.failure = SiteException(SiteError.Cloudflare("https://www.nodeseek.com/board"))
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        fixture.assets.failure = null
+        fixture.now += 24 * 60 * 60 * 1000L
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        fixture.cookies.header = "session=valid; cf_clearance=fresh"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.COMPLETED, fixture.runner().run())
+
+        // A SIGN_IN failure still requires a session change, not merely a new cf_clearance.
+        fixture.now += 24 * 60 * 60 * 1000L
+        fixture.assets.failure = SiteException(SiteError.LoginRequired)
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+        fixture.assets.failure = null
+        fixture.cookies.header = "session=valid; cf_clearance=fresher"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+    }
+
+    @Test
     fun `a lost response is reconciled with server attendance before retrying the write`() = runTest {
         val fixture = Fixture(backgroundScope)
         fixture.store.setEnabled(true)

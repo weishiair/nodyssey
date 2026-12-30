@@ -22,6 +22,18 @@ interface ProfileDao {
         upsert(profile)
     }
 
+    /** Re-keys a cached profile in place when a legacy fingerprint upgrades for the same session. */
+    @Transaction
+    suspend fun migrateFingerprint(
+        previousFingerprint: Int,
+        nextFingerprint: Int,
+    ) {
+        if (previousFingerprint == nextFingerprint) return
+        if (find(nextFingerprint) != null) return
+        val existing = find(previousFingerprint) ?: return
+        replace(existing.copy(sessionFingerprint = nextFingerprint))
+    }
+
     @Upsert
     suspend fun upsert(profile: SelfProfileEntity)
 
