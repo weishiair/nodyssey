@@ -95,7 +95,8 @@ private fun buildTerminalAnnotatedString(
 }
 
 // Reports can reset SGR after the last glyph and reapply just the background for padding.
-// Keep the spaces in the same Text run to avoid a seam when scaled, without extending underlines.
+// Keep trailing spaces (and the line's closing newline, which AnsiDecoder leaves on that run)
+// in the same Text run to avoid a seam when scaled, without extending underlines or crossing lines.
 private fun List<AnsiSpan>.joinBackgroundPadding(text: String): List<AnsiSpan> {
     if (size < 2) return this
     return buildList(size) {
@@ -104,11 +105,12 @@ private fun List<AnsiSpan>.joinBackgroundPadding(text: String): List<AnsiSpan> {
             if (
                 previous != null &&
                 previous.end == span.start &&
+                text[previous.end - 1] != '\n' &&
                 span.bg != null &&
                 span.bg == previous.bg &&
                 !previous.underline &&
                 !span.underline &&
-                (span.start until span.end).all { text[it] == ' ' }
+                isTrailingBackgroundPadding(text, span.start, span.end)
             ) {
                 this[lastIndex] = previous.copy(end = span.end)
             } else {
@@ -116,6 +118,15 @@ private fun List<AnsiSpan>.joinBackgroundPadding(text: String): List<AnsiSpan> {
             }
         }
     }
+}
+
+private fun isTrailingBackgroundPadding(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    val contentEnd = if (end > start && text[end - 1] == '\n') end - 1 else end
+    return contentEnd > start && (start until contentEnd).all { text[it] == ' ' }
 }
 
 /**
