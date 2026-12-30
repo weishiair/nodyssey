@@ -31,7 +31,7 @@ import kotlin.time.Instant
 class CommentRewardsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val session = MutableStateFlow(SessionState(isSignedIn = true, fingerprint = 1))
-    private val settings = MutableStateFlow(UserSettings())
+    private val settings = MutableStateFlow(UserSettings(showCommentRewards = true))
     private lateinit var rewards: CommentRewardsViewModel
 
     @Before
@@ -58,7 +58,7 @@ class CommentRewardsViewModelTest {
     @Test
     fun `a disabled cold start and publishing while hidden make no requests until switched back on`() = runRewardsTest {
         var calls = 0
-        settings.value = settings.value.copy(showCommentRewards = false, keepCommentRewardsAfterLimit = true)
+        settings.value = UserSettings(keepCommentRewardsAfterLimit = true)
         start { DailyQuota(++calls, 20) }
         runCurrent()
         rewards.foreground()

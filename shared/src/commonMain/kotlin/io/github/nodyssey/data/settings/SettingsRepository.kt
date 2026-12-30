@@ -138,7 +138,7 @@ class SettingsRepository(
                     ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
                     ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
-                showCommentRewards = preferences[KEY_SHOW_COMMENT_REWARDS] ?: true,
+                showCommentRewards = preferences[KEY_SHOW_COMMENT_REWARDS] ?: false,
                 keepCommentRewardsAfterLimit = preferences[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] ?: false,
                 hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
@@ -1295,7 +1295,7 @@ data class UserSettings(
      */
     val replyActionsSpread: Boolean = false,
     /** Show the daily comment reward pill on the feed, thread and conversation sheet. */
-    val showCommentRewards: Boolean = true,
+    val showCommentRewards: Boolean = false,
     /** Keep the collapsed pill after today's comment rewards have been exhausted. */
     val keepCommentRewardsAfterLimit: Boolean = false,
     /** Hide signatures on opening posts and replies without removing them from offline copies. */

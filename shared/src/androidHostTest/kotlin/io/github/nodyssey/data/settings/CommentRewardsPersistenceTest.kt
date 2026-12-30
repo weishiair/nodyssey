@@ -21,7 +21,7 @@ class CommentRewardsPersistenceTest {
     val folder = TemporaryFolder()
 
     @Test
-    fun `upgraded settings show rewards and a saved opt out survives reopening the file`() = runTest {
+    fun `upgraded settings hide rewards and a saved opt in survives reopening the file`() = runTest {
         val file = folder.root.resolve("user.preferences_pb").toOkioPath()
         suspend fun open(block: suspend SettingsRepository.() -> Unit) {
             val job = Job()
@@ -36,21 +36,24 @@ class CommentRewardsPersistenceTest {
             }
         }
 
-        open { setHideUserSignatures(true) }
+        open {
+            assertFalse(settings.first().showCommentRewards)
+            setHideUserSignatures(true)
+        }
+        open {
+            assertFalse(settings.first().showCommentRewards)
+            assertFalse(settings.first().keepCommentRewardsAfterLimit)
+            setShowCommentRewards(true)
+            setKeepCommentRewardsAfterLimit(true)
+        }
         open {
             assertTrue(settings.first().showCommentRewards)
-            assertFalse(settings.first().keepCommentRewardsAfterLimit)
-            setKeepCommentRewardsAfterLimit(true)
+            assertTrue(settings.first().keepCommentRewardsAfterLimit)
+            assertTrue(settings.first().hideUserSignatures)
             setShowCommentRewards(false)
         }
         open {
             assertFalse(settings.first().showCommentRewards)
-            assertTrue(settings.first().keepCommentRewardsAfterLimit)
-            assertTrue(settings.first().hideUserSignatures)
-            setShowCommentRewards(true)
-        }
-        open {
-            assertTrue(settings.first().showCommentRewards)
             assertTrue(settings.first().keepCommentRewardsAfterLimit)
         }
     }

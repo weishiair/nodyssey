@@ -1003,12 +1003,13 @@ fun PostListScreen(
                             .align(Alignment.BottomStart)
                             .bottomPadding { safeBottomInset + bottomBarClearance() }
                             .padding(Spacing.lg)
-                            // Scaffold only knows its own FAB. Lift the pill when the separate
-                            // horizontal page rail or the expanded reward card needs the same space.
+                            // Scaffold only knows its FAB. Size the details to the gap beside the
+                            // page rail so expanding them cannot move the button above the rail.
                             .layout { measurable, constraints ->
-                                val pill = measurable.measure(constraints)
-                                val overlaps = pill.width + controlsWidth + Spacing.sm.roundToPx() > constraints.maxWidth
-                                val lift = if (overlaps) (controlsHeight + Spacing.sm).roundToPx() else 0
+                                val availableWidth = constraints.maxWidth - controlsWidth - Spacing.sm.roundToPx()
+                                val stack = availableWidth < 144.dp.roundToPx()
+                                val pill = measurable.measure(if (stack) constraints else constraints.copy(maxWidth = availableWidth))
+                                val lift = if (stack) (controlsHeight + Spacing.sm).roundToPx() else 0
                                 layout(pill.width, (pill.height + lift).coerceAtMost(constraints.maxHeight)) {
                                     pill.placeRelative(0, 0)
                                 }
