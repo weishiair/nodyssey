@@ -28,6 +28,7 @@ class AndroidAnimatedSvg(
         modifier: Modifier,
         onReady: () -> Unit,
         onFailed: () -> Unit,
+        paused: Boolean,
     ) {
         val ready by rememberUpdatedState(onReady)
         val failed by rememberUpdatedState(onFailed)
@@ -86,6 +87,17 @@ class AndroidAnimatedSvg(
                         }
                     }
                     loadUrl(SVG_BASE_URL)
+                }
+            },
+            update = { view ->
+                // Compose's layer alpha hides the pixels but leaves Chromium's view visible.
+                if (paused && view.visibility == View.VISIBLE) {
+                    view.visibility = View.INVISIBLE
+                    view.onPause()
+                }
+                if (!paused && view.visibility == View.INVISIBLE) {
+                    view.onResume()
+                    view.visibility = View.VISIBLE
                 }
             },
             onRelease = { view ->

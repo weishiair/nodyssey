@@ -1,6 +1,5 @@
 package io.github.nodyssey.ui.viewer
 
-import androidx.collection.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -110,6 +109,7 @@ import io.github.nodyssey.ui.resources.viewer_zoom_hint
 import io.github.nodyssey.ui.sticker.ImageActionRequest
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
 import io.github.nodyssey.ui.sticker.rememberImageActionsState
+import io.github.plaza.core.runCatchingExceptCancellation
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -132,6 +132,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import androidx.compose.ui.geometry.Size as DrawSize
 
 /**
@@ -161,7 +162,7 @@ fun ImageViewerScreen(
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, urls.lastIndex)) { urls.size }
     // Pager disposes off-screen pages. Keep the last few stills across a reversal, but never
     // keep the SVG sources or the players alive on behalf of the cache.
-    val pagingPreviews = remember(urls) { LruCache<String, ImageBitmap>(3) }
+    val pagingPreviews = remember(urls) { SvgPagingPreviews() }
     var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
     val currentUrl = urls[pagerState.currentPage]
 
@@ -516,6 +517,26 @@ private data object SampledImagesOnly : CoilComposeSubsamplingImageGenerator {
         if (result.isSampled) null else SubsamplingImageGenerateResult.Error("Preview uses original pixels")
 }
 
+internal class SvgPagingPreviews {
+    private val images = linkedMapOf<String, ImageBitmap>()
+
+    operator fun get(url: String): ImageBitmap? = images[url]
+
+    fun put(url: String, image: ImageBitmap) {
+        images.remove(url)
+        images[url] = image
+        if (images.size > 3) images.remove(images.keys.first())
+    }
+}
+
+private const val MAX_SVG_EDGE_PX = 8192
+
+// At most 12.2 MiB per ARGB preview, with the same edge limit as the playback surface.
+internal fun svgPagingSize(width: Int, height: Int): IntSize {
+    val scale = minOf(1.0, sqrt(3_200_000.0 / width / height), MAX_SVG_EDGE_PX.toDouble() / maxOf(width, height))
+    return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+}
+
 @Composable
 internal fun ZoomableImage(
     url: String,
@@ -525,7 +546,7 @@ internal fun ZoomableImage(
     onCanDismissByDragChanged: (Boolean) -> Unit,
     isSettledPage: Boolean = isCurrentPage,
     paging: Boolean = false,
-    pagingPreviews: LruCache<String, ImageBitmap>? = null,
+    pagingPreviews: SvgPagingPreviews? = null,
     onLongPress: () -> Unit = {},
 ) {
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -557,30 +578,34 @@ internal fun ZoomableImage(
     val svg = animation?.takeIf { it.width > 0 && it.height > 0 }
     // currentPage changes halfway through a swipe. Keep the old player until the pager
     // settles so reversing a drag never creates a second browser or restarts the first.
-    val player = svg?.takeIf { !paging && isSettledPage && lifecycle == Lifecycle.State.RESUMED }
+    val player = svg?.takeIf { isSettledPage && lifecycle == Lifecycle.State.RESUMED }
     var playing by remember(player) { mutableStateOf(false) }
     // A memory-cache hit can display Coil's vector placeholder before onState reports success.
     // Use the previous visit's bitmap from the very first draw of an incoming page.
-    var still by remember(request) { mutableStateOf(pagingPreviews?.get(url)) }
+    var still by remember(request, pagingPreviews) { mutableStateOf(pagingPreviews?.get(url)) }
     if (svg != null && still == null) {
         val density = LocalDensity.current
-        LaunchedEffect(svg) {
+        LaunchedEffect(url, svg, pagingPreviews) {
             val painter = svg.asPainter(context)
-            val bitmap = withContext(Dispatchers.Default) {
-                val scale = minOf(1f, 1280f / maxOf(svg.width, svg.height))
-                val width = (svg.width * scale).roundToInt().coerceAtLeast(1)
-                val height = (svg.height * scale).roundToInt().coerceAtLeast(1)
-                val target = ImageBitmap(width, height)
-                CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(target), DrawSize(width.toFloat(), height.toFloat())) {
-                    with(painter) { draw(size) }
-                }
-                target
+            still = withContext(Dispatchers.Default) {
+                // A failed software draw leaves Coil's original painter in charge.
+                runCatchingExceptCancellation {
+                    val (width, height) = svgPagingSize(svg.width, svg.height)
+                    val target = ImageBitmap(width, height)
+                    val bounds = DrawSize(width.toFloat(), height.toFloat())
+                    CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(target), bounds) {
+                        with(painter) { draw(size) }
+                    }
+                    target
+                }.getOrNull()
             }
-            pagingPreviews?.put(url, bitmap)
-            still = bitmap
         }
     }
-    val preview = still?.takeIf { paging || (svg != null && !playing) }
+    val cached = still
+    if (isSettledPage && cached != null && pagingPreviews != null) {
+        LaunchedEffect(url, cached, pagingPreviews) { pagingPreviews.put(url, cached) }
+    }
+    val preview = cached?.takeIf { paging || (svg != null && !playing) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
     val moreLabel = stringResource(Res.string.action_more)
     Box(
@@ -605,14 +630,16 @@ internal fun ZoomableImage(
             // the browser viewport on every pinch or pan.
             if (player != null) {
                 player.Playback(
+                    // Keep the native view visible until its first visual-state callback.
+                    paused = paging && playing,
                     modifier = Modifier
                         // VerticalReadMode starts at full width, even for multi-screen reports.
                         .wrapContentHeight(unbounded = true)
-                        .heightIn(max = with(LocalDensity.current) { 8192.toDp() })
+                        .heightIn(max = with(LocalDensity.current) { MAX_SVG_EDGE_PX.toDp() })
                         .aspectRatio(player.width.toFloat() / player.height)
                         .graphicsLayer {
                             val rect = zoom.contentDisplayRectF
-                            if ((playing && preview != null) || size.isEmpty() || rect.width <= 0f || rect.height <= 0f) {
+                            if (!playing || paging || size.isEmpty() || rect.width <= 0f || rect.height <= 0f) {
                                 alpha = 0f
                                 return@graphicsLayer
                             }
@@ -632,7 +659,7 @@ internal fun ZoomableImage(
                     .fillMaxSize()
                     .graphicsLayer {
                         translationY = dragY
-                        if (playing && preview == null &&
+                        if (playing && !paging &&
                             zoom.contentDisplayRectF.width > 0f && zoom.contentDisplayRectF.height > 0f
                         ) {
                             alpha = 0f
@@ -641,7 +668,7 @@ internal fun ZoomableImage(
                     .drawWithContent {
                         if (preview == null) return@drawWithContent drawContent()
                         val rect = zoom.contentDisplayRectF
-                        if (rect.width <= 0f || rect.height <= 0f) return@drawWithContent
+                        if (rect.width <= 0f || rect.height <= 0f) return@drawWithContent drawContent()
                         translate(rect.left, rect.top) {
                             drawImage(
                                 preview,

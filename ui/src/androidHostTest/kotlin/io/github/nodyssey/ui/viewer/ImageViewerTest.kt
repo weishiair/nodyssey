@@ -8,6 +8,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -164,18 +165,34 @@ class ImageViewerTest {
     }
 
     @Test
-    fun `dragging past halfway and back keeps the original SVG player until a page settles`() {
+    fun `long SVG previews preserve detail within the pixel budget and bound extreme ratios`() {
+        val report = svgPagingSize(800, 4000)
+        assertEquals(800, report.width)
+        assertEquals(4000, report.height)
+        val longer = svgPagingSize(800, 8000)
+        assertTrue(longer.width > 500)
+        assertTrue(longer.width * longer.height <= 3_200_000)
+        val thin = svgPagingSize(1, Int.MAX_VALUE)
+        assertEquals(1, thin.width)
+        assertTrue(thin.height in 1..8192)
+    }
+
+    @Test
+    fun `dragging past halfway and back pauses and resumes the same SVG player`() {
         val urls = listOf("https://example.test/a.svg", "https://example.test/b.svg")
         val started = mutableListOf<String>()
+        val released = mutableListOf<String>()
+        val pausedByUrl = mutableMapOf<String, Boolean>()
         val saved = mutableListOf<String>()
         val images = urls.associateWith { url ->
             object : AnimatedSvgImage, Image by ColorImage(width = 640, height = 360) {
                 @Composable
-                override fun Playback(modifier: Modifier, onReady: () -> Unit, onFailed: () -> Unit) {
+                override fun Playback(modifier: Modifier, onReady: () -> Unit, onFailed: () -> Unit, paused: Boolean) {
+                    SideEffect { pausedByUrl[url] = paused }
                     DisposableEffect(Unit) {
                         started += url
                         onReady()
-                        onDispose {}
+                        onDispose { released += url }
                     }
                 }
             }
@@ -204,17 +221,25 @@ class ImageViewerTest {
         }
         composeRule.onNodeWithContentDescription("保存").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(urls[1], saved.single())
+        assertEquals(true, pausedByUrl[urls[0]])
+        assertEquals(listOf(urls[0]), started)
+        assertTrue(released.isEmpty())
         composeRule.onRoot().performTouchInput {
             moveBy(Offset(width * 0.75f, 0f), delayMillis = 200)
             up()
         }
         composeRule.waitForIdle()
-        assertTrue(started.all { it == urls[0] })
+        assertEquals(false, pausedByUrl[urls[0]])
+        assertEquals(listOf(urls[0]), started)
+        assertTrue(released.isEmpty())
         composeRule.onRoot().performTouchInput {
             swipe(Offset(width * 0.9f, center.y), Offset(width * 0.1f, center.y))
         }
         waitForImageState("next player started") { started.contains(urls[1]) }
-        assertTrue(started.contains(urls[1]))
+        composeRule.waitForIdle()
+        assertEquals(urls, started)
+        assertEquals(listOf(urls[0]), released)
+        assertEquals(false, pausedByUrl[urls[1]])
     }
 
     @Test
