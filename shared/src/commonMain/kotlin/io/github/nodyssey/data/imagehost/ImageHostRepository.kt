@@ -40,4 +40,10 @@ interface ImageHostRepository : ImageHostSettings {
     suspend fun images(): List<HostedImage>
 
     suspend fun delete(image: HostedImage)
+
+    /**
+     * Deletes [image] against the explicit [config] that was active when the reader asked to delete
+     * it, so a concurrent host switch cannot send the request to a different server.
+     */
+    suspend fun delete(image: HostedImage, config: ImageHostConfig): Unit = delete(image)
 }

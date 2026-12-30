@@ -216,6 +216,82 @@ class ImageHostViewModelTest {
         assertEquals(ImageHostProvider.LSKY_PRO, viewModel.uiState.value.provider)
         assertEquals(listOf(shared), viewModel.uiState.value.images)
         assertNull(viewModel.uiState.value.message)
+        assertEquals(listOf(ImageHostProvider.NODE_IMAGE to "shared"), repository.deletedWithConfig)
+    }
+
+    @Test
+    fun `editing a custom url through a temporarily invalid intermediate keeps credentials when still same origin`() =
+        runTest(dispatcher) {
+            val fields = CustomHostFields(headerValue = "secret", formFields = "token=old")
+            repository.store(ImageHostConfig(ImageHostProvider.CUSTOM, "https://old.example.com/upload", custom = fields))
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            // Typing "%20path" passes through an unparseable "%" intermediate; credentials must survive.
+            viewModel.updateSiteUrl("https://old.example.com/upload%")
+            assertEquals(fields, viewModel.uiState.value.custom)
+
+            viewModel.updateSiteUrl("https://old.example.com/upload%20path")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertEquals("secret", repository.saved.single().custom.headerValue)
+            assertEquals("token=old", repository.saved.single().custom.formFields)
+        }
+
+    @Test
+    fun `saving unchanged settings while a delete is in flight still removes the deleted image`() = runTest(dispatcher) {
+        val target = item("only")
+        val deleteGate = CompletableDeferred<Unit>()
+        repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+        repository.images = listOf(target)
+        repository.deleteGate = deleteGate
+        val viewModel = ImageHostViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.requestDelete(target)
+        viewModel.confirmDelete()
+        runCurrent()
+
+        // Saving identical settings triggers a refresh while delete is still waiting on the server.
+        viewModel.save()
+        advanceUntilIdle()
+        assertEquals(listOf(target), viewModel.uiState.value.images)
+
+        deleteGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("only"), repository.deleted)
+        assertTrue(viewModel.uiState.value.images.isEmpty())
+    }
+
+    @Test
+    fun `a refresh started before a delete completes cannot resurrect the deleted image`() = runTest(dispatcher) {
+        val target = item("only")
+        val deleteGate = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+        repository.images = listOf(target)
+        repository.deleteGate = deleteGate
+        val viewModel = ImageHostViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.requestDelete(target)
+        viewModel.confirmDelete()
+        runCurrent()
+
+        repository.imagesGate = refreshGate
+        viewModel.save()
+        runCurrent()
+
+        deleteGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.images.isEmpty())
+
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.images.isEmpty())
     }
 
     /**
@@ -637,7 +713,9 @@ private class FakeImageHostRepository : ImageHostRepository {
     /** A device whose Keystore turns every write down. See [save]. */
     var keyStoreRefuses = false
     var deleteGate: CompletableDeferred<Unit>? = null
+    var imagesGate: CompletableDeferred<Unit>? = null
     val deleted = mutableListOf<String>()
+    val deletedWithConfig = mutableListOf<Pair<ImageHostProvider, String>>()
     val saved = mutableListOf<ImageHostConfig>()
     var imagesCalls = 0
 
@@ -706,14 +784,20 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     override suspend fun images(): List<HostedImage> {
         imagesCalls++
+        imagesGate?.await()
         if (!current.first().provider.browsable) throw ImageHostException(ImageHostError.Unsupported)
         failure?.let { throw it }
         return images
     }
 
     override suspend fun delete(image: HostedImage) {
+        delete(image, current.first())
+    }
+
+    override suspend fun delete(image: HostedImage, config: ImageHostConfig) {
         deleteGate?.await()
         failure?.let { throw it }
         deleted += image.id
+        deletedWithConfig += config.provider to image.id
     }
 }

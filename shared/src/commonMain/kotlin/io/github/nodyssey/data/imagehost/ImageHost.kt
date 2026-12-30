@@ -149,11 +149,19 @@ enum class ConfigProblem { BAD_SITE_URL, MISSING_TOKEN, IMPLAUSIBLE_TOKEN, MISSI
  */
 fun String.normalizedSiteUrl(): String = trim().trimEnd('/')
 
+/** Whether [this] names a valid HTTP(S) origin with no embedded userinfo. */
+fun String.hasImageHostOrigin(): Boolean {
+    val parsed = WebUrl.parse(this) ?: return false
+    return (parsed.scheme == "http" || parsed.scheme == "https") &&
+        parsed.host != null && parsed.userInfo == null
+}
+
 /** Only an unchanged HTTP origin can inherit the previous server's credentials. */
 fun sameImageHostOrigin(previous: String, next: String): Boolean {
     val a = WebUrl.parse(previous) ?: return false
     val b = WebUrl.parse(next) ?: return false
-    return a.host != null && a.userInfo == null && b.userInfo == null &&
+    return (a.scheme == "http" || a.scheme == "https") &&
+        a.host != null && a.userInfo == null && b.userInfo == null &&
         a.scheme == b.scheme && a.host.equals(b.host, ignoreCase = true) &&
         a.effectivePort == b.effectivePort
 }

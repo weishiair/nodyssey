@@ -18,6 +18,10 @@ class ImageHostOriginTest {
         assertFalse(sameImageHostOrigin("https://old.example.com", "https://old.example.com:8443"))
         assertFalse(sameImageHostOrigin("https://old.example.com", "https://user@old.example.com"))
         assertFalse(sameImageHostOrigin("https://user@old.example.com", "https://old.example.com"))
+        assertFalse(sameImageHostOrigin("ftp://old.example.com", "ftp://old.example.com"))
         assertFalse(sameImageHostOrigin("not a url", "https://old.example.com"))
+        assertTrue("https://old.example.com/upload%20path".hasImageHostOrigin())
+        assertFalse("https://old.example.com/upload%".hasImageHostOrigin())
+        assertFalse("ftp://old.example.com/upload".hasImageHostOrigin())
     }
 }
