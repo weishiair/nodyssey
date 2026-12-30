@@ -2,6 +2,7 @@ package io.github.nodyssey.ui.common
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidedValue
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.compare.LocalOpenReportCompare
 import io.github.nodyssey.ui.compare.LocalReportCompareBasket
 import io.github.nodyssey.ui.compare.LocalReportOrigin
@@ -37,6 +38,7 @@ internal fun nativeSheetLocals(): Array<ProvidedValue<*>> = arrayOf(
     LocalAppName provides LocalAppName.current,
     LocalBottomBarPosition provides LocalBottomBarPosition.current,
     LocalBottomBarStyle provides LocalBottomBarStyle.current,
+    LocalCommentRewards provides LocalCommentRewards.current,
     LocalDisplayDensity provides LocalDisplayDensity.current,
     LocalHideUserSignatures provides LocalHideUserSignatures.current,
     LocalHolidayActions provides LocalHolidayActions.current,

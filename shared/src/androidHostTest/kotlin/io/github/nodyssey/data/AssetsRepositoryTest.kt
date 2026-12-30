@@ -42,6 +42,17 @@ class AssetsRepositoryTest {
     private fun growthRepository(source: JsonSource) = repository(source, FakeProfileRepository)
 
     @Test
+    fun `reading rewards alone uses the comment allowance and its live cap without loading the profile`() =
+        runTest {
+            val source =
+                FakeRoutedJsonSource(
+                    NodeSeekSite.PROGRESS_TODAY_API_PATH to
+                        """{"success":true,"postBonusCount":1,"commentBonusCount":7,"maxCommentBonusCount":12}""",
+                )
+            assertEquals(DailyQuota(7, 12), repository(source).commentQuota())
+        }
+
+    @Test
     fun `parses a successful sign-in and requests the chosen mode`() =
         runTest {
             val source =

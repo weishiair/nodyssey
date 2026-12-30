@@ -69,6 +69,9 @@ import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
+import io.github.nodyssey.ui.assets.CommentRewardsHeight
+import io.github.nodyssey.ui.assets.CommentRewardsPill
+import io.github.nodyssey.ui.assets.visibleCommentRewards
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.UserNoteTag
@@ -239,6 +242,7 @@ internal fun ConversationThreadSheet(
         },
     ) {
         val nativeDismissGestures = nativeControls && contentSwipeBackSupported
+        val rewards = visibleCommentRewards()
         Box(
             modifier =
             Modifier
@@ -253,7 +257,12 @@ internal fun ConversationThreadSheet(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+                contentPadding = PaddingValues(
+                    start = Spacing.lg,
+                    end = Spacing.lg,
+                    top = Spacing.sm,
+                    bottom = Spacing.sm + if (rewards != null) CommentRewardsHeight + Spacing.md else 0.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
                 item(key = "root") {
@@ -395,6 +404,7 @@ internal fun ConversationThreadSheet(
                     }
                 }
             }
+            CommentRewardsPill(Modifier.align(Alignment.BottomStart).padding(Spacing.md), rewards)
         }
 
         if (rootContent != null && !rootContent.isMine) {

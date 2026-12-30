@@ -80,6 +80,8 @@ import io.github.nodyssey.ui.resources.settings_hide_user_signatures
 import io.github.nodyssey.ui.resources.settings_hide_user_signatures_hint
 import io.github.nodyssey.ui.resources.settings_home_page_bar
 import io.github.nodyssey.ui.resources.settings_home_page_bar_hint
+import io.github.nodyssey.ui.resources.settings_keep_comment_rewards_after_limit
+import io.github.nodyssey.ui.resources.settings_keep_comment_rewards_after_limit_hint
 import io.github.nodyssey.ui.resources.settings_language
 import io.github.nodyssey.ui.resources.settings_language_en
 import io.github.nodyssey.ui.resources.settings_language_restart_hint
@@ -148,6 +150,8 @@ import io.github.nodyssey.ui.resources.settings_shared_element
 import io.github.nodyssey.ui.resources.settings_shared_element_hint
 import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
+import io.github.nodyssey.ui.resources.settings_show_comment_rewards
+import io.github.nodyssey.ui.resources.settings_show_comment_rewards_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts_hint
 import io.github.nodyssey.ui.resources.settings_sticker_preview_caption
@@ -226,6 +230,8 @@ fun SettingsRoute(
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
+        onShowCommentRewardsChange = viewModel::setShowCommentRewards,
+        onKeepCommentRewardsAfterLimitChange = viewModel::setKeepCommentRewardsAfterLimit,
         onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
         onAccountBadgeStyleChange = viewModel::setAccountBadgeStyle,
@@ -307,6 +313,8 @@ fun SettingsScreen(
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
+    onShowCommentRewardsChange: (Boolean) -> Unit = {},
+    onKeepCommentRewardsAfterLimitChange: (Boolean) -> Unit = {},
     onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
     onAccountBadgeStyleChange: (AccountBadgeStyle) -> Unit = {},
@@ -492,6 +500,28 @@ fun SettingsScreen(
                 onCheckedChange = onReplyActionsSpreadChange,
             ),
         )
+        add(
+            SettingsItem.Toggle(
+                key = "show-comment-rewards",
+                title = stringResource(Res.string.settings_show_comment_rewards),
+                description = stringResource(Res.string.settings_show_comment_rewards_hint),
+                icon = PlazaIcons.Poll,
+                checked = settings.showCommentRewards,
+                onCheckedChange = onShowCommentRewardsChange,
+            ),
+        )
+        if (settings.showCommentRewards) {
+            add(
+                SettingsItem.Toggle(
+                    key = "keep-comment-rewards-after-limit",
+                    title = stringResource(Res.string.settings_keep_comment_rewards_after_limit),
+                    description = stringResource(Res.string.settings_keep_comment_rewards_after_limit_hint),
+                    icon = PlazaIcons.Visibility,
+                    checked = settings.keepCommentRewardsAfterLimit,
+                    onCheckedChange = onKeepCommentRewardsAfterLimitChange,
+                ),
+            )
+        }
         add(
             SettingsItem.Toggle(
                 key = "hide-user-signatures",

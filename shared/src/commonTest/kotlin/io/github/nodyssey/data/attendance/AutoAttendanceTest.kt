@@ -309,6 +309,8 @@ class AutoAttendanceTest {
         var beforeSign: suspend () -> Unit = {}
         override fun observeAttendanceStatus() = MutableStateFlow<AttendanceStatus?>(null)
         override suspend fun growth(): GrowthSnapshot = error("unused")
+
+        override suspend fun commentQuota(): Nothing = error("unused")
         override suspend fun attendanceBoard(page: Int): List<AttendanceBoardEntry> = error("unused")
         override suspend fun refreshAttendanceStatus(uid: Long): AttendanceStatus {
             checks++
