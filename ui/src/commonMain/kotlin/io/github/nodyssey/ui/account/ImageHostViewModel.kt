@@ -17,6 +17,7 @@ import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
 import io.github.nodyssey.data.imagehost.normalizedSiteUrl
+import io.github.nodyssey.data.imagehost.sameImageHostOrigin
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.resources.Res
@@ -74,6 +75,8 @@ class ImageHostViewModel(
 
     /** The live credential for the selected host. Deliberately not part of [ImageHostUiState]. */
     private var storedToken: String = ""
+    private var storedSiteUrl: String = ""
+    private var stateGeneration: Int = 0
 
     init {
         // Only the *selection* is collected. Collecting the configuration too would overwrite what
@@ -89,8 +92,17 @@ class ImageHostViewModel(
         viewModelScope.launch { repository.select(provider) }
     }
 
-    fun updateSiteUrl(value: String) =
-        _uiState.update { it.copy(siteUrlInput = value, problem = null) }
+    fun updateSiteUrl(value: String) = _uiState.update { state ->
+        val clearSecrets =
+            state.provider == ImageHostProvider.CUSTOM &&
+                state.siteUrlInput.isNotBlank() &&
+                !sameImageHostOrigin(state.siteUrlInput, value)
+        state.copy(
+            siteUrlInput = value,
+            custom = if (clearSecrets) state.custom.copy(headerValue = "", formFields = "") else state.custom,
+            problem = null,
+        )
+    }
 
     fun updateToken(value: String) =
         _uiState.update { it.copy(tokenInput = value, problem = null) }
@@ -159,6 +171,8 @@ class ImageHostViewModel(
                     return@onSuccess
                 }
                 storedToken = config.token
+                storedSiteUrl = config.siteUrl
+                stateGeneration++
                 _uiState.update {
                     it.copy(
                         isConnectingNodeImage = false,
@@ -194,9 +208,12 @@ class ImageHostViewModel(
     fun save() {
         val state = _uiState.value
         if (state.isConnectingNodeImage) return
-        // A blank field means "unchanged", not "erase" — see the class comment. Clearing a
-        // credential is what 断开 is for, and it asks first.
-        val config = state.toConfig(token = state.tokenInput.trim().ifBlank { storedToken })
+        // A blank field means "unchanged" only on the same origin: changing servers must never
+        // carry the previous server's credential along. Clearing a credential is what 断开 is for.
+        val token = state.tokenInput.trim().ifBlank {
+            if (!state.provider.needsSiteUrl || sameImageHostOrigin(storedSiteUrl, state.siteUrlInput)) storedToken else ""
+        }
+        val config = state.toConfig(token = token)
         val problem = config.problem()
         if (problem != null) {
             _uiState.update { it.copy(problem = problem) }
@@ -214,6 +231,7 @@ class ImageHostViewModel(
             val persisted = repository.config(config.provider).first()
             if (!config.matchesPersisted(persisted)) {
                 storedToken = persisted.token
+                storedSiteUrl = persisted.siteUrl
                 _uiState.update {
                     it.copy(
                         connected = persisted.isConfigured,
@@ -226,6 +244,8 @@ class ImageHostViewModel(
                 return@launch
             }
             storedToken = persisted.token
+            storedSiteUrl = persisted.siteUrl
+            stateGeneration++
             _uiState.update {
                 it.copy(
                     tokenInput = "",
@@ -256,6 +276,8 @@ class ImageHostViewModel(
             repository.disconnect(provider)
             loadJob?.cancel()
             storedToken = ""
+            if (provider == ImageHostProvider.CUSTOM) storedSiteUrl = ""
+            stateGeneration++
             val isCustom = provider == ImageHostProvider.CUSTOM
             _uiState.update {
                 it.copy(
@@ -340,10 +362,12 @@ class ImageHostViewModel(
     fun confirmDelete() {
         if (_uiState.value.isConnectingNodeImage) return
         val target = _uiState.value.deleting ?: return
+        val generation = stateGeneration
         viewModelScope.launch {
             _uiState.update { it.copy(deleting = null) }
             runCatchingExceptCancellation { repository.delete(target) }
                 .onSuccess {
+                    if (stateGeneration != generation) return@onSuccess
                     _uiState.update { state ->
                         state.copy(
                             images = state.images.filterNot { it.id == target.id },
@@ -351,6 +375,7 @@ class ImageHostViewModel(
                         )
                     }
                 }.onFailure { throwable ->
+                    if (stateGeneration != generation) return@onFailure
                     _uiState.update {
                         it.copy(message = AccountMessage.Info(throwable.toImageHostError().messageRes()))
                     }
@@ -365,6 +390,8 @@ class ImageHostViewModel(
         connectJob = null
         val config = repository.config(provider).first()
         storedToken = config.token
+        storedSiteUrl = config.siteUrl
+        stateGeneration++
         _uiState.update {
             it.copy(
                 isLoading = false,

@@ -136,9 +136,46 @@ class ImageHostViewModelTest {
         assertEquals("0123……cdef", viewModel.uiState.value.credentialMask)
     }
 
-    /** Editing the address of a connected host must not mean re-pasting a token to keep it. */
     @Test
-    fun `an empty credential field on save keeps the stored one`() = runTest(dispatcher) {
+    fun `changing origin cannot send the saved key to another server`() = runTest(dispatcher) {
+        repository.store(ImageHostConfig(ImageHostProvider.LSKY_PRO, "https://old.example.com", OTHER_KEY))
+        repository.select(ImageHostProvider.LSKY_PRO)
+        val viewModel = ImageHostViewModel(repository)
+        advanceUntilIdle()
+        val calls = repository.imagesCalls
+        for (url in listOf("https://new.example.com", "http://old.example.com", "https://old.example.com:8443")) {
+            viewModel.updateSiteUrl(url)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(ConfigProblem.MISSING_TOKEN, viewModel.uiState.value.problem)
+        }
+        assertTrue(repository.saved.isEmpty())
+        assertEquals(calls, repository.imagesCalls)
+    }
+
+    @Test
+    fun `custom credentials are cleared when switching servers`() = runTest(dispatcher) {
+        val fields = CustomHostFields(headerValue = "secret", formFields = "token=old")
+        repository.store(ImageHostConfig(ImageHostProvider.CUSTOM, "https://old.example.com", custom = fields))
+        repository.select(ImageHostProvider.CUSTOM)
+        val viewModel = ImageHostViewModel(repository)
+        advanceUntilIdle()
+        viewModel.updateSiteUrl("https://old.example.com/path")
+        assertEquals(fields, viewModel.uiState.value.custom)
+        viewModel.updateSiteUrl("https://new.example.com/upload")
+        assertEquals("", viewModel.uiState.value.custom.headerValue)
+        assertEquals("", viewModel.uiState.value.custom.formFields)
+        viewModel.updateCustom { it.copy(headerValue = "new secret") }
+        viewModel.updateSiteUrl("https://third.example.com/upload")
+        viewModel.save()
+        advanceUntilIdle()
+        assertEquals("", repository.saved.single().custom.headerValue)
+        assertEquals("", repository.saved.single().custom.formFields)
+    }
+
+    /** Editing the path on the same origin keeps the stored token without re-pasting it. */
+    @Test
+    fun `a same origin path change keeps the saved key`() = runTest(dispatcher) {
         repository.store(
             ImageHostConfig(ImageHostProvider.LSKY_PRO, siteUrl = "https://old.example.com", token = OTHER_KEY),
         )
@@ -146,12 +183,39 @@ class ImageHostViewModelTest {
         val viewModel = ImageHostViewModel(repository)
         advanceUntilIdle()
 
-        viewModel.updateSiteUrl("https://new.example.com")
+        viewModel.updateSiteUrl("https://OLD.example.com:443/api")
         viewModel.save()
         advanceUntilIdle()
 
         assertEquals(OTHER_KEY, repository.saved.last().token)
-        assertEquals("https://new.example.com", repository.saved.last().siteUrl)
+        assertEquals("https://OLD.example.com:443/api", repository.saved.last().siteUrl)
+    }
+
+    @Test
+    fun `a stale delete finishing after switching hosts does not touch the active host`() = runTest(dispatcher) {
+        val shared = item("shared")
+        val deleteGate = CompletableDeferred<Unit>()
+        repository.store(ImageHostConfig(ImageHostProvider.NODE_IMAGE, token = KEY))
+        repository.store(ImageHostConfig(ImageHostProvider.LSKY_PRO, siteUrl = "https://img.example.com", token = OTHER_KEY))
+        repository.images = listOf(shared)
+        repository.deleteGate = deleteGate
+        val viewModel = ImageHostViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.requestDelete(shared)
+        viewModel.confirmDelete()
+        runCurrent()
+
+        viewModel.selectProvider(ImageHostProvider.LSKY_PRO)
+        advanceUntilIdle()
+        assertEquals(listOf(shared), viewModel.uiState.value.images)
+
+        deleteGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ImageHostProvider.LSKY_PRO, viewModel.uiState.value.provider)
+        assertEquals(listOf(shared), viewModel.uiState.value.images)
+        assertNull(viewModel.uiState.value.message)
     }
 
     /**
@@ -295,7 +359,7 @@ class ImageHostViewModelTest {
             advanceUntilIdle()
 
             repository.keyStoreRefuses = true
-            viewModel.updateSiteUrl("https://new.example.com")
+            viewModel.updateSiteUrl("https://old.example.com/v2")
             viewModel.save()
             advanceUntilIdle()
 
@@ -572,6 +636,7 @@ private class FakeImageHostRepository : ImageHostRepository {
 
     /** A device whose Keystore turns every write down. See [save]. */
     var keyStoreRefuses = false
+    var deleteGate: CompletableDeferred<Unit>? = null
     val deleted = mutableListOf<String>()
     val saved = mutableListOf<ImageHostConfig>()
     var imagesCalls = 0
@@ -647,6 +712,7 @@ private class FakeImageHostRepository : ImageHostRepository {
     }
 
     override suspend fun delete(image: HostedImage) {
+        deleteGate?.await()
         failure?.let { throw it }
         deleted += image.id
     }
