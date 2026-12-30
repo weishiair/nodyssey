@@ -42,7 +42,9 @@ class ThemeSettingsScreenRenderTest {
         PlazaTheme(
             darkTheme = darkTheme,
             pureWhite = preset?.pureWhite == true,
+            inkPaper = preset?.inkPaper == true,
             characterPalette = preset?.palette,
+            softPalette = preset?.softPalette,
             frostedGlass = settings.effectiveFrostedGlass,
         ) {
             ThemeSettingsScreen(
@@ -110,6 +112,26 @@ class ThemeSettingsScreenRenderTest {
             Screen(darkTheme = true, settings = UserSettings(presetId = "pure_white", savedThemes = SAVED))
         }
         composeRule.onRoot().captureRender("theme-neutral-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1500dp")
+    fun `the theme picker in ink paper light`() {
+        composeRule.setContent {
+            Screen(darkTheme = false, settings = UserSettings(presetId = "ink_paper", savedThemes = SAVED))
+        }
+
+        composeRule.onRoot().captureRender("theme-ink-paper-light")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1500dp")
+    fun `the theme picker in ink paper dark`() {
+        composeRule.setContent {
+            Screen(darkTheme = true, settings = UserSettings(presetId = "ink_paper", savedThemes = SAVED))
+        }
+
+        composeRule.onRoot().captureRender("theme-ink-paper-dark")
     }
 
     /** 6c3's card: 自定义 in force, named after the saved theme it matches. */

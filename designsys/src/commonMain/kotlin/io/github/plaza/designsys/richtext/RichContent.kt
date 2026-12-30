@@ -31,9 +31,11 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,13 +118,17 @@ import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
 import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.AnimatedSvgImage
+import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.inlineSvgPreview
 import io.github.plaza.designsys.image.naturalSize
 import io.github.plaza.designsys.image.platformDefersBlockImages
+import io.github.plaza.designsys.image.preferDiskCache
 import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
@@ -135,6 +141,7 @@ import io.github.plaza.designsys.resources.richtext_fold_title_fallback
 import io.github.plaza.designsys.resources.richtext_image_label
 import io.github.plaza.designsys.resources.richtext_image_load_failed
 import io.github.plaza.designsys.resources.richtext_image_loading
+import io.github.plaza.designsys.resources.richtext_image_play
 import io.github.plaza.designsys.resources.richtext_image_view_full
 import io.github.plaza.designsys.resources.richtext_quote_reply
 import io.github.plaza.designsys.resources.richtext_quote_source
@@ -260,6 +267,11 @@ fun RichContent(
     selectable: Boolean = true,
     /** Lets a host with its own long-press actions handle a press on a link as well. */
     onLinkLongClick: (() -> Unit)? = null,
+    /**
+     * Optional full-document selection/copy actions when this [RichContent] renders one virtualized
+     * slice of a longer post; replaces the slice-scoped `Select all` toolbar item.
+     */
+    fullTextSelection: FullTextSelectionActions? = null,
 ) {
     // Reading upgrades happen here, at the display seam, so the same styles stay safe to reuse in
     // editors — see `TextStyle.asProse` for why an editor must never inherit them.
@@ -281,7 +293,10 @@ fun RichContent(
     // select nothing — `DisableSelection` inside one would still leave the gesture detector there.
     CompositionLocalProvider(LocalRichLinkLongClick provides onLinkLongClick) {
         if (selectable) {
-            RichSelectionContainer(modifier = modifier) { blocks(Modifier) }
+            RichSelectionContainer(
+                modifier = modifier,
+                fullTextSelection = fullTextSelection,
+            ) { blocks(Modifier) }
         } else {
             blocks(modifier)
         }
@@ -785,6 +800,7 @@ private fun BlockImage(
     onLinkClick: (String) -> Unit,
 ) {
     var naturalSize by remember(node.url) { mutableStateOf(NaturalImageSizes[node.url]) }
+    var animated by remember(node.url) { mutableStateOf(false) }
     val deferred = Modifier.deferImageUntilVisible(node.url)
     if (deferred != null && naturalSize == null) {
         Spacer(deferred.fillMaxWidth().height(INLINE_IMAGE_LOADING_HEIGHT))
@@ -792,6 +808,7 @@ private fun BlockImage(
     }
     var allowMetered by remember(node.url) { mutableStateOf(false) }
     var retryToken by remember(node.url) { mutableIntStateOf(0) }
+    val measuring = remember(node.url, retryToken, allowMetered) { naturalSize == null }
     var phase by remember(node.url, allowMetered, retryToken) {
         mutableStateOf(InlineImagePhase.Loading)
     }
@@ -860,7 +877,9 @@ private fun BlockImage(
                             } else {
                                 with(density) {
                                     val height = displayWidth * (natural.height.toFloat() / natural.width.toFloat())
-                                    size(displayWidth.roundToPx(), height.roundToPx())
+                                    inlineSvgPreview(displayWidth.roundToPx(), height.roundToPx(), Sizes.maxInlineImageHeight.roundToPx())
+                                    // Reuse the bytes just measured. A revisit or a retry must check freshness.
+                                    preferDiskCache(measuring && retryToken == 0)
                                 }
                             }
                         }
@@ -882,6 +901,7 @@ private fun BlockImage(
                     onSuccess = { success ->
                         phase = InlineImagePhase.Success
                         val image = success.result.image
+                        animated = image is AnimatedSvgImage || image is AnimatedSvgPreview
                         // First write wins: an SVG's second, sharp decode comes back at display
                         // size in physical pixels, and recording that as "natural" would grow the
                         // image a density-multiple per pass.
@@ -933,7 +953,28 @@ private fun BlockImage(
                     }
                 }
             }
-            if (cropped) {
+            if (animated && phase == InlineImagePhase.Success && displayWidth >= 44.dp && pendingHeight >= 40.dp) {
+                val compactBadge = displayWidth < 120.dp || pendingHeight < 48.dp
+                val eink = LocalEinkMode.current
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.sm),
+                    shape = CircleShape,
+                    color = if (eink) MaterialTheme.colorScheme.surface else Color.Black.copy(alpha = 0.62f),
+                    contentColor = if (eink) MaterialTheme.colorScheme.onSurface else Color.White,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (compactBadge) 6.dp else 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        PlazaIcon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (!compactBadge) {
+                            Text(stringResource(Res.string.richtext_image_play), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            if (cropped && !animated) {
                 // The gradient is the worst thing this app draws on electronic paper: a smooth ramp
                 // across thirty rows is exactly what a sixteen-level panel has to dither, and it sits
                 // in the middle of a post rather than off in some settings screen. On paper it becomes

@@ -36,6 +36,7 @@ import androidx.sqlite.execSQL
         OfflineImageEntity::class,
         CollectedPostMetaEntity::class,
         UserNoteEntity::class,
+        UserNoteGroupEntity::class,
         TitleKeywordEntity::class,
         TrackedThreadEntity::class,
         TitleRegexHitEntity::class,
@@ -43,7 +44,7 @@ import androidx.sqlite.execSQL
         StickerRepoEntity::class,
         StickerFolderEntity::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 @TypeConverters(RichContentConverters::class)
@@ -528,6 +529,31 @@ val MIGRATION_20_21 =
     }
 
 /**
+ * Gives 备注 a cached member name, optional group membership, and the groups table behind it.
+ *
+ * Pre-v22 rows keep `userName` and `groupId` null: the list screen recovers cached names locally
+ * and falls back to the profile endpoint on demand rather than guessing at upgrade time.
+ */
+val MIGRATION_21_22 =
+    object : Migration(21, 22) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE `user_notes` ADD COLUMN `userName` TEXT")
+            connection.execSQL("ALTER TABLE `user_notes` ADD COLUMN `groupId` INTEGER")
+            connection.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `user_note_groups` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `tone` TEXT NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+        }
+    }
+
+/**
  * Every migration this schema has, in order — the list `createNodeSeekDatabase` opens the file with.
  *
  * Named here, beside the migrations themselves, rather than at the builder: which upgrades are known
@@ -558,4 +584,5 @@ val NODESEEK_MIGRATIONS = arrayOf(
     MIGRATION_18_19,
     MIGRATION_19_20,
     MIGRATION_20_21,
+    MIGRATION_21_22,
 )

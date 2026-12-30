@@ -3,7 +3,12 @@ package io.github.plaza.designsys.richtext
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
@@ -14,6 +19,7 @@ import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -96,6 +102,34 @@ internal val LocalRichSelectionState = staticCompositionLocalOf<SelectionState?>
 private fun SelectionState.hasSelection(): Boolean = selectedTexts.any { it.isNotEmpty() }
 
 /**
+ * Full-document selection actions attached to a segmented [RichContent] slice.
+ *
+ * When a long post is split across `LazyColumn` items, each item holds its own `SelectionContainer`
+ * so the native `Select all` action would only cover that slice. Supplying these actions removes
+ * the slice-only `Select all` item from the floating toolbar and offers full-post selection and
+ * copy actions in its place.
+ */
+@Immutable
+data class FullTextSelectionActions(
+    val selectFullLabel: String,
+    val copyFullLabel: String,
+    val onSelectFull: () -> Unit,
+    val onCopyFull: () -> Unit,
+)
+
+/** Menu keys appended by [RichSelectionContainer] when [FullTextSelectionActions] is active. */
+object RichSelectionMenuKeys {
+    val SelectFullKey: Any = Any()
+    val CopyFullKey: Any = Any()
+}
+
+internal expect fun TextContextMenuBuilderScope.addTextContextMenuItem(
+    key: Any,
+    label: String,
+    onClick: TextContextMenuSession.() -> Unit,
+)
+
+/**
  * A `SelectionContainer` that registers with [DismissTextSelectionOnTap] and whose toolbar leaves
  * without changing first.
  *
@@ -113,6 +147,7 @@ private fun SelectionState.hasSelection(): Boolean = selectedTexts.any { it.isNo
 @Composable
 internal fun RichSelectionContainer(
     modifier: Modifier = Modifier,
+    fullTextSelection: FullTextSelectionActions? = null,
     content: @Composable () -> Unit,
 ) {
     val state = rememberSelectionState()
@@ -129,11 +164,36 @@ internal fun RichSelectionContainer(
             val toolbar = remember(platformToolbar, state) {
                 platformToolbar?.let { SteadySelectionToolbar(it, state) }
             }
+            val menuModifier =
+                if (fullTextSelection != null) {
+                    Modifier
+                        .filterTextContextMenuComponents { it.key != TextContextMenuKeys.SelectAllKey }
+                        .appendTextContextMenuComponents {
+                            addTextContextMenuItem(
+                                key = RichSelectionMenuKeys.SelectFullKey,
+                                label = fullTextSelection.selectFullLabel,
+                            ) {
+                                close()
+                                state.clear()
+                                fullTextSelection.onSelectFull()
+                            }
+                            addTextContextMenuItem(
+                                key = RichSelectionMenuKeys.CopyFullKey,
+                                label = fullTextSelection.copyFullLabel,
+                            ) {
+                                close()
+                                state.clear()
+                                fullTextSelection.onCopyFull()
+                            }
+                        }
+                } else {
+                    Modifier
+                }
             CompositionLocalProvider(
                 LocalTextContextMenuToolbarProvider provides toolbar,
                 LocalRichSelectionState provides state,
             ) {
-                SelectionContainer(state = state, content = content)
+                SelectionContainer(modifier = menuModifier, state = state, content = content)
             }
         }
     }

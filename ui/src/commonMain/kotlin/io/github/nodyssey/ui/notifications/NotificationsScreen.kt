@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,6 +79,7 @@ import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.SignedOutState
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabScaffold
+import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.common.rememberTabPagerState
@@ -759,12 +761,22 @@ private fun NotificationRow(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-                timestampLabel(item.createdAtMillis, item.createdAtText, nowMillis)?.let { stamp ->
-                    Text(
-                        stamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val stamp = timestampLabel(item.createdAtMillis, item.createdAtText, nowMillis)
+                val actorUid = item.actorUid
+                if (stamp != null || actorUid != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (stamp != null) {
+                            Text(
+                                stamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        UserNoteTag(actorUid, Modifier.weight(1f, fill = false))
+                    }
                 }
             }
         },

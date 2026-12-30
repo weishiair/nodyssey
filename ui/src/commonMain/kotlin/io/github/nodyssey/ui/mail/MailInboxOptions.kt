@@ -11,7 +11,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -48,6 +47,7 @@ import io.github.nodyssey.ui.resources.mail_switch_web_session
 import io.github.nodyssey.ui.resources.mail_tags
 import io.github.nodyssey.ui.resources.mail_use_key
 import io.github.plaza.designsys.component.GlassMenuAction
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.rememberClipboardCopy
@@ -198,7 +198,7 @@ internal fun MailInboxOptions(
 ) {
     val dismiss = { setMenu(null) }
     val busy = state.markingAllRead || state.changingMessages || state.connecting
-    DropdownMenu(expanded = menu == MailInboxMenu.Actions || menu == MailInboxMenu.Management, onDismissRequest = dismiss) {
+    PlazaDropdownMenu(expanded = menu == MailInboxMenu.Actions || menu == MailInboxMenu.Management, onDismissRequest = dismiss) {
         if (menu == MailInboxMenu.Management) {
             state.authMode?.let { mode ->
                 val apiKey = mode == MailAuthMode.API_KEY
@@ -396,7 +396,7 @@ internal fun MailboxPicker(state: MailInboxUiState, onSelectMailbox: (Long?) -> 
         enabled = enabled,
         onClick = { expanded = true },
     )
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
         DropdownMenuItem(
             text = { Text(allMailboxes) },
             enabled = enabled,

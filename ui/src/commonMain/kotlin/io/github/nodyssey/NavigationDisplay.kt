@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -48,6 +49,7 @@ internal fun <T : Any> NodysseyNavDisplay(
     sceneStrategies: List<SceneStrategy<T>> = listOf(SinglePaneSceneStrategy()),
     sharedTransitionScope: SharedTransitionScope? = null,
     sharedThreadTransitions: Boolean = true,
+    onBackPreviewChange: (Boolean) -> Unit = {},
 ) {
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     // Material sheets use fastEffectsSpec for hiding: quick, with no overshoot back into view.
@@ -77,8 +79,10 @@ internal fun <T : Any> NodysseyNavDisplay(
         )
         val closeViewer = entries.lastOrNull()?.metadata?.get(ViewerKey)?.close
         val backState = rememberNavigationBackState(sceneState, predictiveBack, closeViewer ?: onBack)
+        val previewing = backState.transitionState is NavigationEventTransitionState.InProgress
+        SideEffect { onBackPreviewChange(previewing) }
         CompositionLocalProvider(
-            LocalThreadBackGestureInProgress provides (backState.transitionState is NavigationEventTransitionState.InProgress),
+            LocalThreadBackGestureInProgress provides previewing,
         ) {
             NavDisplay(
                 // Page slides stay inside the content pane; shared elements use the outer overlay.

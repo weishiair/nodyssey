@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +52,7 @@ import io.github.plaza.designsys.component.GlassMenuItems
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
@@ -80,7 +80,7 @@ internal fun MailTagFilter(
     val error = state.tagsError?.let {
         stringResource(if (it == MailError.PERMISSION) Res.string.mail_scope_tag_read else it.messageRes())
     }
-    DropdownMenu(expanded = expanded, onDismissRequest = dismissMenu) {
+    PlazaDropdownMenu(expanded = expanded, onDismissRequest = dismissMenu) {
         DropdownMenuItem(
             text = { Text(stringResource(Res.string.mail_tag_no_filter)) },
             trailingIcon = if (state.filter.tagId == null) {
@@ -370,7 +370,7 @@ internal fun MailTagBatchActions(state: MailInboxUiState, controls: MailTagContr
             Spacer(Modifier.width(4.dp))
             Text(stringResource(Res.string.mail_tags), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        PlazaDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             GlassMenuItems(mailTagBatchEntries(state, controls), onDismissRequest = { expanded = false })
             if (state.loadingTags) TagMenuStatus(stringResource(Res.string.mail_loading))
             val error = state.tagsError

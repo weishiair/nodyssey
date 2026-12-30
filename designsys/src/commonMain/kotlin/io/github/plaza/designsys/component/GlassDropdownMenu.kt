@@ -3,7 +3,6 @@ package io.github.plaza.designsys.component
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +36,7 @@ fun GlassDropdownMenu(
     actions: List<GlassMenuAction>,
     modifier: Modifier = Modifier,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, modifier = modifier) {
+    PlazaDropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, modifier = modifier) {
         GlassMenuItems(actions, onDismissRequest)
     }
 }

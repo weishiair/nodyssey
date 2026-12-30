@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +52,7 @@ import io.github.nodyssey.data.settings.PaletteStyle
 import io.github.nodyssey.data.settings.SavedTheme
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.ui.account.AccountMessage
 import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.longPressToEdit
 import io.github.nodyssey.ui.resources.Res
@@ -60,6 +61,7 @@ import io.github.nodyssey.ui.resources.action_delete
 import io.github.nodyssey.ui.resources.action_done
 import io.github.nodyssey.ui.resources.action_new
 import io.github.nodyssey.ui.resources.action_rename
+import io.github.nodyssey.ui.resources.holiday_override_note
 import io.github.nodyssey.ui.resources.settings_bottom_bar_position
 import io.github.nodyssey.ui.resources.settings_bottom_bar_position_high
 import io.github.nodyssey.ui.resources.settings_bottom_bar_position_low
@@ -80,6 +82,7 @@ import io.github.nodyssey.ui.resources.settings_seed_edit
 import io.github.nodyssey.ui.resources.settings_seed_name
 import io.github.nodyssey.ui.resources.settings_theme
 import io.github.nodyssey.ui.resources.settings_theme_preview
+import io.github.nodyssey.ui.settings.NewYear2027ThemeCard
 import io.github.nodyssey.ui.settings.SettingsGroup
 import io.github.nodyssey.ui.settings.SettingsItemGap
 import io.github.nodyssey.ui.settings.SettingsMenuRow
@@ -88,6 +91,7 @@ import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceSegments
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
@@ -105,10 +109,13 @@ fun ThemeSettingsRoute(
     viewModel: ThemeSettingsViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenPreferences: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ThemeSettingsScreen(
         settings = state.settings,
+        isSignedIn = state.isSignedIn,
+        holidaySyncError = state.holidaySyncError,
         onBack = onBack,
         onColorSourceChange = viewModel::setColorSource,
         onPresetSelected = viewModel::selectPreset,
@@ -122,6 +129,11 @@ fun ThemeSettingsRoute(
         onFrostedGlassChange = viewModel::setFrostedGlass,
         onBottomBarStyleChange = viewModel::setBottomBarStyle,
         onBottomBarPositionChange = viewModel::setBottomBarPosition,
+        onHolidayThemeChange = viewModel::setHolidayTheme,
+        onRetryHolidaySync = viewModel::retryHolidaySync,
+        onDismissHolidaySyncError = viewModel::consumeHolidaySyncError,
+        onHolidayPaused = viewModel::setHolidayPaused,
+        onOpenPreferences = onOpenPreferences,
         modifier = modifier,
     )
 }
@@ -157,12 +169,21 @@ fun ThemeSettingsScreen(
     onFrostedGlassChange: (Boolean) -> Unit = {},
     onBottomBarStyleChange: (BottomBarStyle) -> Unit = {},
     onBottomBarPositionChange: (BottomBarPosition) -> Unit = {},
+    isSignedIn: Boolean = false,
+    holidaySyncError: AccountMessage? = null,
+    onHolidayThemeChange: (Boolean) -> Unit = {},
+    onRetryHolidaySync: () -> Unit = {},
+    onDismissHolidaySyncError: () -> Unit = {},
+    onHolidayPaused: (Boolean) -> Unit = {},
+    onOpenPreferences: () -> Unit = {},
 ) {
     // Which way into the colour sheet: 新建 starts a theme from nothing, so it opens with no name —
     // prefilled with the theme in use, saving under a new colour made a second theme of the same
     // name. 编辑 edits the seed in use, and a saved theme edited there is saved over, not beside.
     var sheet by remember { mutableStateOf<SeedSheetMode?>(null) }
     var renaming by remember { mutableStateOf<SavedTheme?>(null) }
+    // Hoisted above the in-season / off-season branches so crossing midnight keeps the sheet open.
+    var showHolidaySheet by rememberSaveable { mutableStateOf(false) }
     val appBarState = rememberOneHandAppBarState()
 
     Scaffold(
@@ -185,8 +206,29 @@ fun ThemeSettingsScreen(
                 .padding(SettingsPagePadding),
             verticalArrangement = Arrangement.spacedBy(SettingsItemGap),
         ) {
+            val today = LocalHolidayDate.current
+            val inHolidaySeason = remember(today) { holidayOn(today) != null }
+            val activeHoliday = LocalActiveHoliday.current
+
+            if (inHolidaySeason && !settings.einkMode) {
+                HolidayThemeEntry(
+                    settings = settings,
+                    featuredBanner = true,
+                    onOpenGallery = { showHolidaySheet = true },
+                    onHolidayPaused = onHolidayPaused,
+                )
+            }
+
             SettingsGroup {
                 ColorSourceHeader(settings = settings, onSelect = onColorSourceChange)
+                if (activeHoliday != null) {
+                    Text(
+                        text = stringResource(Res.string.holiday_override_note, stringResource(activeHoliday.label)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = Spacing.lg, end = Spacing.lg, bottom = Spacing.xs),
+                    )
+                }
                 when (settings.colorSource) {
                     ColorSource.PRESET ->
                         PresetGrid(
@@ -209,6 +251,26 @@ fun ThemeSettingsScreen(
                             onEdit = { sheet = SeedSheetMode.EDIT },
                         )
                 }
+            }
+
+            if (settings.newYear2027ThemeUnlocked || settings.presetId == NEW_YEAR_2027_PRESET_ID) {
+                val starlightSelected =
+                    activeHoliday == null &&
+                        settings.colorSource == ColorSource.PRESET &&
+                        settings.presetId == NEW_YEAR_2027_PRESET_ID
+                NewYear2027ThemeCard(
+                    selected = starlightSelected,
+                    onSelect = { onPresetSelected(NEW_YEAR_2027_PRESET_ID) },
+                )
+            }
+
+            if (!inHolidaySeason || settings.einkMode) {
+                HolidayThemeEntry(
+                    settings = settings,
+                    featuredBanner = false,
+                    onOpenGallery = { showHolidaySheet = true },
+                    onHolidayPaused = onHolidayPaused,
+                )
             }
 
             SettingsGroup {
@@ -266,6 +328,28 @@ fun ThemeSettingsScreen(
             SectionLabel(stringResource(Res.string.settings_theme_preview))
             ThemePreviewCard()
         }
+    }
+
+    if (showHolidaySheet) {
+        HolidayGallerySheet(
+            holidayThemeEnabled = settings.holidayTheme,
+            einkMode = settings.einkMode,
+            isSignedIn = isSignedIn,
+            skippedHolidays = settings.skippedHolidays,
+            syncError = holidaySyncError,
+            onDismiss = {
+                showHolidaySheet = false
+                onDismissHolidaySyncError()
+            },
+            onToggleHolidayTheme = onHolidayThemeChange,
+            onRetryHolidaySync = onRetryHolidaySync,
+            onHolidayPaused = onHolidayPaused,
+            onOpenPreferences = {
+                showHolidaySheet = false
+                onDismissHolidaySyncError()
+                onOpenPreferences()
+            },
+        )
     }
 
     sheet?.let { mode ->
@@ -503,7 +587,7 @@ private fun MyThemesBlock(
                         border = BorderStroke(1.dp, if (isSelected) scheme.secondaryContainer else scheme.outline),
                         modifier = Modifier.height(ChipHeight).longPressToEdit { menuFor = theme },
                     )
-                    DropdownMenu(
+                    PlazaDropdownMenu(
                         expanded = menuFor == theme,
                         onDismissRequest = { menuFor = null },
                     ) {

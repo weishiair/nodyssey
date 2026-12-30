@@ -17,6 +17,7 @@ import io.github.nodyssey.data.settings.ReportFormat
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.richtext.CodeBlockView
+import io.github.plaza.designsys.richtext.FullTextSelectionActions
 import io.github.plaza.designsys.richtext.RichContent
 import io.github.plaza.designsys.richtext.StardustReceiveCard
 import io.github.plaza.designsys.richtext.VotePlaceholderCard
@@ -60,6 +61,7 @@ fun PostRichContent(
     /** Passed straight through; see [RichContent]. The message thread is the one caller that says no. */
     selectable: Boolean = true,
     onLinkLongClick: (() -> Unit)? = null,
+    fullTextSelection: FullTextSelectionActions? = null,
 ) {
     RichContent(
         nodes = nodes,
@@ -73,6 +75,7 @@ fun PostRichContent(
         stardustContent = stardustContent ?: { StardustReceiveCard(it, avatarUrl = NodeSeekSite.avatarUrl(it.memberId)) },
         selectable = selectable,
         onLinkLongClick = onLinkLongClick,
+        fullTextSelection = fullTextSelection,
     )
 }
 

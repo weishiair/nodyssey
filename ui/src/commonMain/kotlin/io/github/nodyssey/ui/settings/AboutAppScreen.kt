@@ -1,5 +1,10 @@
 package io.github.nodyssey.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +29,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.rememberFileSizeLabel
+import io.github.nodyssey.ui.common.rememberReducedMotionEnabled
 import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.common.siteName
 import io.github.nodyssey.ui.resources.Res
@@ -59,6 +76,8 @@ import io.github.nodyssey.ui.resources.about_install_failed_storage
 import io.github.nodyssey.ui.resources.about_install_failed_unknown
 import io.github.nodyssey.ui.resources.about_ios_update_hint
 import io.github.nodyssey.ui.resources.about_licenses_hint
+import io.github.nodyssey.ui.resources.about_new_year_2027_logo_cd
+import io.github.nodyssey.ui.resources.about_new_year_2027_taps_left
 import io.github.nodyssey.ui.resources.about_open_releases
 import io.github.nodyssey.ui.resources.about_project_home
 import io.github.nodyssey.ui.resources.about_theme_signature
@@ -87,7 +106,9 @@ import io.github.nodyssey.ui.resources.about_update_retry
 import io.github.nodyssey.ui.resources.about_update_unknown
 import io.github.nodyssey.ui.resources.about_upstream
 import io.github.nodyssey.ui.resources.about_version
+import io.github.nodyssey.ui.resources.new_year_2027_share_text
 import io.github.nodyssey.ui.resources.settings_licenses
+import io.github.nodyssey.ui.settings.theme.LocalHolidayDate
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.crash.CrashReport
 import io.github.plaza.core.update.AppRelease
@@ -107,11 +128,13 @@ import io.github.plaza.designsys.component.SectionNote
 import io.github.plaza.designsys.component.TonalTag
 import io.github.plaza.designsys.component.groupedRowTitleStyle
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.theme.LocalEinkMode
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.floatShadow
 import io.github.plaza.designsys.theme.readableWidth
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -126,6 +149,8 @@ fun AboutAppRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val today = LocalHolidayDate.current
+    LaunchedEffect(viewModel, today) { viewModel.onDateChanged(today) }
     val requestInstallPermission = rememberInstallPermissionRequest(viewModel::onInstallPermissionResult)
     val share = rememberShareText()
 
@@ -145,6 +170,9 @@ fun AboutAppRoute(
         // own hands — see CrashReportStore for the zero-telemetry stance this preserves.
         onExportCrashReport = { report -> share(report.text, null) },
         onClearCrashReport = viewModel::clearCrashReport,
+        onUnlockNewYear2027Theme = viewModel::unlockNewYear2027Theme,
+        onApplyNewYear2027Theme = viewModel::applyNewYear2027Theme,
+        onShareNewYear2027 = { text -> share(text, null) },
         modifier = modifier,
     )
 }
@@ -169,140 +197,190 @@ fun AboutAppScreen(
     modifier: Modifier = Modifier,
     inAppUpdatesSupported: Boolean = platformHasInAppUpdates,
     updateChecksSupported: Boolean = platformHasUpdateChecks,
+    onUnlockNewYear2027Theme: () -> Unit = {},
+    onApplyNewYear2027Theme: () -> Unit = {},
+    onShareNewYear2027: (String) -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
-    Scaffold(
-        modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
-        topBar = {
-            AdaptiveTopBar(
-                title = stringResource(Res.string.about_title),
-                state = appBarState,
-                onBack = onBack,
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .readableWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(SettingsPagePadding),
-            verticalArrangement = Arrangement.spacedBy(SettingsItemGap),
-        ) {
-            AppIdentity(
-                appName = state.appName,
-                versionName = state.versionName,
-                versionCode = state.versionCode,
-                check = state.update.check,
-                onCheckUpdates = if (updateChecksSupported) onCheckUpdates else ({ onOpenUri(AppLinks.RELEASES) }),
-                inAppUpdatesSupported = inAppUpdatesSupported,
-                updateChecksSupported = updateChecksSupported,
-            )
-            if (updateChecksSupported) {
-                state.update.available?.let { release ->
-                    UpdateCard(
-                        release = release,
-                        download = state.update.download,
-                        installFailure = state.update.installFailure,
-                        needsInstallPermission = state.needsInstallPermission,
-                        onDownload = onDownloadUpdate,
-                        onCancelDownload = onCancelDownload,
-                        onInstall = onInstallUpdate,
-                        onGrantInstallPermission = onGrantInstallPermission,
-                        onOpenRelease = { onOpenUri(release.htmlUrl) },
-                        inAppUpdatesSupported = inAppUpdatesSupported,
-                    )
-                }
-            }
-            SettingsGroup {
-                // Above 更新日志 on purpose: a reader on this screen looking for "how does this work"
-                // outnumbers the one looking for "what changed in 1.2.15", and the two rows read alike.
-                AboutRow(
-                    title = stringResource(Res.string.about_help),
-                    subtitle = stringResource(Res.string.about_help_hint),
-                    icon = PlazaIcons.WavingHand,
-                    first = true,
-                    onClick = onOpenHelp,
-                )
-                AboutRow(
-                    title = stringResource(Res.string.about_changelog),
-                    icon = PlazaIcons.History,
-                    external = !inAppUpdatesSupported,
-                    onClick = if (inAppUpdatesSupported) onOpenChangelog else ({ onOpenUri(AppLinks.RELEASES) }),
-                )
-                AboutRow(
-                    title = stringResource(Res.string.about_project_home),
-                    subtitle = AppLinks.PROJECT_HOME.removePrefix("https://"),
-                    icon = PlazaIcons.Code,
-                    external = true,
-                    onClick = { onOpenUri(AppLinks.PROJECT_HOME) },
-                )
-                AboutRow(
-                    title = stringResource(Res.string.about_feedback),
-                    subtitle = stringResource(Res.string.about_feedback_hint),
-                    icon = PlazaIcons.Campaign,
-                    external = true,
-                    onClick = { onOpenUri(AppLinks.ISSUES) },
-                )
-                AboutRow(
-                    title = stringResource(Res.string.about_app_telegram_group),
-                    subtitle = stringResource(Res.string.about_app_telegram_group_hint),
-                    icon = PlazaIcons.Group,
-                    external = true,
-                    last = true,
-                    onClick = { onOpenUri(AppLinks.TELEGRAM_GROUP) },
-                )
-            }
-            SettingsGroup {
-                AboutRow(
-                    title = stringResource(Res.string.about_upstream),
-                    subtitle = AppLinks.UPSTREAM.removePrefix("https://"),
-                    icon = PlazaIcons.Code,
-                    external = true,
-                    first = true,
-                    onClick = { onOpenUri(AppLinks.UPSTREAM) },
-                )
-                AboutRow(
-                    title = stringResource(Res.string.settings_licenses),
-                    subtitle = stringResource(Res.string.about_licenses_hint),
-                    icon = PlazaIcons.Gavel,
-                    last = state.crashReport == null,
-                    onClick = onOpenLicenses,
-                )
-                // Present only while a crash is on record: on a healthy install the rows do not
-                // exist, rather than sitting there promising logs that were never written.
-                state.crashReport?.let { report ->
-                    AboutRow(
-                        title = stringResource(Res.string.about_crash_export),
-                        // Absolute rather than the relative "5min ago" the rest of the app favours: a
-                        // crash record can be weeks old, and a bug report needs the actual moment.
-                        subtitle =
-                        stringResource(
-                            Res.string.about_crash_export_hint,
-                            TimeFormat.absolute(report.occurredAtMillis),
-                            report.versionName,
-                        ),
-                        icon = PlazaIcons.BugReport,
-                        onClick = { onExportCrashReport(report) },
-                    )
-                    AboutRow(
-                        title = stringResource(Res.string.about_crash_clear),
-                        icon = Icons.Default.Delete,
-                        last = true,
-                        onClick = onClearCrashReport,
-                    )
-                }
-            }
-            UnofficialNotice()
-            Text(
-                stringResource(Res.string.about_theme_signature),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
-                textAlign = TextAlign.Center,
-            )
+    val haptic = LocalHapticFeedback.current
+    var tapCount by remember { mutableIntStateOf(0) }
+    var fireworksBurst by remember { mutableIntStateOf(0) }
+    var showVoyageDialog by rememberSaveable { mutableStateOf(false) }
+    var celebrated by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(tapCount) {
+        if (tapCount in 1 until NEW_YEAR_2027_TAP_TARGET) {
+            delay(NEW_YEAR_2027_TAP_RESET_MILLIS)
+            tapCount = 0
         }
+    }
+
+    val shareWishText = stringResource(Res.string.new_year_2027_share_text, state.versionName)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.nestedScroll(appBarState.nestedScrollConnection),
+            topBar = {
+                AdaptiveTopBar(
+                    title = stringResource(Res.string.about_title),
+                    state = appBarState,
+                    onBack = onBack,
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .readableWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(SettingsPagePadding),
+                verticalArrangement = Arrangement.spacedBy(SettingsItemGap),
+            ) {
+                AppIdentity(
+                    appName = state.appName,
+                    versionName = state.versionName,
+                    versionCode = state.versionCode,
+                    check = state.update.check,
+                    onCheckUpdates = if (updateChecksSupported) onCheckUpdates else ({ onOpenUri(AppLinks.RELEASES) }),
+                    inAppUpdatesSupported = inAppUpdatesSupported,
+                    updateChecksSupported = updateChecksSupported,
+                    tapCount = tapCount,
+                    celebrating = celebrated || state.isNewYear2027ThemeActive,
+                    onLogoTap = {
+                        val next = tapCount + 1
+                        if (next >= NEW_YEAR_2027_TAP_TARGET) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            tapCount = 0
+                            celebrated = true
+                            fireworksBurst += 1
+                            showVoyageDialog = true
+                            onUnlockNewYear2027Theme()
+                        } else {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            tapCount = next
+                        }
+                    },
+                )
+                if (updateChecksSupported) {
+                    state.update.available?.let { release ->
+                        UpdateCard(
+                            release = release,
+                            download = state.update.download,
+                            installFailure = state.update.installFailure,
+                            needsInstallPermission = state.needsInstallPermission,
+                            onDownload = onDownloadUpdate,
+                            onCancelDownload = onCancelDownload,
+                            onInstall = onInstallUpdate,
+                            onGrantInstallPermission = onGrantInstallPermission,
+                            onOpenRelease = { onOpenUri(release.htmlUrl) },
+                            inAppUpdatesSupported = inAppUpdatesSupported,
+                        )
+                    }
+                }
+                SettingsGroup {
+                    // Above 更新日志 on purpose: a reader on this screen looking for "how does this work"
+                    // outnumbers the one looking for "what changed in 1.2.15", and the two rows read alike.
+                    AboutRow(
+                        title = stringResource(Res.string.about_help),
+                        subtitle = stringResource(Res.string.about_help_hint),
+                        icon = PlazaIcons.WavingHand,
+                        first = true,
+                        onClick = onOpenHelp,
+                    )
+                    AboutRow(
+                        title = stringResource(Res.string.about_changelog),
+                        icon = PlazaIcons.History,
+                        external = !inAppUpdatesSupported,
+                        onClick = if (inAppUpdatesSupported) onOpenChangelog else ({ onOpenUri(AppLinks.RELEASES) }),
+                    )
+                    AboutRow(
+                        title = stringResource(Res.string.about_project_home),
+                        subtitle = AppLinks.PROJECT_HOME.removePrefix("https://"),
+                        icon = PlazaIcons.Code,
+                        external = true,
+                        onClick = { onOpenUri(AppLinks.PROJECT_HOME) },
+                    )
+                    AboutRow(
+                        title = stringResource(Res.string.about_feedback),
+                        subtitle = stringResource(Res.string.about_feedback_hint),
+                        icon = PlazaIcons.Campaign,
+                        external = true,
+                        onClick = { onOpenUri(AppLinks.ISSUES) },
+                    )
+                    AboutRow(
+                        title = stringResource(Res.string.about_app_telegram_group),
+                        subtitle = stringResource(Res.string.about_app_telegram_group_hint),
+                        icon = PlazaIcons.Group,
+                        external = true,
+                        last = true,
+                        onClick = { onOpenUri(AppLinks.TELEGRAM_GROUP) },
+                    )
+                }
+                SettingsGroup {
+                    AboutRow(
+                        title = stringResource(Res.string.about_upstream),
+                        subtitle = AppLinks.UPSTREAM.removePrefix("https://"),
+                        icon = PlazaIcons.Code,
+                        external = true,
+                        first = true,
+                        onClick = { onOpenUri(AppLinks.UPSTREAM) },
+                    )
+                    AboutRow(
+                        title = stringResource(Res.string.settings_licenses),
+                        subtitle = stringResource(Res.string.about_licenses_hint),
+                        icon = PlazaIcons.Gavel,
+                        last = state.crashReport == null,
+                        onClick = onOpenLicenses,
+                    )
+                    // Present only while a crash is on record: on a healthy install the rows do not
+                    // exist, rather than sitting there promising logs that were never written.
+                    state.crashReport?.let { report ->
+                        AboutRow(
+                            title = stringResource(Res.string.about_crash_export),
+                            // Absolute rather than the relative "5min ago" the rest of the app favours: a
+                            // crash record can be weeks old, and a bug report needs the actual moment.
+                            subtitle =
+                            stringResource(
+                                Res.string.about_crash_export_hint,
+                                TimeFormat.absolute(report.occurredAtMillis),
+                                report.versionName,
+                            ),
+                            icon = PlazaIcons.BugReport,
+                            onClick = { onExportCrashReport(report) },
+                        )
+                        AboutRow(
+                            title = stringResource(Res.string.about_crash_clear),
+                            icon = Icons.Default.Delete,
+                            last = true,
+                            onClick = onClearCrashReport,
+                        )
+                    }
+                }
+                UnofficialNotice()
+                Text(
+                    stringResource(Res.string.about_theme_signature),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.lg),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        NewYear2027FireworksOverlay(
+            burstKey = fireworksBurst,
+            onFinished = { fireworksBurst = 0 },
+        )
+    }
+
+    if (showVoyageDialog) {
+        NewYear2027VoyageDialog(
+            versionName = state.versionName,
+            isThemeActive = state.isNewYear2027ThemeActive,
+            onApplyTheme = onApplyNewYear2027Theme,
+            onShare = { onShareNewYear2027(shareWishText) },
+            onDismiss = { showVoyageDialog = false },
+        )
     }
 }
 
@@ -315,20 +393,51 @@ private fun AppIdentity(
     onCheckUpdates: () -> Unit,
     inAppUpdatesSupported: Boolean,
     updateChecksSupported: Boolean,
+    tapCount: Int,
+    celebrating: Boolean,
+    onLogoTap: () -> Unit,
 ) {
+    val eink = LocalEinkMode.current
+    val reducedMotion = rememberReducedMotionEnabled()
+    val logoCd = stringResource(Res.string.about_new_year_2027_logo_cd)
+    val badgeScale by animateFloatAsState(
+        targetValue = if (eink || reducedMotion) 1f else 1f + tapCount * 0.025f,
+        label = "aboutBadgeScale",
+    )
+    val (badgeContainer, badgeContent) = if (celebrating) {
+        starlightBadgeColors(eink)
+    } else {
+        MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, bottom = Spacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         Surface(
-            modifier = Modifier.size(88.dp).floatShadow(MaterialTheme.shapes.extraLarge, LocalPlazaLayers.current.shadows),
+            modifier = Modifier
+                .size(88.dp)
+                .scale(badgeScale)
+                .floatShadow(MaterialTheme.shapes.extraLarge, LocalPlazaLayers.current.shadows)
+                .semantics { contentDescription = logoCd }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onLogoTap,
+                ),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            color = badgeContainer,
+            contentColor = badgeContent,
+            border = if (celebrating && eink) BorderStroke(1.5.dp, badgeContent) else null,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("N", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = if (celebrating) "27" else "N",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -338,6 +447,17 @@ private fun AppIdentity(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            AnimatedVisibility(visible = tapCount in 1 until NEW_YEAR_2027_TAP_TARGET) {
+                Text(
+                    text = stringResource(
+                        Res.string.about_new_year_2027_taps_left,
+                        NEW_YEAR_2027_TAP_TARGET - tapCount,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = Spacing.xs),
+                )
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Button(

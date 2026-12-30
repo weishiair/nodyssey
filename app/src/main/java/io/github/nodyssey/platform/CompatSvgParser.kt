@@ -5,15 +5,25 @@ import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Typeface
 import android.os.Build
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.createBitmap
+import coil3.BitmapImage
 import coil3.Image
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
+import coil3.getExtra
 import coil3.request.Options
+import coil3.request.maxBitmapSize
+import coil3.size.pxOrElse
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
 import coil3.svg.css
 import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGExternalFileResolver
+import io.github.plaza.designsys.image.AndroidAnimatedSvg
+import io.github.plaza.designsys.image.AnimatedSvgPreview
+import io.github.plaza.designsys.image.InlineSvgPreview
 import okio.Buffer
 import okio.BufferedSource
 import java.util.Locale
@@ -30,15 +40,22 @@ class CompatSvgParser(
 ) : Svg.Parser {
     override fun parse(source: BufferedSource): Svg {
         val bytes = source.readByteString()
-        val original = { delegate.parse(Buffer().write(bytes)) }
         // `readByteString` then `utf8()` rather than `readUtf8()` so that a document this rewrite
         // declines still reaches the parser as the bytes that arrived. An SVG announcing some other
         // encoding is one we decline: rewriting it means decoding it, and guessing an encoding to
         // fix a layout quirk would trade a fixable image for a mojibake one.
         val text = bytes.utf8()
-        if (declaresNonUtf8Encoding(text)) return original()
-        val rewritten = rewriteForAndroidSvg(text, PaintMetrics) ?: return original()
-        return delegate.parse(Buffer().writeUtf8(rewritten))
+        val rewritten = if (declaresNonUtf8Encoding(text)) null else rewriteForAndroidSvg(text, PaintMetrics)
+        val parsed = delegate.parse(rewritten?.let { Buffer().writeUtf8(it) } ?: Buffer().write(bytes))
+        val markup = if ("<!--" in text || "/*" in text) COMMENTS.replace(text, "") else text
+        if (!containsAnimation(markup)) return parsed
+        return object : Svg by parsed {
+            override fun asImage(width: Int, height: Int): Image {
+                val still = parsed.asImage(width, height)
+                if (still is BitmapImage) return AnimatedSvgPreview(still)
+                return AndroidAnimatedSvg(still, bytes.toByteArray())
+            }
+        }
     }
 
     /**
@@ -99,6 +116,23 @@ class CompatSvgParser(
     }
 
     companion object {
+        private val SMIL_ANIMATION = Regex(
+            """<(?:[\w.-]+:)?(?:animate(?:Motion|Transform|Color)?|set)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val CSS_ANIMATION = Regex(
+            """(?:^|[;{])\s*(?:-webkit-)?animation(?:-name)?\s*:(?!\s*none\b)\s*[^\s;}]""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val COMMENTS = Regex("""<!--.*?-->|/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
+
+        private fun containsAnimation(markup: String): Boolean {
+            if (SMIL_ANIMATION.containsMatchIn(markup)) return true
+            if (!markup.contains("animation", ignoreCase = true)) return false
+            return STYLE_BLOCK.findAll(markup).any { CSS_ANIMATION.containsMatchIn(it.groupValues[2]) } ||
+                TAG.findAll(markup).mapNotNull { extractInlineStyle(it.value) }.any(CSS_ANIMATION::containsMatchIn)
+        }
+
         fun decoderFactory(): SvgDecoder.Factory {
             SVG.registerExternalFileResolver(SystemSvgFontResolver)
             return SvgDecoder.Factory(parser = CompatSvgParser(), renderToBitmap = false)
@@ -119,9 +153,8 @@ class CompatSvgParser(
 }
 
 /**
- * Parses an SVG into [VectorSvg], whose [asImage] returns a viewport-bounded vector [Picture]
- * instead of Coil's built-in `SvgImage` (which leaves `RenderOptions.viewPort` unset and therefore
- * draws at full window canvas size whenever `renderToBitmap = false`).
+ * [VectorSvg] gives AndroidSVG an explicit viewport for both inline previews and zoomable pictures.
+ * Coil's built-in vector image otherwise takes its viewport from the full window canvas.
  */
 @OptIn(ExperimentalCoilApi::class)
 private object VectorSvgParser : Svg.Parser {
@@ -139,6 +172,7 @@ private class VectorSvg(
     private val declaredHeight: Float = svg.documentHeight
     private val declaredViewBox = svg.documentViewBox
     private var renderOptions: RenderOptions? = null
+    private var inlinePreview: IntSize? = null
 
     override var viewBox: Svg.ViewBox?
         get() = svg.documentViewBox?.let { Svg.ViewBox(it.left, it.top, it.right, it.bottom) }
@@ -162,6 +196,13 @@ private class VectorSvg(
     }
 
     override fun options(options: Options) {
+        options.getExtra(InlineSvgPreview)?.let { visible ->
+            val limit = options.maxBitmapSize
+            inlinePreview = IntSize(
+                minOf(visible.width, limit.width.pxOrElse { visible.width }),
+                minOf(visible.height, limit.height.pxOrElse { visible.height }),
+            )
+        }
         options.css?.let { css ->
             renderOptions = RenderOptions().css(css)
         }
@@ -169,6 +210,16 @@ private class VectorSvg(
 
     override fun asImage(width: Int, height: Int): Image {
         val (intrinsicWidth, intrinsicHeight) = intrinsicDimensions(fallbackWidth = width, fallbackHeight = height)
+        // Coil fits the entire SVG, which can shrink a tall report or truncate a thin line to zero.
+        // Keep the full viewport at reading width and let the bitmap clip the bottom.
+        inlinePreview?.let { visible ->
+            val bitmap = createBitmap(visible.width, visible.height)
+            val fullHeight = visible.width.toFloat() * intrinsicHeight / intrinsicWidth
+            val viewport = (renderOptions ?: RenderOptions())
+                .viewPort(0f, 0f, visible.width.toFloat(), fullHeight.coerceAtLeast(1f))
+            svg.renderToCanvas(Canvas(bitmap), viewport)
+            return bitmap.asImage()
+        }
         val picture = svg.renderToPicture(intrinsicWidth, intrinsicHeight, renderOptions)
         return VectorSvgImage(picture = picture, width = intrinsicWidth, height = intrinsicHeight)
     }

@@ -29,6 +29,8 @@ import io.github.nodyssey.ui.space.FollowRoute
 import io.github.nodyssey.ui.space.FollowViewModel
 import io.github.nodyssey.ui.space.UserSpaceRoute
 import io.github.nodyssey.ui.space.UserSpaceViewModel
+import io.github.nodyssey.ui.usernotes.UserNotesRoute
+import io.github.nodyssey.ui.usernotes.UserNotesViewModel
 
 /**
  * A person and their things: the space page, and the 我的 lists — 收藏, 浏览历史, 关注, 资产.
@@ -164,6 +166,21 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
+        )
+    }
+
+    entry<UserNotesKey> {
+        val viewModel: UserNotesViewModel =
+            viewModel(factory = UserNotesViewModel.factory(container))
+        UserNotesRoute(
+            viewModel = viewModel,
+            onBack = { backStack.removeLastOrNull() },
+            onOpenUser = openSpace,
+            onMessageUser = { uid, name -> backStack.add(MessageThreadKey(uid, name)) },
+            onSignIn = { backStack.add(SignInKey) },
+            onVerify = { url ->
+                backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
+            },
         )
     }
 

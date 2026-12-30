@@ -115,7 +115,7 @@ That is `RobolectricApp.beforeTest` in `:ui` and `:app`, and `DesignsysTestApp` 
 
 ## Build, Test, and Development Commands
 
-The project requires JDK 21 and Android SDK 37.1. Use the checked-in Gradle wrapper:
+The project requires JDK 21 and Android SDK 37.2. Use the checked-in Gradle wrapper:
 
 - `./gradlew :app:assembleDebug` builds the debug APK.
 - `./gradlew :app:installDebug` and `./gradlew :app:installDevRelease` put a development build on a connected phone as `io.github.nodyssey.dev` ("Nodyssey Dev"): beside the installed fork build rather than over it, with data of its own. `devRelease` is the release build — R8, resource shrinking, the two phone ABIs, not debuggable — signed with the debug key; use it whenever feel or performance is the question, which `debug` cannot answer. The two share a key, replace each other in place, and neither takes a version bump.
@@ -171,7 +171,7 @@ Before submitting, run the same gates as `.github/workflows/ci.yml`. After build
 on purpose: AGP 9.5.3 / Kotlin 2.4.20 / Compose BOM 2026.11.01 / Material 3 1.5.0 /
 Compose Multiplatform 1.13.0 (Material 3 and the adaptive libraries are separate version lines,
 1.13.0 and 1.3.0-rc01) / Navigation 3 / OkHttp 5 / Coil 3 / Room 2.8 / Paging 3.5 /
-coroutines 1.11 / kotlinx-datetime 0.8 / Ksoup 0.2, on JDK 21, compileSdk 37.1, minSdk 26, targetSdk 36. Never inline a version in a build
+coroutines 1.11 / kotlinx-datetime 0.8 / Ksoup 0.2, on JDK 21, compileSdk 37.2, minSdk 26, targetSdk 36. Never inline a version in a build
 file, and run `./gradlew resolveAndLockAll --write-locks` after any dependency change. The SDK levels
 and the JDK now live in the `build-logic` convention plugins rather than in a module's build file.
 

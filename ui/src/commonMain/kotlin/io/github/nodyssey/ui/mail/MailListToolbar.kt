@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +74,7 @@ import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaDropdownMenu
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.theme.GlassSurfaceStyle
@@ -464,7 +464,7 @@ private fun MailFolderMenu(
     onLockedFolder: (MailApiKeyFeature) -> Unit = {},
     onSelect: (MailFolderScope) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = dismiss, modifier = Modifier.width(220.dp)) {
+    PlazaDropdownMenu(expanded = expanded, onDismissRequest = dismiss, modifier = Modifier.width(220.dp)) {
         folders.forEach { folder ->
             val locked = folder in lockedFolders
             DropdownMenuItem(

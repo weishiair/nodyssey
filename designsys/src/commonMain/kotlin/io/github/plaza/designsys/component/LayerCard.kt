@@ -1,5 +1,6 @@
 package io.github.plaza.designsys.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,7 +73,7 @@ fun LayerCard(
                 else -> layers.card
             },
         )
-    val border = layers.cardOutlineStroke
+    val border = layerCardBorder(layers = layers, selected = selected, primary = MaterialTheme.colorScheme.primary)
     val shadowed = modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
@@ -89,6 +90,24 @@ fun LayerCard(
         Card(modifier = shadowed, shape = shape, colors = colors, border = border, content = body)
     }
 }
+
+/**
+ * Outline for [LayerCard]: on outlined paper surfaces (墨水屏 & 纸墨), a split-pane selected card
+ * shares its tonal fill with or sits close to a shaded 已读 card, so selection promotes the stroke
+ * to a thicker primary frame.
+ */
+internal fun layerCardBorder(
+    layers: PlazaLayers,
+    selected: Boolean,
+    primary: Color,
+): BorderStroke? =
+    if (selected && layers.cardBorder != null) {
+        BorderStroke(SelectedCardBorderWidth, primary)
+    } else {
+        layers.cardOutlineStroke
+    }
+
+private val SelectedCardBorderWidth: Dp = 2.5.dp
 
 /**
  * An inset hairline inside a card, for content that is not a list of rows — a report table. [startInset] is 56dp for a 24dp icon at 16dp padding; pass what the rows use.

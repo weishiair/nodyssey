@@ -9,6 +9,8 @@ import io.github.nodyssey.data.account.AccountSettingsRepository
 import io.github.nodyssey.data.settings.OPTIONAL_HOME_BOARD_SLUGS
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.settings.theme.HolidaySyncResult
+import io.github.nodyssey.ui.settings.theme.saveHolidayThemePreference
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,11 +53,13 @@ class PreferencesViewModel(
 
     init {
         viewModelScope.launch {
+            val holidayToken = settings.captureHolidaySyncToken()
             runCatchingExceptCancellation { account.remotePreferences() }
                 .onSuccess { fetched ->
                     // The account answered, so its values win over whatever the mirror still holds
-                    // from the last session — this is the sync-down half of the mirror contract.
-                    settings.setHolidayTheme(fetched.holidayTheme)
+                    // from the last session — unless the user already toggled holidayTheme after
+                    // this read started.
+                    settings.applyRemoteHolidayTheme(fetched.holidayTheme, token = holidayToken)
                     val mirrored = settings.settings.first().hiddenHomeBoards
                     OPTIONAL_HOME_BOARD_SLUGS.forEach { slug ->
                         val hidden = slug in fetched.hiddenBoards
@@ -69,8 +73,17 @@ class PreferencesViewModel(
 
     fun setHolidayTheme(enabled: Boolean) {
         viewModelScope.launch {
-            settings.setHolidayTheme(enabled)
-            pushRemote { account.setHolidayTheme(enabled) }
+            when (
+                val result = saveHolidayThemePreference(
+                    enabled = enabled,
+                    signedIn = true,
+                    settings = settings,
+                    account = account,
+                )
+            ) {
+                HolidaySyncResult.Synced, HolidaySyncResult.Superseded -> Unit
+                is HolidaySyncResult.Failed -> remote.update { it.copy(message = result.message) }
+            }
         }
     }
 

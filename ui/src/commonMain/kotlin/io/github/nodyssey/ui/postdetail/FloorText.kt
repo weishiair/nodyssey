@@ -25,8 +25,36 @@ internal fun List<RichNode>.copyableText(): String = blocksText(this, images = t
  *
  * A picture's address is not 正文: a floor that is only a screenshot would put a URL on the clipboard
  * and say the text had been copied. Pictures still go along with [copyableText] when there are words.
+ *
+ * Short-circuits on the first copyable node so calling it on a long post never allocates or joins
+ * the full text.
  */
-internal fun List<RichNode>.hasCopyableText(): Boolean = blocksText(this, images = false).isNotBlank()
+internal fun List<RichNode>.hasCopyableText(): Boolean = any(RichNode::hasCopyableText)
+
+private fun RichNode.hasCopyableText(): Boolean =
+    when (this) {
+        is RichNode.Paragraph -> inlines.hasCopyableInlineText()
+        is RichNode.Heading -> inlines.hasCopyableInlineText()
+        is RichNode.CodeBlock -> code.isNotBlank()
+        is RichNode.Quote -> children.hasCopyableText()
+        is RichNode.ListBlock -> items.any { it.hasCopyableText() }
+        is RichNode.Table -> content.any { row -> row.any { cell -> cell.hasCopyableInlineText() } }
+        is RichNode.Fold -> title.isNotBlank() || children.hasCopyableText()
+        is RichNode.Tabs -> tabs.any { tab -> tab.title.isNotBlank() || tab.children.hasCopyableText() }
+        is RichNode.EmbeddedMedia -> title?.isNotBlank() == true || url.isNotBlank()
+        is RichNode.BlockImage, is RichNode.VotePlaceholder, is RichNode.StardustReceive, RichNode.Divider -> false
+    }
+
+private fun List<InlineNode>.hasCopyableInlineText(): Boolean =
+    any { inline ->
+        when (inline) {
+            is InlineNode.Text -> inline.text.isNotBlank()
+            is InlineNode.Link -> inline.text.isNotBlank()
+            is InlineNode.Sticker -> inline.alt?.isNotBlank() == true
+            is InlineNode.QuoteRef -> true
+            is InlineNode.Image, InlineNode.LineBreak -> false
+        }
+    }
 
 private fun blocksText(
     nodes: List<RichNode>,

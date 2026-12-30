@@ -77,11 +77,19 @@ class PostListScreenRenderTest {
     private fun Screen(
         darkTheme: Boolean,
         pureWhite: Boolean = false,
+        inkPaper: Boolean = false,
+        einkMode: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
         fontScale: Float = 1f,
         posts: List<FeedPost> = FEED,
     ) {
-        PlazaTheme(darkTheme = darkTheme, fontScale = fontScale, pureWhite = pureWhite) {
+        PlazaTheme(
+            darkTheme = darkTheme,
+            fontScale = fontScale,
+            pureWhite = pureWhite,
+            inkPaper = inkPaper,
+            einkMode = einkMode,
+        ) {
             CompositionLocalProvider(LocalDisplayDensity provides density) {
                 Feed(posts = posts)
             }
@@ -95,10 +103,11 @@ class PostListScreenRenderTest {
     @Composable
     private fun GlassShell(
         darkTheme: Boolean,
+        inkPaper: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
         posts: List<FeedPost> = FEED,
     ) {
-        PlazaTheme(darkTheme = darkTheme, pureWhite = true, frostedGlass = true) {
+        PlazaTheme(darkTheme = darkTheme, pureWhite = !inkPaper, inkPaper = inkPaper, frostedGlass = true) {
             val navBackdrop = rememberLiquidGlassBackdrop()
             var navHidden by remember { mutableStateOf(false) }
             Box(Modifier.fillMaxSize()) {
@@ -202,6 +211,40 @@ class PostListScreenRenderTest {
     fun `neutral dark feed`() {
         composeRule.setContent { Screen(darkTheme = true, pureWhite = true) }
         composeRule.onRoot().captureRender("post-list-neutral-dark")
+    }
+
+    @Test
+    fun `ink paper feed in light`() {
+        composeRule.setContent { Screen(darkTheme = false, inkPaper = true) }
+        composeRule.onRoot().captureRender("post-list-ink-paper-light")
+    }
+
+    @Test
+    fun `ink paper feed in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, inkPaper = true) }
+        composeRule.onRoot().captureRender("post-list-ink-paper-dark")
+    }
+
+    @Test
+    fun `ink paper feed under glass chrome in light`() {
+        composeRule.setContent { GlassShell(darkTheme = false, inkPaper = true) }
+        composeRule.onRoot().captureRender("post-list-ink-paper-light-glass")
+    }
+
+    @Test
+    fun `ink paper feed under glass chrome in dark`() {
+        composeRule.setContent { GlassShell(darkTheme = true, inkPaper = true) }
+        composeRule.onRoot().captureRender("post-list-ink-paper-dark-glass")
+    }
+
+    @Test
+    fun `eink feed shows grey read mark blocks`() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSelectedPostId provides 5L) {
+                Screen(darkTheme = false, einkMode = true)
+            }
+        }
+        composeRule.onRoot().captureRender("post-list-eink")
     }
 
     /** The two menus of the header, open over the feed; each marks its current entry. */

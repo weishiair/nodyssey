@@ -151,6 +151,9 @@ interface AccountSettingsRepository {
 
     suspend fun remotePreferences(): RemoteAccountPreferences
 
+    /** Reads only the account's 启用节日主题 preference without fetching home-board settings. */
+    suspend fun holidayTheme(): Boolean
+
     suspend fun setHolidayTheme(enabled: Boolean)
 
     /** [slug] is one of the three the site allows (`OPTIONAL_HOME_BOARD_SLUGS`); hidden = 关. */
@@ -321,7 +324,7 @@ class NetworkAccountSettingsRepository(
         if (!response.isSuccessful) throw SiteException(SiteError.Http(response.code))
     }
 
-    override suspend fun remotePreferences(): RemoteAccountPreferences {
+    override suspend fun holidayTheme(): Boolean {
         val preference =
             postObject(
                 path = NodeSeekJsonClient.PATH_PREFERENCE_LIST,
@@ -334,15 +337,19 @@ class NetworkAccountSettingsRepository(
                             ),
                     ),
                 ),
-                operation = "remotePreferences",
+                operation = "holidayTheme",
             )
         val values = preference.obj("data") ?: throw SiteException(SiteError.Unparsable)
         // Unset Remote preferences are omitted or null. They use the site's default (off), while
         // an explicit false must remain false and a malformed value must still report an error.
-        val holidayTheme = when (values[REMOTE_HOLIDAY_THEME_KEY]) {
+        return when (values[REMOTE_HOLIDAY_THEME_KEY]) {
             null, JsonNull -> false
             else -> values.bool(REMOTE_HOLIDAY_THEME_KEY) ?: throw SiteException(SiteError.Unparsable)
         }
+    }
+
+    override suspend fun remotePreferences(): RemoteAccountPreferences {
+        val holidayTheme = holidayTheme()
 
         val homepage =
             getObject(
