@@ -198,13 +198,12 @@ fun MainNavigation(
     val mailMonitor: MailMonitorViewModel =
         viewModel(factory = MailMonitorViewModel.factory(container))
     val mailNotice by mailMonitor.notice.collectAsStateWithLifecycle()
-    // The tab badge is only as fresh as the last count fetch, and nothing used to fetch again once
-    // the app was running. This root outlives every tab, so its ON_RESUME is "the app came back to
-    // the foreground" — the moment a badge grown stale overnight is most visibly wrong.
-    LifecycleResumeEffect(Unit) {
+    val scope = rememberCoroutineScope()
+    LifecycleResumeEffect(notificationsViewModel) {
         notificationsViewModel.refreshIfStale()
+        val polling = scope.launch { notificationsViewModel.pollUnreadCounts() }
         commentRewards.foreground()
-        onPauseOrDispose {}
+        onPauseOrDispose { polling.cancel() }
     }
 
     /*
@@ -337,8 +336,6 @@ fun MainNavigation(
     LaunchedEffect(showNavigationSuite) {
         if (showNavigationSuite) navigationSuiteState.show() else navigationSuiteState.hide()
     }
-
-    val scope = rememberCoroutineScope()
 
     /*
      * Where something outside the app has asked us to go.

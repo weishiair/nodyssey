@@ -712,6 +712,29 @@ class NotificationRepositoryTest {
         }
 
     @Test
+    fun `a count refresh keeps a known pair only while both groups still have unread items`() =
+        runTest {
+            val responses =
+                mutableMapOf(
+                    UNREAD_COUNT to """{"reply":1,"atMe":1}""",
+                    REPLY_LIST to """{"replyList":[{"id":7,"comment_id":42,"post_id":1,"viewed":0}]}""",
+                    AT_LIST to """{"atList":[{"id":1,"comment_id":42,"post_id":1,"viewed":0}]}""",
+                )
+            val repository = NotificationRepository(FakeJsonSource(responses))
+            repository.refreshCounts()
+            repository.interactions()
+            assertEquals(1, repository.refreshCounts().interactions)
+
+            // The paired comment was read elsewhere, and a different reply arrived.
+            responses[UNREAD_COUNT] = """{"reply":1,"atMe":0}"""
+            assertEquals(1, repository.refreshCounts().interactions)
+            assertEquals(0, repository.counts.value.overlap)
+
+            responses[UNREAD_COUNT] = """{"reply":1,"atMe":1}"""
+            assertEquals(2, repository.refreshCounts().interactions)
+        }
+
+    @Test
     fun `reconciling conversations suppresses stale reads while still surfacing newer messages`() {
         val repository = NotificationRepository(FakeJsonSource(emptyMap()))
         val row =
