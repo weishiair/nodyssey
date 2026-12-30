@@ -1,5 +1,9 @@
 package io.github.nodyssey.ui.navigation
 
+import androidx.navigation3.runtime.NavKey
+import io.github.nodyssey.PostDetailKey
+import io.github.nodyssey.PostListKey
+import io.github.nodyssey.popIfTop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -109,6 +113,35 @@ class StackMirrorTest {
         val after = mirror.reconcile(stack)!!
         assertEquals(shown.first(), after.first())
         assertEquals(shown.drop(1).toSet(), released.toSet())
+    }
+
+    @Test
+    fun `reopening the same thread during split collapse binds back to the new entry`() {
+        val thread = PostDetailKey(42)
+        val stack = mutableListOf<NavKey>(PostListKey, thread)
+        val pages = StackMirror<NavKey, NavKey>(create = { _, key -> key }, release = {})
+        pages.reconcile(stack)
+        stack.removeAt(1)
+        stack += thread.copy()
+
+        pages.reconcile(stack)
+        stack.popIfTop(pages.views.last())
+
+        assertEquals(listOf(PostListKey), stack)
+    }
+
+    @Test
+    fun `finishing a swipe cannot pop a new entry for the same thread`() {
+        val thread = PostDetailKey(42)
+        val stack = mutableListOf<NavKey>(PostListKey, thread)
+        val pages = StackMirror<NavKey, NavKey>(create = { _, key -> key }, release = {})
+        pages.reconcile(stack)
+        val reopened = thread.copy()
+        stack[1] = reopened
+
+        pages.platformPopped(remaining = 1, stack)
+
+        assertEquals(listOf(PostListKey, reopened), stack)
     }
 
     @Test

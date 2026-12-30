@@ -42,7 +42,7 @@ import io.github.nodyssey.ui.viewer.rememberImageGallerySaver
 internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = with(nav) {
     entry<CommunityToolsKey> {
         CommunityToolsScreen(
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(CommunityToolsKey),
             onAward = { backStack.add(AwardKey) },
             onProviders = { openWebUrl(NodeSeekSite.BASE_URL + NodeSeekSite.PROVIDERS_PATH) },
             onFriends = { openWebUrl(NodeSeekSite.BASE_URL + NodeSeekSite.FRIENDS_PATH) },
@@ -64,7 +64,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             VpsCalculatorRoute(
                 viewModel = viewModel(factory = VpsCalculatorViewModel.factory(container)),
                 saveImage = { bitmap -> saver.save(bitmap, "vps-calculator-${container.clock.nowMillis()}.png") },
-                onBack = { backStack.removeLastOrNull() },
+                onBack = backStack.rememberEntryBack(VpsCalculatorKey),
             )
         }
     }
@@ -75,7 +75,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
                 turnstileEnabled = container.probeTurnstileEnabled,
                 userAgent = container.userAgent,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = backStack.rememberEntryBack(ServerProbeKey),
                 onOpenNode = { panelId, nodeId -> backStack.add(ServerProbeNodeKey(panelId, nodeId)) },
             )
         }
@@ -88,7 +88,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
                 panelId = key.panelId,
                 nodeId = key.nodeId,
                 turnstileUserAgent = container.userAgent.takeIf { container.probeTurnstileEnabled },
-                onBack = { backStack.removeLastOrNull() },
+                onBack = backStack.rememberEntryBack(key),
             )
         }
     }
@@ -97,7 +97,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
         val viewModel: MailInboxViewModel = viewModel(factory = MailInboxViewModel.factory(container))
         MailInboxRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onOpenMail = { mail ->
                 backStack.openFromList(key, MailDetailKey(mail.mailboxId, mail.id), isListDetailExpanded())
             },
@@ -114,7 +114,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = MailComposeViewModel.factory(container, key.generation, key.mailboxId, key.draftId))
         MailComposeRoute(
             viewModel = viewModel,
-            onClose = { backStack.removeLastOrNull() },
+            onClose = backStack.rememberEntryBack(key),
             onOpenDrafts = { backStack.add(MailDraftsKey(key.generation)) },
         )
     }
@@ -123,10 +123,11 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
         val viewModel: MailDraftsViewModel = viewModel(factory = MailDraftsViewModel.factory(container.mailRepository, key.generation))
         MailDraftsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onOpen = { id ->
-                backStack.removeLastOrNull()
-                if (backStack.lastOrNull() is MailComposeKey) backStack.removeLastOrNull()
+                if (!backStack.popIfTop(key)) return@MailDraftsRoute
+                val composer = backStack.last()
+                if (composer is MailComposeKey) backStack.popIfTop(composer)
                 backStack.add(MailComposeKey(key.generation, null, id))
             },
         )
@@ -138,7 +139,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
         )
         MailDetailRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onOpenWebsite = openExternalUrl,
         )
     }
@@ -148,7 +149,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = ReportCompareViewModel.factory(container))
         ReportCompareRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(ReportCompareKey),
             onOpenPost = { postId, floor -> backStack.add(PostDetailKey(postId, floor = floor)) },
         )
     }
@@ -158,7 +159,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = AwardViewModel.factory(container))
         AwardRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AwardKey),
             onPostClick = { backStack.add(PostDetailKey(it)) },
             // Reading and verifying split here: the page itself is read in MANAGE like every
             // other screen, while a challenge is solved in CHALLENGE — MANAGE waits for no
@@ -175,7 +176,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
     entry<LotteryKey> {
         LotteryRoute(
             viewModel = viewModel(factory = LotteryViewModel.factory(container)),
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(LotteryKey),
             onOpenThread = { backStack.add(PostDetailKey(it)) },
             onOpenBrowser = openWebUrl,
             onSignIn = { backStack.add(SignInKey) },
@@ -189,7 +190,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = LuckyViewModel.factory(container))
         LuckyRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(LuckyKey),
             onOpenBrowser = openWebUrl,
         )
     }
@@ -199,7 +200,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = InviteViewModel.factory(container))
         InviteRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(InviteKey),
             onBuyOnSite = { backStack.add(inviteWebKey(siteTitle)) },
         )
     }
@@ -209,7 +210,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel(factory = RulingViewModel.factory(container))
         RulingRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(RulingKey),
             onPostClick = { postId, floor ->
                 backStack.add(PostDetailKey(postId, floor = floor?.let { "#$it" }))
             },

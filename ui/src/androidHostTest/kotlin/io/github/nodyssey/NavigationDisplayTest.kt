@@ -23,6 +23,7 @@ import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -34,6 +35,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -42,7 +44,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
@@ -92,6 +94,8 @@ class NavigationDisplayTest {
         settleEntrance: Boolean = true,
         conversation: Boolean = false,
         glass: Boolean = false,
+        initialPage: NavKey = PostDetailKey(1L, preview = if (shared) ThreadPreview("Thread", "Author", origin = THREAD_ORIGIN_FEED) else null),
+        detailProvider: ((NavKey) -> NavEntry<NavKey>)? = null,
     ) {
         predictive.value = initiallyPredictive
         val dispatcher = NavigationEventDispatcher().apply { addInput(input) }
@@ -102,7 +106,8 @@ class NavigationDisplayTest {
             destination = TopLevelDestination.HOME,
             backStack = stack,
             predictiveBack = { predictive.value },
-            provider = { key ->
+            provider = provide@{ key ->
+                if (key != PostListKey && detailProvider != null) return@provide detailProvider(key)
                 NavEntry(
                     key = key,
                     metadata = if (shared && key is PostDetailKey) {
@@ -167,7 +172,7 @@ class NavigationDisplayTest {
                     feedBackdrop = rememberFeedBackdrop(stack, previewing.value)
                     SharedTransitionLayout(Modifier.fillMaxSize().testTag("screen")) {
                         sharedScope = this
-                        val entries = rememberDecoratedNavEntries(
+                        val entries = rememberStackEntries(
                             backStack = stack,
                             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
                             entryProvider = provider,
@@ -186,15 +191,111 @@ class NavigationDisplayTest {
         }
         compose.waitForIdle()
         if (!settleEntrance) compose.mainClock.autoAdvance = false
-        compose.runOnIdle {
-            stack.add(PostDetailKey(1L, preview = if (shared) ThreadPreview("Thread", "Author", origin = THREAD_ORIGIN_FEED) else null))
-        }
+        compose.runOnIdle { stack.add(initialPage) }
         if (settleEntrance) {
             compose.waitForIdle()
         } else {
             advanceSceneFrames()
         }
         compose.mainClock.autoAdvance = false
+    }
+
+    @Test
+    fun `repeated back taps on an exiting thread preserve the feed and a reopened thread`() {
+        lateinit var back: () -> Unit
+        val provider = entryProvider<NavKey> {
+            postDetailEntry(stack, { true }) { _, onBack ->
+                back = onBack
+                Box(Modifier.fillMaxSize().clickable(onClick = onBack))
+            }
+        }
+        show(initiallyPredictive = true, detailProvider = provider)
+        val exiting = back
+        compose.onNodeWithTag("screen").performTouchInput { click() }
+        advanceSceneFrames()
+        compose.runOnIdle {
+            exiting()
+            assertEquals(listOf(PostListKey), stack.toList())
+            stack.add(PostDetailKey(1))
+        }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            exiting()
+            assertEquals(listOf(PostListKey, PostDetailKey(1)), stack.toList())
+            back()
+            assertEquals(listOf(PostListKey), stack.toList())
+            stack.add(PostDetailKey(1))
+        }
+        compose.runOnIdle {
+            back()
+            assertEquals(listOf(PostListKey), stack.toList())
+        }
+    }
+
+    @Test
+    fun `state restoration keeps the thread visit while reopening creates a fresh one`() {
+        val restoration = StateRestorationTester(compose)
+        val provider = stackScopedEntryProvider(
+            destination = TopLevelDestination.HOME,
+            backStack = stack,
+            provider = { key -> NavEntry(key) {} },
+        )
+        stack.add(PostDetailKey(1))
+        lateinit var visit: String
+        restoration.setContent {
+            visit = rememberStackEntries(stack, emptyList(), provider).last().contentKey as String
+        }
+        val original = compose.runOnIdle { visit }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            assertEquals(original, visit)
+            stack.removeAt(1)
+            stack.add(PostDetailKey(1))
+        }
+        compose.runOnIdle { assertTrue(original != visit) }
+    }
+
+    @Test
+    fun `a stale sign in callback cannot dismiss another visit to the same singleton`() {
+        checkSignInReopen { it() }
+    }
+
+    @Test
+    fun `a system pop retires the sign in callback before the next visit`() {
+        checkSignInReopen { input.commit() }
+    }
+
+    private fun checkSignInReopen(close: (EntryBack) -> Unit) {
+        val callbacks = mutableMapOf<Int, EntryBack>()
+        var nextVisit = 0
+        val provider = { key: NavKey ->
+            val visit = nextVisit++
+            NavEntry(key) {
+                val back = stack.rememberEntryBack(key)
+                SideEffect { callbacks[visit] = back }
+                DisposableEffect(visit) { onDispose { callbacks.remove(visit) } }
+                Box(Modifier.fillMaxSize().clickable(onClick = back))
+            }
+        }
+        show(initiallyPredictive = true, initialPage = SignInKey, detailProvider = provider)
+        val exiting = compose.runOnIdle { callbacks.keys.single() }
+        val original = compose.runOnIdle { callbacks.getValue(exiting) }
+        compose.runOnIdle { close(original) }
+        advanceSceneFrames()
+        compose.runOnIdle {
+            assertEquals(listOf(PostListKey), stack.toList())
+            stack.add(SignInKey)
+        }
+        advanceSceneFrames()
+        compose.runOnIdle {
+            val reopened = callbacks.keys.single { it != exiting }
+            val latest = callbacks.getValue(exiting)
+            latest()
+            assertEquals(listOf(PostListKey, SignInKey), stack.toList())
+            assertSame(original, latest)
+            callbacks.getValue(reopened)()
+            assertEquals(listOf(PostListKey), stack.toList())
+        }
     }
 
     @Test
@@ -226,7 +327,7 @@ class NavigationDisplayTest {
         compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
         compose.runOnIdle {
             val viewer = ShadowDialog.getLatestDialog() as ComponentDialog
-            stack.closeViewer(stack.last() as ImageViewerKey)
+            stack.popIfTop(stack.last())
             viewer.onBackPressedDispatcher.onBackPressed()
             assertEquals(listOf(PostListKey, thread), stack.toList())
         }
@@ -263,7 +364,7 @@ class NavigationDisplayTest {
         val viewer = ImageViewerKey(listOf("image"))
         compose.runOnIdle { stack.add(viewer) }
         compose.runOnIdle {
-            stack.closeViewer(viewer)
+            stack.popIfTop(viewer)
             input.completeGesture()
         }
         compose.waitForIdle()
@@ -502,7 +603,7 @@ class NavigationDisplayTest {
                         excludedBounds = directive.excludedBounds,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        val entries = rememberDecoratedNavEntries(
+                        val entries = rememberStackEntries(
                             backStack = stack,
                             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
                             entryProvider = provider,

@@ -8,8 +8,8 @@ package io.github.nodyssey.ui.navigation
  * The platform is allowed exactly one move of its own, popping — a swipe, a back button it draws, the
  * tab bar's pop-to-root — and [platformPopped] is how that is written back.
  *
- * Entries are matched by position and key equality, the way `NavDisplay` keys a stack it is handed
- * again: the run that two stacks share from the bottom keeps its views, and so its state; everything
+ * Each view binds its callbacks to a specific key instance. Reopening a thread with an equal key
+ * creates a new view. The common prefix keeps its views and their state. Everything
  * above that run is released and rebuilt. Releasing is the caller's business — a view leaving the
  * screen may still be animating out, so [release] only says that it is no longer part of the stack.
  *
@@ -72,7 +72,7 @@ internal class StackMirror<K : Any, V : Any>(
 
     private fun sharedPrefixSize(stack: List<K>): Int {
         var shared = 0
-        while (shared < keys.size && shared < stack.size && keys[shared] == stack[shared]) shared++
+        while (shared < keys.size && shared < stack.size && keys[shared] === stack[shared]) shared++
         return shared
     }
 }

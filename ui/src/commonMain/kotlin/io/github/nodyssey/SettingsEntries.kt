@@ -50,7 +50,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = SettingsViewModel.factory(container))
         SettingsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(SettingsKey),
             onOpenTheme = { backStack.add(ThemeSettingsKey) },
             onOpenNotifications = { backStack.add(NotificationSettingsKey) },
             onOpenProxy = { backStack.add(ProxySettingsKey) },
@@ -70,7 +70,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(key = "title-keywords-$kind", factory = TitleKeywordsViewModel.factory(container, kind))
         TitleKeywordsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
         )
     }
 
@@ -80,7 +80,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
         ThemeSettingsRoute(
             viewModel = viewModel,
             onOpenPreferences = { backStack.add(AccountPreferencesKey) },
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(ThemeSettingsKey),
         )
     }
 
@@ -91,7 +91,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = ThemeSettingsViewModel.factory(container))
         DynamicColorRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(DynamicColorKey),
         )
     }
 
@@ -100,7 +100,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = NotificationSettingsViewModel.factory(container))
         NotificationSettingsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(NotificationSettingsKey),
             // 绑定 Telegram lives on 联系方式 (d6 3/4), the site's own binding entry.
             onOpenTelegram = { backStack.add(AccountContactKey) },
             onOpenAlertKeywords = { backStack.add(TitleKeywordsKey(alerts = true)) },
@@ -114,7 +114,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = TrackedThreadsViewModel.factory(container))
         TrackedThreadsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(TrackedThreadsKey),
             onOpenThread = { postId -> backStack.add(PostDetailKey(postId)) },
         )
     }
@@ -124,7 +124,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = ProxySettingsViewModel.factory(container))
         ProxySettingsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(ProxySettingsKey),
         )
     }
 
@@ -138,7 +138,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
                 viewModel(factory = DohSettingsViewModel.factory(doh, container.clock))
             DohSettingsRoute(
                 viewModel = viewModel,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = backStack.rememberEntryBack(DohSettingsKey),
             )
         }
     }
@@ -152,7 +152,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
                 viewModel(factory = NetworkCheckViewModel.factory(diagnostics))
             NetworkCheckRoute(
                 viewModel = viewModel,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = backStack.rememberEntryBack(NetworkCheckKey),
             )
         }
     }
@@ -162,7 +162,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = AboutAppViewModel.factory(container))
         AboutAppRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AboutAppKey),
             onOpenChangelog = { backStack.add(ChangelogKey) },
             onOpenHelp = { backStack.add(HelpKey) },
             onOpenLicenses = { backStack.add(OpenSourceLicensesKey) },
@@ -173,7 +173,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
     entry<HelpKey> {
         val scope = rememberCoroutineScope()
         HelpRoute(
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(HelpKey),
             // Clearing the flag is the whole of "show it again": the root draws 新手引导 whenever it
             // is false, and 使用帮助 is two screens deep in the stack it draws over. Popping to the
             // root as well would be a second answer to the same question, and the wrong one — the
@@ -185,7 +185,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
     entry<AboutCommunityKey> {
         val copyRss = rememberSilentClipboardCopy()
         AboutCommunityScreen(
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AboutCommunityKey),
             onOpenAboutSite = {
                 backStack.add(
                     WebKey(
@@ -213,7 +213,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = PrivacyViewModel.factory(container))
         PrivacyRoute(
             viewModel = privacyViewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(PrivacyKey),
             // 「在浏览器中打开原文」 says the browser and means it — the terms are a public
             // page, and a reader checking what they agreed to may well want it outside the
             // app that is quoting it. The web view below is the fallback for when no
@@ -238,7 +238,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
             viewModel(factory = ChangelogViewModel.factory(container))
         ChangelogRoute(
             viewModel = changelogViewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(ChangelogKey),
             onOpenReleases = { openExternalUrl(AppLinks.RELEASES) },
             onOpenUri = { openExternalUrl(it) },
         )
@@ -246,7 +246,7 @@ internal fun EntryProviderScope<NavKey>.settingsEntries(nav: StackEntryScope) = 
 
     entry<OpenSourceLicensesKey> {
         OpenSourceLicensesScreen(
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(OpenSourceLicensesKey),
             onOpenUri = openExternalUrl,
         )
     }
