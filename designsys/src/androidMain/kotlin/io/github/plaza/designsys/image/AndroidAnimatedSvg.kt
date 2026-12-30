@@ -1,5 +1,6 @@
 package io.github.plaza.designsys.image
 
+import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
 import android.webkit.WebResourceError
@@ -37,8 +38,18 @@ class AndroidAnimatedSvg(
         AndroidView(
             modifier = modifier,
             factory = { context ->
-                WebView(context).apply {
-                    var finished = false
+                var finished = false
+                var checkAfterDraw = false
+                object : WebView(context) {
+                    override fun onDraw(canvas: Canvas) {
+                        super.onDraw(canvas)
+                        if (!checkAfterDraw || finished) return
+                        finished = true
+                        // Only a decoded image pushes the spacer beyond the viewport.
+                        if (!canScrollVertically(1)) return failed()
+                        ready()
+                    }
+                }.apply {
                     setBackgroundColor(Color.TRANSPARENT)
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                     isFocusable = false
@@ -78,11 +89,9 @@ class AndroidAnimatedSvg(
                                 object : WebView.VisualStateCallback() {
                                     override fun onComplete(requestId: Long) {
                                         if (finished) return
-                                        finished = true
-                                        // Page completion also fires for broken images. With empty alt text
-                                        // only a decoded image pushes the spacer beyond the viewport.
-                                        if (!view.canScrollVertically(1)) return failed()
-                                        ready()
+                                        // WebView guarantees the updated content on the next draw.
+                                        checkAfterDraw = true
+                                        view.invalidate()
                                     }
                                 },
                             )
