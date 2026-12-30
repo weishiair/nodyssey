@@ -34,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -139,6 +140,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
@@ -586,7 +588,7 @@ fun MainNavigation(
     }
     val viewModelDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
     val homeEntries =
-        rememberDecoratedNavEntries(
+        rememberStackEntries(
             backStack = homeStack,
             entryDecorators =
             listOf(
@@ -597,7 +599,7 @@ fun MainNavigation(
             entryProvider = homeProvider,
         )
     val notificationEntries =
-        rememberDecoratedNavEntries(
+        rememberStackEntries(
             backStack = notificationsStack,
             entryDecorators =
             listOf(
@@ -608,7 +610,7 @@ fun MainNavigation(
             entryProvider = notificationsProvider,
         )
     val profileEntries =
-        rememberDecoratedNavEntries(
+        rememberStackEntries(
             backStack = profileStack,
             entryDecorators =
             listOf(
@@ -858,7 +860,7 @@ internal fun rememberAccountProfileStack(accounts: AccountRepository?): NavBackS
  *
  * Built per stack rather than once for the app because an entry's content lambda is created in a
  * plain (non-composable) function, so whatever it captures is frozen at the moment the entry is
- * built — and `rememberDecoratedNavEntries` only rebuilds entries when *its own* back stack changes.
+ * built. Each entry is remembered for the lifetime of its visit.
  * A closure over "whichever tab is current" therefore keeps pointing at whichever tab happened to be
  * current when the entry was made: on a cold start that is the launch tab for all four stacks, and
  * after a rotation or process death it is the restored tab for all four. 访问网站 in 我的 pushed its
@@ -1220,13 +1222,49 @@ internal fun MutableList<NavKey>.openFromList(
  * other half: the arrow on the left closed the right, and only a second press left the list. On a
  * narrow window the list is the top and this is the same single pop.
  */
-internal fun MutableList<NavKey>.closeList(list: NavKey) {
+internal fun MutableList<NavKey>.closeList(list: NavKey): Boolean {
     val index = indexOfLast { it === list }
-    if (index < 0) {
-        removeLastOrNull()
-        return
-    }
+    if (index <= 0 || (index + 1..lastIndex).any { paneRoleOf(this[it]) != PaneRole.DETAIL }) return false
     while (size > index) removeAt(lastIndex)
+    return true
+}
+
+internal fun MutableList<NavKey>.popIfTop(key: NavKey): Boolean {
+    if (size <= 1 || last() !== key) return false
+    removeAt(lastIndex)
+    return true
+}
+
+// Reopening a singleton key must never reactivate the outgoing visit's callback.
+internal class EntryBack(private val close: () -> Boolean) : () -> Unit {
+    private var retired = false
+
+    fun retire() {
+        retired = true
+    }
+
+    fun pop(): Boolean {
+        if (retired || !close()) return false
+        retire()
+        return true
+    }
+
+    override fun invoke() {
+        pop()
+    }
+}
+
+@Composable
+internal fun MutableList<NavKey>.rememberEntryBack(key: NavKey, list: Boolean = false): EntryBack {
+    val back = remember(this, key, list) {
+        EntryBack { if (list) closeList(key) else popIfTop(key) }
+    }
+    val present = any { it === key }
+    DisposableEffect(back, present) {
+        if (!present) back.retire()
+        onDispose { back.retire() }
+    }
+    return back
 }
 
 /**
@@ -1263,6 +1301,30 @@ internal fun emptyDetailTextOf(key: NavKey): StringResource =
         else -> error("$key is a list pane with nothing to say when its detail is empty")
     }
 
+// A pop and push before the next frame can replace a route with an equal instance.
+// Retain the same saveable-state slot across recreation, but rebind a live replacement.
+private class EntryIdentity(private val route: NavKey) {
+    override fun equals(other: Any?): Boolean = other is EntryIdentity && route === other.route
+    override fun hashCode(): Int = route.toString().hashCode()
+}
+
+// NavDisplay keeps outgoing content alive. A new visit needs its own contentKey even if
+// it opens the same destination before that animation ends. Keep the id through restoration.
+@Composable
+internal fun rememberStackEntries(
+    backStack: List<NavKey>,
+    entryDecorators: List<NavEntryDecorator<NavKey>>,
+    entryProvider: (NavKey, String) -> NavEntry<NavKey>,
+): List<NavEntry<NavKey>> {
+    val entries = backStack.map { route ->
+        key(EntryIdentity(route)) {
+            val visit = rememberSaveable { Uuid.random().toString() }
+            remember(visit, entryProvider) { entryProvider(route, visit) }
+        }
+    }
+    return rememberDecoratedNavEntries(entries, entryDecorators)
+}
+
 internal fun stackScopedEntryProvider(
     destination: TopLevelDestination,
     provider: (NavKey) -> NavEntry<NavKey>,
@@ -1272,13 +1334,13 @@ internal fun stackScopedEntryProvider(
     // exits beneath an entering thread or child screen, its FAB and page rail must keep their
     // bottom clearance instead of dropping onto the retracting navigation bar on frame zero.
     floatingBottomBarHeight: (NavKey) -> Dp = { 0.dp },
-): (NavKey) -> NavEntry<NavKey> = { key ->
+): (NavKey, String) -> NavEntry<NavKey> = { key, visit ->
     val entry = provider(key)
     val transition = entry.metadata[NavDisplay.TransitionKey]
     val popTransition = entry.metadata[NavDisplay.PopTransitionKey]
     NavEntry(
         key = key,
-        contentKey = "${destination.name}:${entry.contentKey}",
+        contentKey = "${destination.name}:$visit",
         // Entry metadata wins over NavDisplay defaults, including stationary thread backgrounds.
         // Read the live setting inside the spec: these providers outlive changes in Settings.
         metadata = entry.metadata + paneMetadataOf(key, destination) + metadata {
@@ -1287,7 +1349,7 @@ internal fun stackScopedEntryProvider(
             if (key is WebKey) put(WebPageKey, true)
             if (key is ImageViewerKey) {
                 // Bind dismissal to this entry's tab, not the tab active when the display was composed.
-                put(ViewerKey, ViewerPresentation(key.dialogProperties) { backStack.closeViewer(key) })
+                put(ViewerKey, ViewerPresentation(key.dialogProperties) { backStack.popIfTop(key) })
             }
         } + NavDisplay.transitionSpec {
             if (isTabSwitch()) SNAP_CONTENT_TRANSFORM else transition?.invoke(this)

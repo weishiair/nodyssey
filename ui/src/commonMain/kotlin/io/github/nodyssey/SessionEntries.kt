@@ -20,6 +20,7 @@ import io.github.nodyssey.ui.login.WebViewRoute
  */
 internal fun EntryProviderScope<NavKey>.sessionEntries(nav: StackEntryScope) = with(nav) {
     entry<SignInKey> {
+        val back = backStack.rememberEntryBack(SignInKey)
         val viewModel: SignInViewModel = viewModel(factory = SignInViewModel.factory(container))
         val accounts = container.accountRepository?.state?.collectAsStateWithLifecycle()?.value
         SignInRoute(
@@ -31,19 +32,18 @@ internal fun EntryProviderScope<NavKey>.sessionEntries(nav: StackEntryScope) = w
             // The widget's web view has to look like the app's other requests, or Cloudflare
             // is grading a different client than the one that will send the token.
             userAgent = container.userAgent,
-            onClose = {
+            onClose = onClose@{
                 if (container.accountRepository?.state?.value?.adding == true) {
                     container.accountRepository?.cancelAdd()
-                } else {
-                    backStack.removeLastOrNull()
+                    return@onClose
                 }
+                back()
             },
             // The screen that asked for a session is underneath; dropping this one puts the
             // user back on it, and its own reload keys on the session generation.
-            onSignedIn = { backStack.removeLastOrNull() },
+            onSignedIn = back,
             onUseWebSignIn = {
-                backStack.removeLastOrNull()
-                backStack.add(WebKey(signInUrl, siteTitle, WebViewGoal.SIGN_IN))
+                if (back.pop()) backStack.add(WebKey(signInUrl, siteTitle, WebViewGoal.SIGN_IN))
             },
             // 忘记密码 and 还没有账号 both land on the site's own sign-in page, on top of this
             // screen rather than instead of it. Neither has a verified URL of its own, and a
@@ -58,7 +58,7 @@ internal fun EntryProviderScope<NavKey>.sessionEntries(nav: StackEntryScope) = w
             // is denying already in the jar. See [Site.oneTapSignIn].
             onOneTapSignIn = {
                 ActiveSite.current.oneTapSignIn?.let { oneTap ->
-                    backStack.removeLastOrNull()
+                    if (!back.pop()) return@let
                     backStack.add(
                         WebKey(
                             NodeSeekSite.BASE_URL + oneTap.path,
@@ -72,6 +72,7 @@ internal fun EntryProviderScope<NavKey>.sessionEntries(nav: StackEntryScope) = w
     }
 
     entry<WebKey> { key ->
+        val back = backStack.rememberEntryBack(key)
         // What 绑定 Telegram polls while the page is open; the request and its "a failure means
         // not yet" policy live behind the ViewModel rather than in this lambda, which used to be
         // the one place the navigation layer issued a network call of its own.
@@ -84,12 +85,12 @@ internal fun EntryProviderScope<NavKey>.sessionEntries(nav: StackEntryScope) = w
             session = container.sessionRepository,
             userAgent = container.userAgent,
             onOpenExternal = openExternalUrl,
-            onClose = {
+            onClose = onClose@{
                 if (container.accountRepository?.state?.value?.adding == true && !container.sessionRepository.peek().isSignedIn) {
                     container.accountRepository?.cancelAdd()
-                } else {
-                    backStack.removeLastOrNull()
+                    return@onClose
                 }
+                back()
             },
             isBound = bindingViewModel::isBound,
         )
