@@ -71,7 +71,8 @@ import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
 import io.github.nodyssey.ui.assets.CommentRewardsHeight
 import io.github.nodyssey.ui.assets.CommentRewardsPill
-import io.github.nodyssey.ui.assets.visibleCommentRewards
+import io.github.nodyssey.ui.assets.CommentRewardsTopToast
+import io.github.nodyssey.ui.assets.commentRewardsState
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.UserNoteTag
@@ -242,7 +243,8 @@ internal fun ConversationThreadSheet(
         },
     ) {
         val nativeDismissGestures = nativeControls && contentSwipeBackSupported
-        val rewards = visibleCommentRewards()
+        val rewards = commentRewardsState()
+        val pill = rewards?.takeIf { it.showFloatingPill }
         Box(
             modifier =
             Modifier
@@ -261,7 +263,7 @@ internal fun ConversationThreadSheet(
                     start = Spacing.lg,
                     end = Spacing.lg,
                     top = Spacing.sm,
-                    bottom = Spacing.sm + if (rewards != null) CommentRewardsHeight + Spacing.md else 0.dp,
+                    bottom = Spacing.sm + if (pill != null) CommentRewardsHeight + Spacing.md else 0.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
@@ -404,7 +406,11 @@ internal fun ConversationThreadSheet(
                     }
                 }
             }
-            CommentRewardsPill(Modifier.align(Alignment.BottomStart).padding(Spacing.md), rewards)
+            if (pill != null) CommentRewardsPill(pill, Modifier.align(Alignment.BottomStart).padding(Spacing.md))
+            CommentRewardsTopToast(
+                current = rewards,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = Spacing.sm, start = Spacing.md, end = Spacing.md),
+            )
         }
 
         if (rootContent != null && !rootContent.isMine) {

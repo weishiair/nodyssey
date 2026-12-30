@@ -138,7 +138,13 @@ class SettingsRepository(
                     ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
                     ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
-                showCommentRewards = preferences[KEY_SHOW_COMMENT_REWARDS] ?: false,
+                commentRewardsDisplayMode = preferences[KEY_COMMENT_REWARDS_DISPLAY_MODE]
+                    ?.let { name -> CommentRewardsDisplayMode.entries.find { it.name == name } }
+                    ?: when (preferences[KEY_SHOW_COMMENT_REWARDS]) {
+                        true -> CommentRewardsDisplayMode.PILL
+                        false -> CommentRewardsDisplayMode.OFF
+                        null -> CommentRewardsDisplayMode.AFTER_REPLY
+                    },
                 keepCommentRewardsAfterLimit = preferences[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] ?: false,
                 hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
@@ -512,7 +518,7 @@ class SettingsRepository(
     /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
     suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
 
-    suspend fun setShowCommentRewards(enabled: Boolean) = edit { it[KEY_SHOW_COMMENT_REWARDS] = enabled }
+    suspend fun setCommentRewardsDisplayMode(mode: CommentRewardsDisplayMode) = edit { it[KEY_COMMENT_REWARDS_DISPLAY_MODE] = mode.name }
 
     suspend fun setKeepCommentRewardsAfterLimit(enabled: Boolean) = edit { it[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] = enabled }
 
@@ -1027,6 +1033,7 @@ class SettingsRepository(
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
         private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
+        private val KEY_COMMENT_REWARDS_DISPLAY_MODE = stringPreferencesKey("comment_rewards_display_mode")
         private val KEY_SHOW_COMMENT_REWARDS = booleanPreferencesKey("show_comment_rewards")
         private val KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT = booleanPreferencesKey("keep_comment_rewards_after_limit")
         private val KEY_HIDE_USER_SIGNATURES = booleanPreferencesKey("hide_user_signatures")
@@ -1294,8 +1301,7 @@ data class UserSettings(
      * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
      */
     val replyActionsSpread: Boolean = false,
-    /** Show the daily comment reward pill on the feed, thread and conversation sheet. */
-    val showCommentRewards: Boolean = false,
+    val commentRewardsDisplayMode: CommentRewardsDisplayMode = CommentRewardsDisplayMode.AFTER_REPLY,
     /** Keep the collapsed pill after today's comment rewards have been exhausted. */
     val keepCommentRewardsAfterLimit: Boolean = false,
     /** Hide signatures on opening posts and replies without removing them from offline copies. */
@@ -1538,6 +1544,9 @@ enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
  * [OFF] restores the site's flat numbered floor stream.
  */
 enum class NestedReplyMode { OFF, GROUPED, TREE, INLINE }
+
+/** Stored by name. Only [PILL] requests the daily quota while browsing. */
+enum class CommentRewardsDisplayMode { OFF, AFTER_REPLY, PILL }
 
 /**
  * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]

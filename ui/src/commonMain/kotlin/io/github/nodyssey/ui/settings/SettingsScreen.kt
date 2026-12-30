@@ -23,6 +23,7 @@ import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PadLayoutMode
@@ -67,6 +68,11 @@ import io.github.nodyssey.ui.resources.settings_clear_cache
 import io.github.nodyssey.ui.resources.settings_clear_cache_size
 import io.github.nodyssey.ui.resources.settings_clipboard_post
 import io.github.nodyssey.ui.resources.settings_clipboard_post_hint
+import io.github.nodyssey.ui.resources.settings_comment_rewards
+import io.github.nodyssey.ui.resources.settings_comment_rewards_after_reply
+import io.github.nodyssey.ui.resources.settings_comment_rewards_hint
+import io.github.nodyssey.ui.resources.settings_comment_rewards_off
+import io.github.nodyssey.ui.resources.settings_comment_rewards_pill
 import io.github.nodyssey.ui.resources.settings_display_density
 import io.github.nodyssey.ui.resources.settings_display_density_compact
 import io.github.nodyssey.ui.resources.settings_display_density_hint
@@ -150,8 +156,6 @@ import io.github.nodyssey.ui.resources.settings_shared_element
 import io.github.nodyssey.ui.resources.settings_shared_element_hint
 import io.github.nodyssey.ui.resources.settings_show_author_account_info
 import io.github.nodyssey.ui.resources.settings_show_author_account_info_hint
-import io.github.nodyssey.ui.resources.settings_show_comment_rewards
-import io.github.nodyssey.ui.resources.settings_show_comment_rewards_hint
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts
 import io.github.nodyssey.ui.resources.settings_show_home_pinned_posts_hint
 import io.github.nodyssey.ui.resources.settings_sticker_preview_caption
@@ -230,7 +234,7 @@ fun SettingsRoute(
         onPostReplyStyleChange = viewModel::setPostReplyStyle,
         onNestedReplyModeChange = viewModel::setNestedReplyMode,
         onReplyActionsSpreadChange = viewModel::setReplyActionsSpread,
-        onShowCommentRewardsChange = viewModel::setShowCommentRewards,
+        onCommentRewardsDisplayModeChange = viewModel::setCommentRewardsDisplayMode,
         onKeepCommentRewardsAfterLimitChange = viewModel::setKeepCommentRewardsAfterLimit,
         onHideUserSignaturesChange = viewModel::setHideUserSignatures,
         onShowAuthorAccountInfoChange = viewModel::setShowAuthorAccountInfo,
@@ -313,7 +317,7 @@ fun SettingsScreen(
     onPostReplyStyleChange: (PostReplyStyle) -> Unit = {},
     onNestedReplyModeChange: (NestedReplyMode) -> Unit = {},
     onReplyActionsSpreadChange: (Boolean) -> Unit = {},
-    onShowCommentRewardsChange: (Boolean) -> Unit = {},
+    onCommentRewardsDisplayModeChange: (CommentRewardsDisplayMode) -> Unit = {},
     onKeepCommentRewardsAfterLimitChange: (Boolean) -> Unit = {},
     onHideUserSignaturesChange: (Boolean) -> Unit = {},
     onShowAuthorAccountInfoChange: (Boolean) -> Unit = {},
@@ -500,17 +504,8 @@ fun SettingsScreen(
                 onCheckedChange = onReplyActionsSpreadChange,
             ),
         )
-        add(
-            SettingsItem.Toggle(
-                key = "show-comment-rewards",
-                title = stringResource(Res.string.settings_show_comment_rewards),
-                description = stringResource(Res.string.settings_show_comment_rewards_hint),
-                icon = PlazaIcons.Poll,
-                checked = settings.showCommentRewards,
-                onCheckedChange = onShowCommentRewardsChange,
-            ),
-        )
-        if (settings.showCommentRewards) {
+        add(commentRewardsDisplayModeChoice(settings.commentRewardsDisplayMode, onCommentRewardsDisplayModeChange))
+        if (settings.commentRewardsDisplayMode == CommentRewardsDisplayMode.PILL) {
             add(
                 SettingsItem.Toggle(
                     key = "keep-comment-rewards-after-limit",
@@ -1077,6 +1072,25 @@ private fun nestedReplyModeChoice(selected: NestedReplyMode, onSelect: (NestedRe
         onSelect = onSelect,
         presentation = SettingsChoicePresentation.Segmented,
         description = stringResource(Res.string.settings_nested_replies_hint),
+    )
+
+@Composable
+private fun commentRewardsDisplayModeChoice(
+    selected: CommentRewardsDisplayMode,
+    onSelect: (CommentRewardsDisplayMode) -> Unit,
+): SettingsItem.Choice =
+    settingsChoice(
+        key = "comment-rewards-display-mode",
+        title = stringResource(Res.string.settings_comment_rewards),
+        choices = listOf(
+            CommentRewardsDisplayMode.OFF to stringResource(Res.string.settings_comment_rewards_off),
+            CommentRewardsDisplayMode.AFTER_REPLY to stringResource(Res.string.settings_comment_rewards_after_reply),
+            CommentRewardsDisplayMode.PILL to stringResource(Res.string.settings_comment_rewards_pill),
+        ),
+        selected = selected,
+        onSelect = onSelect,
+        presentation = SettingsChoicePresentation.Segmented,
+        description = stringResource(Res.string.settings_comment_rewards_hint),
     )
 
 private val STICKER_SIZE_RANGE =

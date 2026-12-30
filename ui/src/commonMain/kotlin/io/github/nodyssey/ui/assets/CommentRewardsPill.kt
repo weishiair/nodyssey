@@ -3,6 +3,8 @@ package io.github.nodyssey.ui.assets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +38,8 @@ import io.github.nodyssey.ui.resources.comment_rewards_complete
 import io.github.nodyssey.ui.resources.comment_rewards_pending
 import io.github.nodyssey.ui.resources.comment_rewards_remaining
 import io.github.nodyssey.ui.resources.comment_rewards_title
+import io.github.nodyssey.ui.resources.comment_rewards_toast_complete
+import io.github.nodyssey.ui.resources.comment_rewards_toast_remaining
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.PlazaIcon
@@ -54,19 +59,61 @@ internal val LocalCommentRewards = staticCompositionLocalOf<CommentRewardsViewMo
 internal val CommentRewardsHeight = 48.dp
 
 @Composable
-internal fun visibleCommentRewards(): CommentRewardsState? {
+internal fun commentRewardsState(): CommentRewardsState? {
     val rewards = LocalCommentRewards.current ?: return null
     LifecycleResumeEffect(rewards) {
         rewards.enter()
         onPauseOrDispose { rewards.leave() }
     }
     val state by rewards.state.collectAsStateWithLifecycle()
-    return state?.takeIf { it.visible }
+    return state
 }
 
 @Composable
-internal fun CommentRewardsPill(modifier: Modifier = Modifier, current: CommentRewardsState? = visibleCommentRewards()) {
-    if (current == null) return
+internal fun CommentRewardsTopToast(current: CommentRewardsState?, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = current?.showTopToast == true,
+        modifier = modifier,
+        enter = slideInVertically(motion.fastSpatialSpec()) { -it } + fadeIn(motion.fastEffectsSpec()),
+        exit = slideOutVertically(motion.fastSpatialSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        val used = current?.quota?.used ?: return@AnimatedVisibility
+        val total = current.quota.total ?: return@AnimatedVisibility
+        val message = if (current.complete) {
+            stringResource(Res.string.comment_rewards_toast_complete, used, total)
+        } else {
+            stringResource(Res.string.comment_rewards_toast_remaining, used, total, total - used)
+        }
+        // Material Surface consumes pointer input. Keep the list underneath scrollable.
+        Row(
+            modifier = Modifier
+                .glassChromeSurface(
+                    layers = LocalPlazaLayers.current,
+                    darkTheme = LocalPlazaDarkTheme.current,
+                    shape = FloatingCapsuleShape,
+                    backdrop = LocalLiquidGlassBackdrop.current,
+                    style = GlassSurfaceStyle.Notice,
+                )
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlazaIcon(NodeSeekIcons.ChickenLeg, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_FIGURES),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CommentRewardsPill(current: CommentRewardsState, modifier: Modifier = Modifier) {
     val rewards = LocalCommentRewards.current ?: return
     val title = stringResource(Res.string.comment_rewards_title)
     val pending = stringResource(Res.string.comment_rewards_pending)

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.data.DailyQuota
 import io.github.nodyssey.data.NODESEEK_ZONE
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
 import io.github.plaza.core.AppClock
@@ -30,11 +31,16 @@ import kotlin.time.Instant
 
 internal data class CommentRewardsState(
     val quota: DailyQuota?,
+    val mode: CommentRewardsDisplayMode,
     val stale: Boolean = false,
     val expanded: Boolean = false,
     val keepAfterLimit: Boolean = false,
 ) {
-    val visible: Boolean get() = expanded || keepAfterLimit || !complete
+    val showFloatingPill: Boolean
+        get() = mode == CommentRewardsDisplayMode.PILL && (expanded || keepAfterLimit || !complete)
+
+    val showTopToast: Boolean
+        get() = mode == CommentRewardsDisplayMode.AFTER_REPLY && expanded && quota != null && !stale
 
     val complete: Boolean
         get() {
@@ -56,7 +62,7 @@ internal class CommentRewardsViewModel(
     val state = _state.asStateFlow()
 
     // Wait for the stored preference before the first read, even on a signed-in cold start.
-    private var enabled = false
+    private var mode = CommentRewardsDisplayMode.OFF
     private var keepAfterLimit = false
     private var owner: Owner? = null
     private var readers = 0
@@ -68,13 +74,14 @@ internal class CommentRewardsViewModel(
 
     init {
         viewModelScope.launch {
-            settings.map { it.showCommentRewards to it.keepCommentRewardsAfterLimit }
+            settings.map { it.commentRewardsDisplayMode to it.keepCommentRewardsAfterLimit }
                 .distinctUntilChanged()
-                .collect { (show, keep) ->
-                    enabled = show
+                .collect { (displayMode, keep) ->
+                    val modeChanged = mode != displayMode
+                    mode = displayMode
                     keepAfterLimit = keep
-                    if (show) _state.value = _state.value?.copy(keepAfterLimit = keep)
-                    sync()
+                    if (!modeChanged) _state.value = _state.value?.copy(keepAfterLimit = keep)
+                    sync(modeChanged = modeChanged)
                 }
         }
         viewModelScope.launch {
@@ -108,24 +115,26 @@ internal class CommentRewardsViewModel(
 
     private fun currentOwner(): Owner? {
         val account = session.value
-        if (!enabled || !account.isSignedIn) return null
+        if (mode == CommentRewardsDisplayMode.OFF || !account.isSignedIn) return null
         val today = Instant.fromEpochMilliseconds(clock.nowMillis()).toLocalDateTime(NODESEEK_ZONE).date
         return Owner(account.accountFingerprint, today)
     }
 
-    private fun sync(published: Boolean = false, manual: Boolean = false) {
+    private fun sync(published: Boolean = false, manual: Boolean = false, modeChanged: Boolean = false) {
         val current = currentOwner()
-        if (owner != current) {
+        if (owner != current || modeChanged) {
+            val cached = _state.value?.takeIf { owner == current }
             owner = current
             request?.cancel()
             collapse?.cancel()
             midnight?.cancel()
             midnight = null
-            _state.value = null
+            _state.value = cached?.copy(mode = mode, expanded = false, keepAfterLimit = keepAfterLimit)
             needsRefresh = true
         }
         if (current == null) return
-        if (readers > 0 && midnight == null) {
+        if (mode == CommentRewardsDisplayMode.AFTER_REPLY && !published) return
+        if (mode == CommentRewardsDisplayMode.PILL && readers > 0 && midnight == null) {
             val tomorrow = (current.day + DatePeriod(days = 1)).atStartOfDayIn(NODESEEK_ZONE)
             midnight = viewModelScope.launch {
                 delay((tomorrow.toEpochMilliseconds() - clock.nowMillis()).coerceAtLeast(1L))
@@ -147,8 +156,9 @@ internal class CommentRewardsViewModel(
         request = viewModelScope.launch {
             val quota = runCatchingExceptCancellation { readQuota() }.getOrNull()?.takeIf { it.isKnown }
             if (!isActive || currentOwner() != current) return@launch
+            if (mode == CommentRewardsDisplayMode.AFTER_REPLY && quota == null) return@launch
             val previous = _state.value
-            val next = CommentRewardsState(quota ?: previous?.quota, stale = quota == null, keepAfterLimit = keepAfterLimit)
+            val next = CommentRewardsState(quota ?: previous?.quota, mode, stale = quota == null, keepAfterLimit = keepAfterLimit)
             val showDetails = expandOnResult || (next.complete && previous?.quota != null)
             collapse?.cancel()
             _state.value = next.copy(expanded = showDetails)

@@ -3,6 +3,10 @@ package io.github.nodyssey.data.settings
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.PreferencesSerializer
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.nodyssey.data.testPreferenceStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -10,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -21,7 +26,30 @@ class CommentRewardsPersistenceTest {
     val folder = TemporaryFolder()
 
     @Test
-    fun `upgraded settings hide rewards and a saved opt in survives reopening the file`() = runTest {
+    fun `the old switch survives upgrades until a valid mode is saved`() = runTest {
+        val store = testPreferenceStore(backgroundScope)
+        val repository = SettingsRepository(store)
+        val legacy = booleanPreferencesKey("show_comment_rewards")
+        val mode = stringPreferencesKey("comment_rewards_display_mode")
+
+        store.edit { it[legacy] = true }
+        assertEquals(CommentRewardsDisplayMode.PILL, repository.settings.first().commentRewardsDisplayMode)
+        store.edit { it[legacy] = false }
+        assertEquals(CommentRewardsDisplayMode.OFF, repository.settings.first().commentRewardsDisplayMode)
+        store.edit { it[mode] = "UNKNOWN" }
+        assertEquals(CommentRewardsDisplayMode.OFF, repository.settings.first().commentRewardsDisplayMode)
+        repository.setCommentRewardsDisplayMode(CommentRewardsDisplayMode.PILL)
+        assertEquals("PILL", store.data.first()[mode])
+        assertEquals(CommentRewardsDisplayMode.PILL, SettingsRepository(store).settings.first().commentRewardsDisplayMode)
+        store.edit {
+            it.remove(legacy)
+            it[mode] = "UNKNOWN"
+        }
+        assertEquals(CommentRewardsDisplayMode.AFTER_REPLY, repository.settings.first().commentRewardsDisplayMode)
+    }
+
+    @Test
+    fun `changing mode keeps the limit preference across restarts`() = runTest {
         val file = folder.root.resolve("user.preferences_pb").toOkioPath()
         suspend fun open(block: suspend SettingsRepository.() -> Unit) {
             val job = Job()
@@ -37,23 +65,24 @@ class CommentRewardsPersistenceTest {
         }
 
         open {
-            assertFalse(settings.first().showCommentRewards)
-            setHideUserSignatures(true)
+            assertEquals(CommentRewardsDisplayMode.AFTER_REPLY, settings.first().commentRewardsDisplayMode)
+            setCommentRewardsDisplayMode(CommentRewardsDisplayMode.PILL)
         }
         open {
-            assertFalse(settings.first().showCommentRewards)
+            assertEquals(CommentRewardsDisplayMode.PILL, settings.first().commentRewardsDisplayMode)
             assertFalse(settings.first().keepCommentRewardsAfterLimit)
-            setShowCommentRewards(true)
             setKeepCommentRewardsAfterLimit(true)
+            setHideUserSignatures(true)
+            setCommentRewardsDisplayMode(CommentRewardsDisplayMode.AFTER_REPLY)
         }
         open {
-            assertTrue(settings.first().showCommentRewards)
+            assertEquals(CommentRewardsDisplayMode.AFTER_REPLY, settings.first().commentRewardsDisplayMode)
             assertTrue(settings.first().keepCommentRewardsAfterLimit)
             assertTrue(settings.first().hideUserSignatures)
-            setShowCommentRewards(false)
+            setCommentRewardsDisplayMode(CommentRewardsDisplayMode.OFF)
         }
         open {
-            assertFalse(settings.first().showCommentRewards)
+            assertEquals(CommentRewardsDisplayMode.OFF, settings.first().commentRewardsDisplayMode)
             assertTrue(settings.first().keepCommentRewardsAfterLimit)
         }
     }

@@ -3,6 +3,9 @@ package io.github.nodyssey.ui.assets
 import androidx.lifecycle.viewModelScope
 import io.github.nodyssey.data.DailyQuota
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode.AFTER_REPLY
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode.OFF
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode.PILL
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.plaza.core.AppClock
 import kotlinx.coroutines.CompletableDeferred
@@ -31,7 +34,7 @@ import kotlin.time.Instant
 class CommentRewardsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val session = MutableStateFlow(SessionState(isSignedIn = true, fingerprint = 1))
-    private val settings = MutableStateFlow(UserSettings(showCommentRewards = true))
+    private val settings = MutableStateFlow(UserSettings(commentRewardsDisplayMode = PILL))
     private lateinit var rewards: CommentRewardsViewModel
 
     @Before
@@ -56,31 +59,160 @@ class CommentRewardsViewModelTest {
     }
 
     @Test
+    fun `the default mode reads only after publishing and shows the result for three seconds`() = runRewardsTest {
+        settings.value = UserSettings()
+        var calls = 0
+        start {
+            calls++
+            DailyQuota(14, 20)
+        }
+        runCurrent()
+        rewards.foreground()
+        rewards.tap()
+        runCurrent()
+        assertEquals(0, calls)
+        assertNull(rewards.state.value)
+
+        rewards.published()
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(DailyQuota(14, 20), rewards.state.value?.quota)
+        assertFalse(rewards.state.value!!.showFloatingPill)
+        advanceTimeBy(2_999)
+        assertTrue(rewards.state.value!!.showTopToast)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse(rewards.state.value!!.showTopToast)
+        assertFalse(rewards.state.value!!.showFloatingPill)
+    }
+
+    @Test
+    fun `a failed reply quota read is silent and the next publication can recover`() = runRewardsTest {
+        settings.value = UserSettings()
+        var response: DailyQuota? = null
+        start { response ?: error("offline") }
+        runCurrent()
+        rewards.published()
+        runCurrent()
+        assertNull(rewards.state.value)
+        response = DailyQuota(7, 20)
+        rewards.published()
+        runCurrent()
+        assertTrue(rewards.state.value!!.showTopToast)
+        advanceTimeBy(3_001)
+        response = DailyQuota(null, 20)
+        rewards.published()
+        runCurrent()
+        assertFalse(rewards.state.value!!.showTopToast)
+    }
+
+    @Test
+    fun `reply notices stop at the cap and wait for a new reply after Shanghai midnight`() = runRewardsTest {
+        settings.value = UserSettings(keepCommentRewardsAfterLimit = true)
+        var calls = 0
+        start("2026-01-01T15:59:55Z") { DailyQuota(listOf(12, 1)[calls++], 12) }
+        runCurrent()
+        rewards.published()
+        runCurrent()
+        assertTrue(rewards.state.value!!.showTopToast)
+        advanceTimeBy(3_001)
+        rewards.published()
+        runCurrent()
+        assertFalse(rewards.state.value!!.showTopToast)
+        assertFalse(rewards.state.value!!.showFloatingPill)
+        advanceTimeBy(2_000)
+        assertEquals(1, calls)
+        rewards.published()
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(CommentRewardsState(DailyQuota(1, 12), AFTER_REPLY, expanded = true, keepAfterLimit = true), rewards.state.value)
+    }
+
+    @Test
+    fun `switching modes cancels pending reads and never converts an open pill into a reply notice`() = runRewardsTest {
+        val pending = CompletableDeferred<DailyQuota>()
+        settings.value = UserSettings()
+        var calls = 0
+        start {
+            calls++
+            if (calls == 1) return@start withContext(NonCancellable) { pending.await() }
+            DailyQuota(calls, 20)
+        }
+        runCurrent()
+        rewards.published()
+        runCurrent()
+        settings.value = UserSettings(commentRewardsDisplayMode = PILL)
+        runCurrent()
+        pending.complete(DailyQuota(1, 20))
+        runCurrent()
+        assertEquals(CommentRewardsState(DailyQuota(2, 20), PILL), rewards.state.value)
+        rewards.tap()
+        runCurrent()
+        assertTrue(rewards.state.value!!.expanded)
+        settings.value = UserSettings()
+        runCurrent()
+        assertFalse(rewards.state.value!!.showTopToast)
+        assertFalse(rewards.state.value!!.showFloatingPill)
+        rewards.published()
+        runCurrent()
+        assertTrue(rewards.state.value!!.showTopToast)
+        settings.value = UserSettings(commentRewardsDisplayMode = OFF)
+        runCurrent()
+        assertNull(rewards.state.value)
+        assertEquals(4, calls)
+    }
+
+    @Test
+    fun `leaving the pill cancels its refresh and a full quota stays silent in reply mode`() = runRewardsTest {
+        var calls = 0
+        val pending = CompletableDeferred<DailyQuota>()
+        start {
+            calls++
+            if (calls == 1) return@start DailyQuota(20, 20)
+            pending.await()
+        }
+        settings.value = settings.value.copy(keepCommentRewardsAfterLimit = true)
+        runCurrent()
+        rewards.tap()
+        runCurrent()
+        settings.value = UserSettings()
+        runCurrent()
+        pending.complete(DailyQuota(19, 20))
+        runCurrent()
+        rewards.published()
+        runCurrent()
+        assertEquals(2, calls)
+        assertTrue(rewards.state.value!!.complete)
+        assertFalse(rewards.state.value!!.showTopToast)
+    }
+
+    @Test
     fun `a disabled cold start and publishing while hidden make no requests until switched back on`() = runRewardsTest {
         var calls = 0
-        settings.value = UserSettings(keepCommentRewardsAfterLimit = true)
+        settings.value = UserSettings(commentRewardsDisplayMode = OFF, keepCommentRewardsAfterLimit = true)
         start { DailyQuota(++calls, 20) }
         runCurrent()
         rewards.foreground()
+        rewards.tap()
         rewards.published()
         runCurrent()
         assertEquals(0, calls)
         assertNull(rewards.state.value)
 
-        settings.value = settings.value.copy(showCommentRewards = true)
+        settings.value = settings.value.copy(commentRewardsDisplayMode = PILL)
         runCurrent()
         assertEquals(DailyQuota(1, 20), rewards.state.value?.quota)
         rewards.published()
         runCurrent()
         assertTrue(rewards.state.value!!.expanded)
-        settings.value = settings.value.copy(showCommentRewards = false)
+        settings.value = settings.value.copy(commentRewardsDisplayMode = OFF)
         runCurrent()
         assertNull(rewards.state.value)
         advanceTimeBy(4_000)
         assertNull(rewards.state.value)
-        settings.value = settings.value.copy(showCommentRewards = true)
+        settings.value = settings.value.copy(commentRewardsDisplayMode = PILL)
         runCurrent()
-        assertEquals(CommentRewardsState(DailyQuota(3, 20), keepAfterLimit = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(3, 20), PILL, keepAfterLimit = true), rewards.state.value)
     }
 
     @Test
@@ -88,7 +220,7 @@ class CommentRewardsViewModelTest {
         val pending = CompletableDeferred<DailyQuota>()
         start { withContext(NonCancellable) { pending.await() } }
         runCurrent()
-        settings.value = settings.value.copy(showCommentRewards = false)
+        settings.value = settings.value.copy(commentRewardsDisplayMode = OFF)
         runCurrent()
         pending.complete(DailyQuota(12, 20))
         runCurrent()
@@ -105,7 +237,7 @@ class CommentRewardsViewModelTest {
         runCurrent()
         rewards.published()
         runCurrent()
-        assertEquals(CommentRewardsState(DailyQuota(14, 20), expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(14, 20), PILL, expanded = true), rewards.state.value)
         advanceTimeBy(2_000)
         rewards.leave()
         rewards.enter()
@@ -130,7 +262,7 @@ class CommentRewardsViewModelTest {
         assertEquals(DailyQuota(2, 12), rewards.state.value?.quota)
         rewards.published()
         advanceTimeBy(1_000)
-        assertEquals(CommentRewardsState(DailyQuota(3, 12), expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(3, 12), PILL, expanded = true), rewards.state.value)
         advanceTimeBy(2_000)
         runCurrent()
         assertFalse(rewards.state.value!!.expanded)
@@ -152,7 +284,7 @@ class CommentRewardsViewModelTest {
         pending.complete(DailyQuota(9, 20))
         runCurrent()
         assertEquals(2, calls)
-        assertEquals(CommentRewardsState(DailyQuota(9, 20), expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(9, 20), PILL, expanded = true), rewards.state.value)
         advanceTimeBy(3_000)
         runCurrent()
         assertFalse(rewards.state.value!!.expanded)
@@ -163,15 +295,15 @@ class CommentRewardsViewModelTest {
         var response: DailyQuota? = null
         start { response ?: error("offline") }
         runCurrent()
-        assertEquals(CommentRewardsState(null, stale = true), rewards.state.value)
+        assertEquals(CommentRewardsState(null, PILL, stale = true), rewards.state.value)
         response = DailyQuota(8, 20)
         rewards.tap()
         runCurrent()
-        assertEquals(CommentRewardsState(response, expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(response, PILL, expanded = true), rewards.state.value)
         response = DailyQuota(null, 20)
         rewards.published()
         runCurrent()
-        assertEquals(CommentRewardsState(DailyQuota(8, 20), stale = true, expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(8, 20), PILL, stale = true, expanded = true), rewards.state.value)
     }
 
     @Test
@@ -183,7 +315,7 @@ class CommentRewardsViewModelTest {
         runCurrent()
         rewards.published()
         advanceTimeBy(2_999)
-        assertEquals(CommentRewardsState(DailyQuota(9, 9), expanded = true), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(9, 9), PILL, expanded = true), rewards.state.value)
         advanceTimeBy(1)
         runCurrent()
         rewards.published()
@@ -191,10 +323,10 @@ class CommentRewardsViewModelTest {
         runCurrent()
         assertEquals(2, calls)
         assertTrue(rewards.state.value!!.complete)
-        assertFalse(rewards.state.value!!.visible)
+        assertFalse(rewards.state.value!!.showFloatingPill)
         advanceTimeBy(2_000)
         runCurrent()
-        assertEquals(CommentRewardsState(DailyQuota(1, 9)), rewards.state.value)
+        assertEquals(CommentRewardsState(DailyQuota(1, 9), PILL), rewards.state.value)
     }
 
     @Test
@@ -212,7 +344,7 @@ class CommentRewardsViewModelTest {
         rewards.foreground()
         runCurrent()
         assertEquals(2, calls)
-        assertTrue(rewards.state.value!!.visible)
+        assertTrue(rewards.state.value!!.showFloatingPill)
         assertFalse(rewards.state.value!!.expanded)
         assertEquals(DailyQuota(20, 20), rewards.state.value?.quota)
         advanceTimeBy(2_000)
@@ -229,14 +361,14 @@ class CommentRewardsViewModelTest {
             DailyQuota(12, 12)
         }
         runCurrent()
-        assertTrue(rewards.state.value!!.visible)
+        assertTrue(rewards.state.value!!.showFloatingPill)
         assertFalse(rewards.state.value!!.expanded)
         settings.value = settings.value.copy(keepCommentRewardsAfterLimit = false)
         runCurrent()
-        assertFalse(rewards.state.value!!.visible)
+        assertFalse(rewards.state.value!!.showFloatingPill)
         settings.value = settings.value.copy(keepCommentRewardsAfterLimit = true)
         runCurrent()
-        assertTrue(rewards.state.value!!.visible)
+        assertTrue(rewards.state.value!!.showFloatingPill)
         assertEquals(1, calls)
         rewards.tap()
         runCurrent()
@@ -260,7 +392,7 @@ class CommentRewardsViewModelTest {
         rewards.enter()
         runCurrent()
         assertEquals(2, calls)
-        assertEquals(CommentRewardsState(null, stale = true), rewards.state.value)
+        assertEquals(CommentRewardsState(null, PILL, stale = true), rewards.state.value)
     }
 
     @Test
@@ -274,8 +406,8 @@ class CommentRewardsViewModelTest {
         runCurrent()
         old.complete(DailyQuota(4, 20))
         runCurrent()
-        assertEquals(CommentRewardsState(DailyQuota(20, 20)), rewards.state.value)
-        assertFalse(rewards.state.value!!.visible)
+        assertEquals(CommentRewardsState(DailyQuota(20, 20), PILL), rewards.state.value)
+        assertFalse(rewards.state.value!!.showFloatingPill)
         session.value = SessionState()
         runCurrent()
         assertNull(rewards.state.value)

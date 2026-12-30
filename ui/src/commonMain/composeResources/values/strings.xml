@@ -1238,6 +1238,9 @@
     <string name="comment_rewards_remaining">还可获得 %1$d 个鸡腿</string>
     <string name="comment_rewards_complete">今日评论奖励已领满</string>
     <string name="comment_rewards_pending">待更新</string>
+    <!-- 回复成功后的单行提示。参数依次为已领数量、每日上限和剩余数量。 -->
+    <string name="comment_rewards_toast_remaining">今日评论奖励 %1$d/%2$d · 还可领 %3$d 个</string>
+    <string name="comment_rewards_toast_complete">今日评论奖励 %1$d/%2$d · 今日已领满</string>
     <string name="assets_quota_attendance">今日签到获得鸡腿</string>
     <string name="assets_quota_feeding">今日免费投喂额度</string>
     <string name="assets_quota_value">%1$d / %2$d</string>
@@ -2360,8 +2363,11 @@
     <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
     <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
     <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
-    <string name="settings_show_comment_rewards">显示每日鸡腿进度</string>
-    <string name="settings_show_comment_rewards_hint">在首页、帖子和楼中楼显示评论奖励</string>
+    <string name="settings_comment_rewards">每日鸡腿进度</string>
+    <string name="settings_comment_rewards_hint">回复成功后在顶部提示 3 秒，或在左下角常驻显示</string>
+    <string name="settings_comment_rewards_off">关闭</string>
+    <string name="settings_comment_rewards_after_reply">回复后提示</string>
+    <string name="settings_comment_rewards_pill">悬浮胶囊</string>
     <string name="settings_keep_comment_rewards_after_limit">领满后继续显示</string>
     <string name="settings_keep_comment_rewards_after_limit_hint">当天鸡腿领满后，保留进度胶囊</string>
     <string name="settings_hide_user_signatures">隐藏用户签名</string>
