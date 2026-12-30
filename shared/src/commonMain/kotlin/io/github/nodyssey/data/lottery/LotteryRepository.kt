@@ -60,6 +60,20 @@ data class LotteryEntry(
 ) {
     val key: String get() = draw.key
     val postUrl: String get() = origin + "/post-${draw.postId}-1"
+
+    /**
+     * Whether this subscription is still paused by a Cloudflare wall for the given session and
+     * clearance digest (`0` means no `cf_clearance` is currently held). An expired clearance does
+     * not lift the pause; only a different account or a newly issued clearance does.
+     */
+    fun isVerificationBlocked(
+        sessionFingerprint: Int,
+        clearanceFingerprint: Int,
+    ): Boolean =
+        outcome == null &&
+            blockedFingerprint != null &&
+            blockedFingerprint == sessionFingerprint &&
+            (clearanceFingerprint == 0 || blockedClearanceFingerprint == clearanceFingerprint)
 }
 
 /** The local owner of a subscription is captured on creation, never inferred at draw time. */
@@ -182,11 +196,7 @@ class NetworkLotteryRepository(
         val rows = store.all()
         val currentFingerprint = sessionFingerprint()
         val currentClearance = clearanceFingerprint()
-        val blocked = rows.any {
-            it.outcome == null &&
-                it.blockedFingerprint == currentFingerprint &&
-                (it.blockedClearanceFingerprint?.let { saved -> saved == currentClearance } ?: (currentClearance == 0))
-        }
+        val blocked = rows.any { it.isVerificationBlocked(currentFingerprint, currentClearance) }
         val beacons = mutableMapOf<Long, String>()
         for (entry in rows) {
             if (key != null && entry.key != key) continue

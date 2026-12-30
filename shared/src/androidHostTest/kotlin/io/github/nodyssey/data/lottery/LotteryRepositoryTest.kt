@@ -315,6 +315,7 @@ class LotteryRepositoryTest {
     fun `renewing cf_clearance unblocks paused lottery checks without changing account fingerprint`() = runTest {
         val h = Harness(backgroundScope)
         val second = draw.copy(prizeCount = 2)
+        h.clearanceFingerprint = 11
         h.repository.watch(draw, "first")
         h.repository.watch(second, "second")
         h.now = draw.drawAtMillis + 1_000
@@ -328,8 +329,15 @@ class LotteryRepositoryTest {
         h.repository.refreshDue()
         assertEquals(1, h.floorCalls)
 
-        // Clearance changes while account fingerprint stays identical: queue resumes automatically.
+        // Natural expiration (clearance -> 0) must keep the queue blocked until a new clearance arrives.
+        h.clearanceFingerprint = 0
+        h.repository.refreshDue()
+        assertEquals(1, h.floorCalls)
+        assertEquals(true, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, 0))
+
+        // Clearance changes to a valid new value while account fingerprint stays identical: queue resumes.
         h.clearanceFingerprint = 42
+        assertEquals(false, h.store.all().first { it.key == draw.key }.isVerificationBlocked(h.fingerprint, 42))
         h.repository.refreshDue()
         assertEquals(3, h.floorCalls)
         assertEquals(LotteryOutcome.WON, h.store.all().first { it.key == draw.key }.outcome)

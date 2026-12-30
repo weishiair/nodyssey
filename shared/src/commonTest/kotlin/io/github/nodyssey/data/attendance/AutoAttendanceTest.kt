@@ -203,6 +203,11 @@ class AutoAttendanceTest {
         fixture.now += 24 * 60 * 60 * 1000L
         assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
 
+        // Letting the stale clearance expire without passing a challenge must keep it blocked.
+        fixture.cookies.header = "session=valid"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
         fixture.cookies.header = "session=valid; cf_clearance=fresh"
         fixture.session.sync()
         assertEquals(AutoAttendanceOutcome.COMPLETED, fixture.runner().run())

@@ -81,7 +81,7 @@ class AutoAttendance(
         val blockedByVerification =
             previous?.fingerprint == snapshot.fingerprint &&
                 previous.failure == AutoAttendanceFailure.VERIFICATION &&
-                (previous.clearanceFingerprint?.let { it == snapshot.clearanceFingerprint } ?: !snapshot.hasClearance)
+                (!snapshot.hasClearance || previous.clearanceFingerprint == snapshot.clearanceFingerprint)
         if (blockedBySignIn || blockedByVerification) {
             mutableState.value = AutoAttendanceState(failure = previous.failure)
             return@withLock AutoAttendanceOutcome.BLOCKED

@@ -16,6 +16,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
@@ -143,6 +145,12 @@ object NodysseyApp {
         SingletonImageLoader.setSafe { context -> imageLoader(context, graph) }
         container = graph
         scope.launch { runCatchingExceptCancellation { graph.lotteryRepository?.synchronize() } }
+        scope.launch {
+            graph.sessionRepository.state
+                .distinctUntilChangedBy { it.generation }
+                .drop(1)
+                .collect { runCatchingExceptCancellation { graph.lotteryRepository?.synchronize() } }
+        }
         scope.launch {
             graph.automaticAttendance.enabled
                 .distinctUntilChanged()

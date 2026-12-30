@@ -181,7 +181,7 @@ data class SessionState(
             if (clearanceFingerprints.isEmpty()) {
                 0
             } else {
-                clearanceFingerprints.sorted().joinToString(",").hashCode()
+                clearanceFingerprints.sorted().joinToString(",").hashCode().let { if (it == 0) 1 else it }
             }
 
     fun hasNewClearanceSince(previous: SessionState): Boolean =

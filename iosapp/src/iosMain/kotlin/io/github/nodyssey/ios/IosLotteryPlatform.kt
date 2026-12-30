@@ -29,6 +29,8 @@ import kotlin.coroutines.resume
 class IosLotteryPlatform(
     private val site: Site,
     private val scheduler: BgTaskLotteryScheduler,
+    private val sessionFingerprint: () -> Int,
+    private val clearanceFingerprint: () -> Int,
 ) : LotteryPlatform {
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
     private val prefix get() = "lottery-${site.name}-"
@@ -51,7 +53,7 @@ class IosLotteryPlatform(
             )
             center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(prefix + entry.key, content, trigger), null)
         }
-        scheduler.sync(entries)
+        scheduler.sync(entries, sessionFingerprint(), clearanceFingerprint())
     }
 
     override suspend fun notifyResult(entry: LotteryEntry): Boolean {
