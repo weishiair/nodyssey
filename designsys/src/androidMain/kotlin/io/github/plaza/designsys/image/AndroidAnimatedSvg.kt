@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.isInvisible
+import androidx.core.view.isVisible
 import coil3.Image
 import java.io.ByteArrayInputStream
 
@@ -28,6 +30,7 @@ class AndroidAnimatedSvg(
         modifier: Modifier,
         onReady: () -> Unit,
         onFailed: () -> Unit,
+        paused: Boolean,
     ) {
         val ready by rememberUpdatedState(onReady)
         val failed by rememberUpdatedState(onFailed)
@@ -86,6 +89,17 @@ class AndroidAnimatedSvg(
                         }
                     }
                     loadUrl(SVG_BASE_URL)
+                }
+            },
+            update = { view ->
+                // Compose's layer alpha hides the pixels but leaves Chromium's view visible.
+                if (paused && view.isVisible) {
+                    view.visibility = View.INVISIBLE
+                    view.onPause()
+                }
+                if (!paused && view.isInvisible) {
+                    view.onResume()
+                    view.visibility = View.VISIBLE
                 }
             },
             onRelease = { view ->

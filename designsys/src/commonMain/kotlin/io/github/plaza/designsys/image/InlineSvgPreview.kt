@@ -19,6 +19,7 @@ interface AnimatedSvgImage : Image {
         modifier: Modifier,
         onReady: () -> Unit,
         onFailed: () -> Unit,
+        paused: Boolean = false,
     )
 }
 
