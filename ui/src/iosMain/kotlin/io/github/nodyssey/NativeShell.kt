@@ -57,10 +57,12 @@ import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.assets.PendingAttendance
+import io.github.nodyssey.ui.common.ChallengeRecovery
 import io.github.nodyssey.ui.common.ClipboardPost
 import io.github.nodyssey.ui.common.IosClipboardPostReader
 import io.github.nodyssey.ui.common.ListFabCentreAboveSafeArea
 import io.github.nodyssey.ui.common.LocalBottomBarSafeAreaOverlap
+import io.github.nodyssey.ui.common.LocalChallengeRecovery
 import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.LocalIosPadLandscape
@@ -355,6 +357,12 @@ private class NativeShell(
     private val systemTabs = ShellTabBarController(onLayout = ::onSystemTabLayout)
     val root: UIViewController = systemTabs
     private var selectedTab = TopLevelDestination.HOME
+    private val challengeRecovery = ChallengeRecovery(container.sessionRepository.state, container.clock) { url ->
+        val stack = stacks.getValue(selectedTab)
+        if (stack.lastOrNull() !is WebKey) {
+            stack.add(WebKey(url, strings.siteTitle, WebViewGoal.CHALLENGE))
+        }
+    }
 
     private val navigationControllers: Map<TopLevelDestination, UINavigationController> =
         TopLevelDestination.entries.associateWith { destination ->
@@ -479,7 +487,7 @@ private class NativeShell(
         root.overrideUserInterfaceStyle = initialSettings.nativeInterfaceStyle()
         scope.launch {
             container.sessionRepository.state.collectLatest { session ->
-                container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint)
+                container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint, session.legacyFingerprint)
                 if (session.isSignedIn) {
                     runCatchingExceptCancellation {
                         val profile = container.profileRepository.profile()
@@ -589,6 +597,7 @@ private class NativeShell(
                                 // view model lives exactly as long as its entry is on the stack — see
                                 // [flushReleases] — and not as long as UIKit keeps the controller around.
                                 LocalViewModelStoreOwner provides owner,
+                                LocalChallengeRecovery provides challengeRecovery,
                                 // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
                                 // 测评对比 from any report card's 对比 (n), onto this page's tab.

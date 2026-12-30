@@ -20,6 +20,7 @@ import io.github.nodyssey.data.local.ReadingPositionEntity
 import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toSummary
 import io.github.nodyssey.data.local.writeTransaction
+import io.github.nodyssey.data.session.SessionState
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostDetail
@@ -202,12 +203,23 @@ interface PostRepository {
     /**
      * Reconciles persisted cache provenance with the cookie jar before cached rows are exposed.
      *
-     * @return true when authenticated rows were cleared because the current process is signed out.
+     * @return true when authenticated rows were cleared because ownership could not be confirmed.
      */
     suspend fun reconcileSession(
         isSignedIn: Boolean,
         fingerprint: Int,
+        legacyFingerprint: Int? = null,
     ): Boolean
+
+    /** All open destinations observe the same generation. Expire the previous snapshot once. */
+    suspend fun prepareSession(
+        state: SessionState,
+        initial: Boolean,
+    ): Boolean {
+        val cleared = reconcileSession(state.isSignedIn, state.fingerprint, state.legacyFingerprint)
+        if (!initial && !cleared) invalidateCaches()
+        return cleared
+    }
 
     /** The cached thread, emitting null until page 1 has ever been fetched. */
     fun thread(postId: Long): Flow<ThreadSnapshot?>
@@ -528,18 +540,28 @@ class OfflineFirstPostRepository(
     override suspend fun reconcileSession(
         isSignedIn: Boolean,
         fingerprint: Int,
+        legacyFingerprint: Int?,
     ): Boolean =
         database.writeTransaction {
             val previous = database.cacheSessionDao().find()
-            val current = historyAccounts.activateSession(isSignedIn, fingerprint)
-            val mustClear =
-                previous?.authenticated == true &&
-                    (!current.authenticated || previous.fingerprint != current.fingerprint)
+            val effectiveLegacy = historyAccounts.effectiveLegacyFingerprint(legacyFingerprint)
+            val current = historyAccounts.activateSession(isSignedIn, fingerprint, legacyFingerprint)
+            val sameOwner = when (previous?.fingerprintVersion) {
+                0 ->
+                    previous.fingerprint == current.fingerprint ||
+                        (effectiveLegacy != null && previous.fingerprint == effectiveLegacy)
+
+                CacheSessionEntity.CURRENT_VERSION -> previous.fingerprint == current.fingerprint
+
+                else -> false
+            }
+            val mustClear = previous?.authenticated == true && (!current.authenticated || !sameOwner)
             if (mustClear) clearPostData()
             database.cacheSessionDao().upsert(
                 CacheSessionEntity(
                     authenticated = current.authenticated,
                     fingerprint = if (current.authenticated) current.fingerprint else 0,
+                    fingerprintVersion = CacheSessionEntity.CURRENT_VERSION,
                 ),
             )
             mustClear

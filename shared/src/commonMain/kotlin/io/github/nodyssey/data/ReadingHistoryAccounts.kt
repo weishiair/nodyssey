@@ -24,14 +24,27 @@ class ReadingHistoryAccounts(
     private val positions get() = database.readingPositionDao()
 
     suspend fun <T> withCurrent(block: suspend () -> T): T = database.writeTransaction {
-        currentSession?.invoke()?.let { activate(it.isSignedIn, it.fingerprint) }
+        currentSession?.invoke()?.let { activate(it.isSignedIn, it.fingerprint, it.legacyFingerprint) }
         block()
     }
 
-    suspend fun activateSession(isSignedIn: Boolean, fingerprint: Int) = database.writeTransaction {
+    suspend fun activateSession(
+        isSignedIn: Boolean,
+        fingerprint: Int,
+        legacyFingerprint: Int? = null,
+    ) = database.writeTransaction {
         val current = currentSession?.invoke()
-        activate(current?.isSignedIn ?: isSignedIn, current?.fingerprint ?: fingerprint)
+        activate(
+            isSignedIn = current?.isSignedIn ?: isSignedIn,
+            fingerprint = current?.fingerprint ?: fingerprint,
+            legacyFingerprint = if (current != null) current.legacyFingerprint else legacyFingerprint,
+        )
         checkNotNull(accounts.active())
+    }
+
+    internal fun effectiveLegacyFingerprint(fallback: Int?): Int? {
+        val current = currentSession?.invoke()
+        return if (current != null) current.legacyFingerprint else fallback
     }
 
     /** Cookies are removed after content; do not let an in-flight reader reactivate them meanwhile. */
@@ -79,7 +92,11 @@ class ReadingHistoryAccounts(
         }
     }
 
-    private suspend fun activate(isSignedIn: Boolean, fingerprint: Int) {
+    private suspend fun activate(
+        isSignedIn: Boolean,
+        fingerprint: Int,
+        legacyFingerprint: Int? = null,
+    ) {
         if (!isSignedIn || fingerprint != signingOutFingerprint) signingOutFingerprint = null
         if (isSignedIn && fingerprint == signingOutFingerprint) return
         val previous = accounts.active()
@@ -88,8 +105,28 @@ class ReadingHistoryAccounts(
         ) {
             return
         }
+        // Upgrading from a clearance-inclusive fingerprint keeps the active history in place
+        // instead of parking the user's marks into a temporary pending bucket.
+        if (previous != null && previous.authenticated && isSignedIn &&
+            legacyFingerprint != null && previous.fingerprint == legacyFingerprint
+        ) {
+            val upgradedOwner =
+                when {
+                    previous.ownerKey.startsWith("uid:") -> previous.ownerKey
+
+                    else ->
+                        (database.profileDao().find(fingerprint) ?: database.profileDao().find(legacyFingerprint))
+                            ?.uid
+                            ?.let { "uid:$it" }
+                            ?: "session:$fingerprint"
+                }
+            accounts.setActive(previous.copy(ownerKey = upgradedOwner, fingerprint = fingerprint))
+            return
+        }
         val owner = if (isSignedIn) {
-            database.profileDao().find(fingerprint)?.uid?.let { "uid:$it" } ?: "session:$fingerprint"
+            val profile = database.profileDao().find(fingerprint)
+                ?: legacyFingerprint?.let { database.profileDao().find(it) }
+            profile?.uid?.let { "uid:$it" } ?: "session:$fingerprint"
         } else {
             GUEST
         }

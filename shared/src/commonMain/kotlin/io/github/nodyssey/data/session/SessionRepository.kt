@@ -43,7 +43,13 @@ class SessionRepository(
      * non-browser traffic at a challenge in progress — which is one way to turn a challenge that would
      * have passed into one that never does.
      */
-    fun peek(): SessionState = read().copy(generation = _state.value.generation)
+    fun peek(): SessionState {
+        val current = _state.value
+        return read().copy(
+            generation = current.generation,
+            clearanceGeneration = current.clearanceGeneration,
+        )
+    }
 
     /**
      * Tells the site which of its two themes this app is drawing, by writing the cookie its own front
@@ -64,23 +70,29 @@ class SessionRepository(
         cookies.dropUnreplayable()
         val snapshot = read()
         val current = _state.value
-        // Anything the app can observe, not the fingerprint alone. Keying this on the fingerprint
-        // was a narrower test than the value it guards: a store that starts saying signed in without
-        // otherwise changing — which is what reading a second origin now makes possible, see
-        // [SessionCookies.snapshot] — published nothing, and every screen keyed on `generation` went
-        // on drawing a signed-out app over a signed-in jar. The returned value was stale for the
-        // same reason, which is worse: this function is also how the caller *asks*.
+        // Clearance changes refresh content independently of account ownership.
+        // Compare the published flags too, even if two cookie sets hash to the same value.
         if (snapshot.fingerprint == current.fingerprint &&
             snapshot.accountFingerprint == current.accountFingerprint &&
             snapshot.isSignedIn == current.isSignedIn &&
-            snapshot.hasClearance == current.hasClearance
+            snapshot.hasClearance == current.hasClearance &&
+            snapshot.clearanceFingerprints == current.clearanceFingerprints &&
+            snapshot.legacyFingerprint == current.legacyFingerprint
         ) {
             return current
         }
         // Persist immediately: the cookie that just arrived is the entire point of the WebView,
         // and it usually came from an XHR, so no page load will flush it for us.
         cookies.flush()
-        _state.value = snapshot.copy(generation = current.generation + 1)
+        val nextGeneration = current.generation + 1
+        _state.value = snapshot.copy(
+            generation = nextGeneration,
+            clearanceGeneration = if (snapshot.hasNewClearanceSince(current)) {
+                nextGeneration
+            } else {
+                current.clearanceGeneration
+            },
+        )
         return _state.value
     }
 
@@ -124,6 +136,8 @@ class SessionRepository(
             hasClearance = snapshot.hasClearance,
             fingerprint = snapshot.fingerprint,
             accountFingerprint = snapshot.accountFingerprint,
+            clearanceFingerprints = snapshot.clearanceFingerprints,
+            legacyFingerprint = snapshot.legacyFingerprint,
         )
     }
 
@@ -152,4 +166,11 @@ data class SessionState(
      * site preferences. Stable when the same account only renews `cf_clearance`.
      */
     val accountFingerprint: Int = fingerprint,
-)
+    internal val clearanceFingerprints: Set<Int> = emptySet(),
+    /** Last published clearance issuance, so a returning screen can distinguish Back from success. */
+    val clearanceGeneration: Int = 0,
+    internal val legacyFingerprint: Int? = null,
+) {
+    fun hasNewClearanceSince(previous: SessionState): Boolean =
+        hasClearance && clearanceFingerprints.any { it !in previous.clearanceFingerprints }
+}

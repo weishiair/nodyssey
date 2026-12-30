@@ -144,6 +144,7 @@ import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
 import io.github.nodyssey.ui.common.refreshError
+import io.github.nodyssey.ui.common.rememberChallengeAction
 import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
@@ -633,6 +634,16 @@ fun PostListScreen(
             ?.takeIf { posts.itemCount > 0 }
             ?.error
             ?.toSiteError()
+            ?: (posts.loadState.append as? LoadState.Error)
+                ?.takeIf { posts.itemCount > 0 }
+                ?.error
+                ?.toSiteError() as? SiteError.Cloudflare
+    val staleChallengeAction =
+        if (staleRefreshError is SiteError.Cloudflare) {
+            rememberChallengeAction(staleRefreshError, onRecoverInBrowser, retry = null)
+        } else {
+            null
+        }
     // The site's check over a cached feed says just that, and offers the page rather than 重试 —
     // which earns the same refusal for as long as the check stands.
     val staleBanner = stringResource(Res.string.security_check_stale_banner)
@@ -644,7 +655,7 @@ fun PostListScreen(
         staleRefreshError?.let { error ->
             siteErrorRecovery(
                 error = error,
-                onVerify = onRecoverInBrowser,
+                onVerify = staleChallengeAction?.let { verify -> { _: String -> verify() } } ?: onRecoverInBrowser,
                 onSignIn = onSignInClick,
                 onRetry = {
                     onManualRefresh()
@@ -947,6 +958,7 @@ fun PostListScreen(
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
                 val boardPosts = postsFor(board.slug)
                 BoardFeed(
+                    selected = board.slug == state.categorySlug,
                     board = board,
                     sort = state.sort,
                     posts = boardPosts,
@@ -1060,6 +1072,7 @@ fun PostListScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BoardFeed(
+    selected: Boolean,
     board: Board,
     sort: FeedSort,
     posts: LazyPagingItems<FeedPost>,
@@ -1103,6 +1116,8 @@ private fun BoardFeed(
             val error = refreshError.toSiteError()
             val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
+                reloadsOnSessionChange = true,
+                autoVerify = selected,
                 error = error,
                 onRetry = {
                     onManualRefresh()

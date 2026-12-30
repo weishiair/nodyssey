@@ -180,6 +180,8 @@ fun SiteErrorState(
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     boardTitle: String? = null,
+    reloadsOnSessionChange: Boolean = false,
+    autoVerify: Boolean = true,
     onBrowseElsewhere: (() -> Unit)? = null,
     onSignIn: (() -> Unit)? = null,
     /**
@@ -198,7 +200,12 @@ fun SiteErrorState(
     val isPost = readablePageUrl?.let(NodeSeekSite::parseInternalRoute) is NodeSeekSite.InternalRoute.Post
 
     when (error) {
-        is SiteError.Cloudflare ->
+        is SiteError.Cloudflare -> {
+            val verify = if (autoVerify) {
+                rememberChallengeAction(error, onVerify, onRetry.takeUnless { reloadsOnSessionChange })
+            } else {
+                { onVerify(error.url) }
+            }
             StatusView(
                 icon = Icons.Default.CheckCircle,
                 shape = StatusShapes.Challenge,
@@ -208,10 +215,11 @@ fun SiteErrorState(
                 description = stringResource(Res.string.status_challenge_body, siteName),
                 footnote = stringResource(Res.string.status_challenge_footnote),
                 primaryAction =
-                StatusAction(stringResource(Res.string.action_verify)) { onVerify(error.url) },
+                StatusAction(stringResource(Res.string.action_verify), onClick = verify),
                 secondaryAction = retry,
                 modifier = modifier,
             )
+        }
 
         SiteError.LoginRequired ->
             StatusView(

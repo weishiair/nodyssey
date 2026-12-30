@@ -374,6 +374,7 @@ fun ProfileScreen(
                         LoadingState(modifier = Modifier.weight(1f))
                     } else {
                         SiteErrorState(
+                            reloadsOnSessionChange = true,
                             error = checkNotNull(state.error),
                             onRetry = onRetry,
                             onOpenBrowser = onOpenWebsite,
