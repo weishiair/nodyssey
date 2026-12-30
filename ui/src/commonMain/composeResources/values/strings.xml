@@ -951,6 +951,10 @@
     <!-- 设置主页「新消息通知」的第二行；%1$s 是 notify_frequency_15/30/60 之一 -->
     <string name="settings_notify_summary_every">每 %1$s检查</string>
     <string name="settings_notify_summary_quiet">免打扰 23:00–07:00</string>
+    <string name="settings_notify_summary_system">由系统安排检查</string>
+    <string name="notify_forum_refresh_hint">登录后，iOS 最早会在 15 分钟后检查新回复、@我和私信。实际时间由系统决定。</string>
+    <string name="notify_new_interactions">%1$d 条新互动</string>
+    <string name="notify_new_messages">%1$d 条新私信</string>
     <string name="notify_master_hint">后台定期检查未读并发系统通知；站点无推送服务，无法做到即时</string>
     <string name="notify_frequency">检查频率</string>
     <!-- 通知提醒页上半的分组标题：检查频率、仅 Wi-Fi、免打扰三行 -->
@@ -2521,7 +2525,7 @@
     <string name="post_unpin_action">取消置顶</string>
     <string name="post_unpin_body">这条评论将恢复按楼层排序。</string>
     <string name="post_unpin_success">已取消置顶</string>
-    <!-- 平台能力提示；iOS 的后台消息轮询与应用内安装器尚未接入 -->
+    <!-- 平台能力提示 -->
     <string name="notify_background_unavailable_title">后台消息提醒暂未接入</string>
     <string name="notify_rules_local_only">规则只保存在本机。此版本不会在后台发送关键词或跟帖提醒。</string>
     <string name="notify_background_unavailable_body">此版本暂不支持互动、私信、邮箱、关键词和追踪帖的后台提醒。站内消息仍可在应用内查看。</string>

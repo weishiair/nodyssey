@@ -1,9 +1,60 @@
 package io.github.nodyssey.notifications
 
 import io.github.nodyssey.data.NotificationCounts
+import io.github.nodyssey.data.NotificationRepository
 import io.github.nodyssey.data.NotificationTab
+import io.github.nodyssey.data.settings.SettingsRepository
+import io.github.nodyssey.data.settings.UserSettings
+import io.github.plaza.core.AppClock
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
-// The decisions the poll worker makes stay free of Android types so they run as plain JVM tests.
+val UserSettings.hasForumAlerts: Boolean
+    get() = notificationsEnabled && (notifyInteractions || notifyMessages)
+
+fun UserSettings.isInQuietHours(clock: AppClock): Boolean {
+    if (!notificationQuietHours) return false
+    val local = Instant.fromEpochMilliseconds(clock.nowMillis()).toLocalDateTime(TimeZone.currentSystemDefault())
+    return isInQuietHours(local.hour * 60 + local.minute)
+}
+
+/** Record even muted arrivals so they are not announced when quiet hours end or a channel is enabled. */
+suspend fun NotificationRepository.pollSiteNotifications(
+    settingsRepository: SettingsRepository,
+    settings: UserSettings,
+    quiet: Boolean,
+): Map<NotificationTab, Int> {
+    val fetched = refreshCounts()
+    val previous = settingsRepository.notificationSeenCounts()
+    val current = fetched.copy(overlap = resolveOverlap(previous, fetched))
+    settingsRepository.setNotificationSeenCounts(current)
+    if (quiet) return emptyMap()
+
+    return buildMap {
+        val interactions = newlyUnreadCount(previous, current, NotificationTab.INTERACTIONS)
+        val messages = newlyUnreadCount(previous, current, NotificationTab.MESSAGES)
+        if (settings.notifyInteractions && interactions > 0) put(NotificationTab.INTERACTIONS, interactions)
+        if (settings.notifyMessages && messages > 0) put(NotificationTab.MESSAGES, messages)
+    }
+}
+
+private suspend fun NotificationRepository.resolveOverlap(
+    previous: NotificationCounts,
+    fetched: NotificationCounts,
+): Int {
+    if (!needsMergedLoad(previous, fetched)) return carriedOverlap(previous, fetched)
+    return try {
+        interactions()
+        counts.value.overlap
+    } catch (error: SiteException) {
+        // Retry network failures without advancing the baseline. A challenge must not trigger retries.
+        if (error.error is SiteError.Network) throw error
+        carriedOverlap(previous, fetched)
+    }
+}
 
 /** Fixed 23:00–07:00 window — board f4 shows the range as copy, not as an editable control. */
 const val QUIET_START_MINUTE = 23 * 60

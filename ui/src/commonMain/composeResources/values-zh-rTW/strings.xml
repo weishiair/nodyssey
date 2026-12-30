@@ -782,6 +782,10 @@
     <string name="notify_master_title">新訊息通知</string>
     <string name="settings_notify_summary_every">每 %1$s檢查</string>
     <string name="settings_notify_summary_quiet">勿擾 23:00–07:00</string>
+    <string name="settings_notify_summary_system">由系統安排檢查</string>
+    <string name="notify_forum_refresh_hint">登入後，iOS 最早會在 15 分鐘後檢查新回覆、@我和私訊。實際時間由系統決定。</string>
+    <string name="notify_new_interactions">%1$d 則新互動</string>
+    <string name="notify_new_messages">%1$d 則新私訊</string>
     <string name="notify_master_hint">背景定期檢查未讀並發系統通知；站台無推播服務，無法做到即時</string>
     <string name="notify_frequency">檢查頻率</string>
     <string name="notify_check_section">檢查</string>

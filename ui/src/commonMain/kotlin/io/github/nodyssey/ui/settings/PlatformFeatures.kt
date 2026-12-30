@@ -2,8 +2,10 @@ package io.github.nodyssey.ui.settings
 
 import androidx.compose.runtime.Composable
 
-/** Whether this shell schedules the forum, mail, keyword and tracked-thread poller. */
-internal expect val platformHasBackgroundNotificationPolling: Boolean
+/** Full polling also checks mail, keyword rules and tracked threads at a user-selected interval. */
+enum class NotificationPolling { NONE, FORUM_ONLY, FULL }
+
+internal expect val platformNotificationPolling: NotificationPolling
 
 /** Whether this shell can compare the installed version with published packages. */
 internal expect val platformHasUpdateChecks: Boolean

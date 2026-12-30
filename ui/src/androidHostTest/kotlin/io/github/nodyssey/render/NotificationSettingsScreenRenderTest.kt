@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.ui.settings.NotificationPolling
 import io.github.nodyssey.ui.settings.NotificationSettingsScreen
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Before
@@ -30,7 +31,7 @@ class NotificationSettingsScreenRenderTest {
     fun onlyWhenRendering() = assumeRendering()
 
     @Composable
-    private fun Screen(darkTheme: Boolean, backgroundPollingSupported: Boolean = true) {
+    private fun Screen(darkTheme: Boolean, notificationPolling: NotificationPolling = NotificationPolling.FULL) {
         PlazaTheme(darkTheme = darkTheme) {
             NotificationSettingsScreen(
                 settings = UserSettings(notificationsEnabled = true, notificationQuietHours = true),
@@ -43,7 +44,7 @@ class NotificationSettingsScreenRenderTest {
                 onNotifyMessagesChange = {},
                 onOpenTelegram = {},
                 onOpenLottery = {},
-                backgroundPollingSupported = backgroundPollingSupported,
+                notificationPolling = notificationPolling,
             )
         }
     }
@@ -65,14 +66,14 @@ class NotificationSettingsScreenRenderTest {
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun `available iOS reminders in light`() {
-        composeRule.setContent { Screen(darkTheme = false, backgroundPollingSupported = false) }
+        composeRule.setContent { Screen(darkTheme = false, notificationPolling = NotificationPolling.FORUM_ONLY) }
         composeRule.onRoot().captureRender("ios-notification-settings-light")
     }
 
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun `available iOS reminders in dark`() {
-        composeRule.setContent { Screen(darkTheme = true, backgroundPollingSupported = false) }
+        composeRule.setContent { Screen(darkTheme = true, notificationPolling = NotificationPolling.FORUM_ONLY) }
         composeRule.onRoot().captureRender("ios-notification-settings-dark")
     }
 

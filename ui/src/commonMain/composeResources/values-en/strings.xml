@@ -789,6 +789,10 @@
     <string name="notify_master_title">Tell me about new messages</string>
     <string name="settings_notify_summary_every">Checks every %1$s</string>
     <string name="settings_notify_summary_quiet">Quiet 23:00–07:00</string>
+    <string name="settings_notify_summary_system">Scheduled by iOS</string>
+    <string name="notify_forum_refresh_hint">When you’re signed in, iOS can check for replies, mentions and direct messages after at least 15 minutes. The system decides when to run each check.</string>
+    <string name="notify_new_interactions">New interactions · %1$d</string>
+    <string name="notify_new_messages">New direct messages · %1$d</string>
     <string name="notify_master_hint">Checks for unread in the background and posts a system notification; the site has no push service, so it cannot be instant</string>
     <string name="notify_frequency">How often to check</string>
     <string name="notify_check_section">Checking</string>
