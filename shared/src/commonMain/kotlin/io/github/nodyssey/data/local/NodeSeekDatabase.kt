@@ -44,7 +44,7 @@ import androidx.sqlite.execSQL
         StickerRepoEntity::class,
         StickerFolderEntity::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = true,
 )
 @TypeConverters(RichContentConverters::class)
@@ -554,6 +554,19 @@ val MIGRATION_21_22 =
     }
 
 /**
+ * Records which cookie fingerprint scheme wrote [CacheSessionEntity] so upgrading from a
+ * `cf_clearance`-inclusive fingerprint does not wipe the signed-in user's cache on first launch.
+ */
+val MIGRATION_22_23 =
+    object : Migration(22, 23) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL(
+                "ALTER TABLE `cache_session` ADD COLUMN `fingerprintVersion` INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
+/**
  * Every migration this schema has, in order — the list `createNodeSeekDatabase` opens the file with.
  *
  * Named here, beside the migrations themselves, rather than at the builder: which upgrades are known
@@ -585,4 +598,5 @@ val NODESEEK_MIGRATIONS = arrayOf(
     MIGRATION_19_20,
     MIGRATION_20_21,
     MIGRATION_21_22,
+    MIGRATION_22_23,
 )

@@ -3,8 +3,12 @@ package io.github.nodyssey.data
 import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.PreferencesSerializer
+import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.Site
+import io.github.nodyssey.data.session.FakeSessionCookieStore
+import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.data.settings.SettingsRepository
+import io.github.plaza.core.net.SessionCookies
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -102,6 +106,27 @@ class MessageDraftStoreTest {
         store.save(first, MessageDraft(text = "must not resurrect"))
         assertFalse(store.open(44, 42, accountUid = 100).initial.hasContent)
         assertEquals("second conversation", store.open(44, 43, accountUid = 100).initial.text)
+    }
+
+    @Test
+    fun `reconcileSession carries over unidentified drafts from a legacy clearance-inclusive fingerprint`() = runTest {
+        val store = settings(backgroundScope).messageDrafts
+        val cookies = FakeSessionCookieStore()
+        cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-a")
+        cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=legacy-pass")
+        val state = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)).sync()
+        val legacyFp = requireNotNull(state.legacyFingerprint)
+        assertTrue(legacyFp != state.fingerprint)
+
+        // Draft saved before upgrade without a resolved accountUid, plus another account's draft.
+        store.save(store.open(legacyFp, 42), MessageDraft(text = "unidentified draft", savedAtMillis = 100))
+        store.save(store.open(legacyFp + 99, 42), MessageDraft(text = "other account draft", savedAtMillis = 200))
+
+        store.reconcileSession(state)
+
+        assertEquals("unidentified draft", store.open(state.fingerprint, 42).initial.text)
+        assertTrue(store.drafts(legacyFp).first().isEmpty())
+        assertEquals("other account draft", store.open(legacyFp + 99, 42).initial.text)
     }
 
     private fun settings(scope: CoroutineScope) = SettingsRepository(

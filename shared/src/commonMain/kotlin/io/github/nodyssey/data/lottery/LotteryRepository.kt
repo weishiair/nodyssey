@@ -52,6 +52,7 @@ data class LotteryEntry(
     val failure: LotteryFailure? = null,
     val verificationUrl: String? = null,
     val blockedFingerprint: Int? = null,
+    val blockedClearanceFingerprints: Set<Int>? = null,
     val resultNotified: Boolean = false,
     val failureSource: LotteryFailureSource? = null,
     val failureHttpStatus: Int? = null,
@@ -59,6 +60,20 @@ data class LotteryEntry(
 ) {
     val key: String get() = draw.key
     val postUrl: String get() = origin + "/post-${draw.postId}-1"
+
+    /**
+     * Whether this subscription is still paused by a Cloudflare wall for the given session and
+     * clearance set. Full or partial expiration across hosts (`{A, B} -> {A}` or `{}`) does not
+     * lift the pause; only a different account or a newly issued clearance does.
+     */
+    fun isVerificationBlocked(
+        sessionFingerprint: Int,
+        clearanceFingerprints: Set<Int>,
+    ): Boolean =
+        outcome == null &&
+            blockedFingerprint != null &&
+            blockedFingerprint == sessionFingerprint &&
+            clearanceFingerprints.none { it !in blockedClearanceFingerprints.orEmpty() }
 }
 
 /** The local owner of a subscription is captured on creation, never inferred at draw time. */
@@ -148,6 +163,7 @@ class NetworkLotteryRepository(
     private val platform: LotteryPlatform,
     private val currentProfile: suspend () -> UserProfile,
     private val sessionFingerprint: () -> Int,
+    private val clearanceFingerprints: () -> Set<Int> = { emptySet() },
     private val clock: AppClock,
     private val site: Site,
     private val dispatchers: AppDispatchers,
@@ -178,7 +194,9 @@ class NetworkLotteryRepository(
     override suspend fun refreshDue(key: String?, force: Boolean) = mutex.withLock {
         val now = clock.nowMillis()
         val rows = store.all()
-        val blocked = rows.any { it.outcome == null && it.blockedFingerprint == sessionFingerprint() }
+        val currentFingerprint = sessionFingerprint()
+        val currentClearances = clearanceFingerprints()
+        val blocked = rows.any { it.isVerificationBlocked(currentFingerprint, currentClearances) }
         val beacons = mutableMapOf<Long, String>()
         for (entry in rows) {
             if (key != null && entry.key != key) continue
@@ -189,6 +207,7 @@ class NetworkLotteryRepository(
             if (now <= entry.draw.drawAtMillis) continue
             if (!force && (blocked || now < entry.nextCheckMillis)) continue
             val requestFingerprint = sessionFingerprint()
+            val requestClearances = clearanceFingerprints()
             var failureSource = LotteryFailureSource.FORUM
             try {
                 val draw = entry.draw
@@ -224,6 +243,7 @@ class NetworkLotteryRepository(
                         failure = null,
                         verificationUrl = null,
                         blockedFingerprint = null,
+                        blockedClearanceFingerprints = null,
                         failureSource = null,
                         failureHttpStatus = null,
                     )
@@ -245,6 +265,7 @@ class NetworkLotteryRepository(
                         verificationUrl = ((failure as? SiteException)?.error as? SiteError.Cloudflare)?.url,
                         nextCheckMillis = now + RETRY_MILLIS,
                         blockedFingerprint = if (reason == LotteryFailure.VERIFICATION) requestFingerprint else null,
+                        blockedClearanceFingerprints = if (reason == LotteryFailure.VERIFICATION) requestClearances else null,
                         failureSource = failureSource,
                         failureHttpStatus = ((failure as? SiteException)?.error as? SiteError.Http)?.statusCode,
                     )

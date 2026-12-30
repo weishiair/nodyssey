@@ -159,6 +159,7 @@ import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.bottomBarClearance
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.postCardTitleStyle
+import io.github.nodyssey.ui.common.rememberChallengeAction
 import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
@@ -1128,6 +1129,15 @@ fun PostDetailScreen(
                     )
                 }
                 val error = state.error
+                if (state.hasContent && error is SiteError.Cloudflare) {
+                    val verify = rememberChallengeAction(error, onVerify, retry = null)
+                    SiteErrorSnackbar(
+                        error = error,
+                        snackbarHostState = snackbarHostState,
+                        onShown = {},
+                        onVerify = { verify() },
+                    )
+                }
                 val pressHaptics = rememberPlatformHaptics()
                 // A thread already on screen stays there through the site's check: one short strip
                 // says the page is the cached copy, and offers the web view for the latest.
@@ -1162,6 +1172,7 @@ fun PostDetailScreen(
                     !state.hasContent && error != null ->
                         Box(Modifier.padding(top = topInset, bottom = bottomInset)) {
                             SiteErrorState(
+                                reloadsOnSessionChange = true,
                                 error = error,
                                 onRetry = onRetry,
                                 // A locked thread is fixed by signing in, not by loading it again in a

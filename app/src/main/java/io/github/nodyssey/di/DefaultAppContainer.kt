@@ -716,6 +716,7 @@ class DefaultAppContainer(
                 profileRepository.profile()
             },
             sessionFingerprint = { sessionRepository.peek().fingerprint },
+            clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
             clock = clock,
             site = site,
         )

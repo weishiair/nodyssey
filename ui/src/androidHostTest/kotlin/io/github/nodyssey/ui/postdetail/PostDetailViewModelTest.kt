@@ -157,6 +157,25 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `a blocked deep link resumes its own page only after clearance`() = runTest(dispatcher) {
+        remote.detailError = SiteException(SiteError.Cloudflare("https://www.nodeseek.com/post-42-4"))
+        val vm = viewModel(initialPage = 4)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.error is SiteError.Cloudflare)
+        val before = remote.detailRequests.size
+
+        session.value = SessionState(generation = 1)
+        advanceUntilIdle()
+        assertEquals(before, remote.detailRequests.size)
+
+        remote.detailError = null
+        session.value = SessionState(generation = 2, hasClearance = true, clearanceGeneration = 2)
+        advanceUntilIdle()
+        assertEquals(listOf(42L to 4), remote.detailRequests.drop(before))
+        assertNull(vm.uiState.value.error)
+    }
+
+    @Test
     fun `cached HTML keeps the featured floor before ordinary replies without fetching again`() = runTest(dispatcher) {
         val html = javaClass.classLoader!!.getResourceAsStream("fixtures/post-703863-1.html")!!.bufferedReader().use { it.readText() }
         val detail = PostDetailParser.parse(html, postId = 42, page = 1)

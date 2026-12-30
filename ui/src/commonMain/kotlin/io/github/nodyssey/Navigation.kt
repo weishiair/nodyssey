@@ -82,9 +82,11 @@ import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.assets.CommentRewardsViewModel
 import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.assets.PendingAttendance
+import io.github.nodyssey.ui.common.ChallengeRecovery
 import io.github.nodyssey.ui.common.FloatingBottomBarVisibility
 import io.github.nodyssey.ui.common.LocalBottomBarPosition
 import io.github.nodyssey.ui.common.LocalBottomBarStyle
+import io.github.nodyssey.ui.common.LocalChallengeRecovery
 import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
 import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
@@ -499,6 +501,13 @@ fun MainNavigation(
     val readClipboard = rememberNewClipboardText()
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val currentBackStack by rememberUpdatedState(backStack)
+    val challengeRecovery = remember(container, siteTitle) {
+        ChallengeRecovery(container.sessionRepository.state, container.clock) { url ->
+            if (currentBackStack.lastOrNull() !is WebKey) {
+                currentBackStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
+            }
+        }
+    }
     val clipboardPrompt = stringResource(Res.string.clipboard_post_prompt)
     val clipboardOpen = stringResource(Res.string.clipboard_post_open)
     LaunchedEffect(windowFocused) {
@@ -750,6 +759,7 @@ fun MainNavigation(
                     val openReportCompare = remember(backStack) { { backStack.add(ReportCompareKey) } }
                     val stickerNavigation = remember(backStack) { backStack.stickerNavigation() }
                     CompositionLocalProvider(
+                        LocalChallengeRecovery provides challengeRecovery,
                         LocalFeedBackdrop provides feedBackdrop,
                         // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                         LocalOpenNetworkCheck provides { openNetworkCheck() },

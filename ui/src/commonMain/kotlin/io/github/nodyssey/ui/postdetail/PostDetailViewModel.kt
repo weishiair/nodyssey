@@ -182,6 +182,9 @@ class PostDetailViewModel(
     }
 
     private var loadJob: Job? = null
+
+    // A deep link, jump or append can be blocked on a different page from the first cached one.
+    private var challengedRead: (() -> Unit)? = null
     private var pinRefreshRequired = false
     private var replyCountJob: Job? = null
     private var authorProfileJob: Job? = null
@@ -242,10 +245,7 @@ class PostDetailViewModel(
         viewModelScope.launch {
             // Respect a saved opt-out before the first cached thread could trigger a lookup.
             accountSettingsReady.await()
-            repository.reconcileSession(
-                isSignedIn = session.value.isSignedIn,
-                fingerprint = session.value.fingerprint,
-            )
+            repository.prepareSession(session.value, initial = true)
             // Asked here, and before the collection below, because that collection marks the thread
             // read and moves the very baseline this compares against. Read afterwards it would
             // answer "no new replies" for the thread whose badge the reader had just tapped.
@@ -359,6 +359,7 @@ class PostDetailViewModel(
             }
             .launchIn(viewModelScope)
 
+        var previousSession = session.value
         // Coming back from the WebView signed in, or with a challenge cleared, is the one case where a
         // thread that was "fresh" a second ago is worth re-fetching: a locked thread has content now.
         // `drop(1)` skips the cookies we started with — a cold start is not a session change.
@@ -366,13 +367,16 @@ class PostDetailViewModel(
             .distinctUntilChangedBy { it.generation }
             .drop(1)
             .onEach { sessionState ->
-                val cleared =
-                    repository.reconcileSession(
-                        isSignedIn = sessionState.isSignedIn,
-                        fingerprint = sessionState.fingerprint,
-                    )
-                if (sessionState.isSignedIn && !cleared) repository.invalidateCaches()
-                refresh()
+                repository.prepareSession(sessionState, initial = false)
+                val resume = challengedRead
+                if (resume == null) {
+                    refresh()
+                } else if (sessionState.hasClearance && sessionState.clearanceGeneration > previousSession.generation) {
+                    resume()
+                } else if (sessionState.isSignedIn != previousSession.isSignedIn) {
+                    refresh()
+                }
+                previousSession = sessionState
                 loadAuthorProfileIfNeeded(sourceState.value.body?.authorUid)
             }.launchIn(viewModelScope)
 
@@ -1495,6 +1499,7 @@ class PostDetailViewModel(
         treeBranches: Set<Pair<Int, Int>> = emptySet(),
     ) {
         loadJob?.cancel()
+        challengedRead = null
         val prepending = !replacesWindow && !tail && page < sourceState.value.firstLoadedPage
         // A tail refresh announces itself through its own indicator, the way a pull-to-refresh does,
         // so neither the top progress bar nor the append spinner should claim the same load.
@@ -1540,6 +1545,10 @@ class PostDetailViewModel(
                     }
                     if (remainingNestedPages.isNotEmpty()) refreshNestedPages(remainingNestedPages)
                 }.onFailure { throwable ->
+                    val error = throwable.toSiteError()
+                    if (error is SiteError.Cloudflare) {
+                        challengedRead = { load(page, replacesWindow, scrollTo, tail, nestedPages, treeBranches) }
+                    }
                     updateState {
                         it.copy(
                             isLoading = false,
@@ -1547,7 +1556,7 @@ class PostDetailViewModel(
                             isPrepending = false,
                             isRefreshing = false,
                             isRefreshingTail = false,
-                            error = throwable.toSiteError(),
+                            error = error,
                         )
                     }
                 }

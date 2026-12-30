@@ -562,6 +562,7 @@ private fun BoxScope.NotificationGroup(
         error != null && isEmpty -> {
             val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
+                reloadsOnSessionChange = true,
                 error = error,
                 onRetry = onRetry,
                 onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },

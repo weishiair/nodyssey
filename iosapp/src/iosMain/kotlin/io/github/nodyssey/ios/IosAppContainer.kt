@@ -369,12 +369,18 @@ class IosAppContainer(
             store = LotteryStore(createPreferenceDataStore("lottery"), site),
             source = jsonClient,
             beaconTransport = NSUrlSessionTransport { imageHostSession.current },
-            platform = IosLotteryPlatform(site, lotteryScheduler),
+            platform = IosLotteryPlatform(
+                site = site,
+                scheduler = lotteryScheduler,
+                sessionFingerprint = { sessionRepository.peek().fingerprint },
+                clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
+            ),
             currentProfile = {
                 if (!sessionRepository.peek().isSignedIn) throw SiteException(SiteError.LoginRequired)
                 profileRepository.profile()
             },
             sessionFingerprint = { sessionRepository.peek().fingerprint },
+            clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
             clock = clock,
             site = site,
         )

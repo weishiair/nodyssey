@@ -38,6 +38,7 @@ internal fun nativeSheetLocals(): Array<ProvidedValue<*>> = arrayOf(
     LocalAppName provides LocalAppName.current,
     LocalBottomBarPosition provides LocalBottomBarPosition.current,
     LocalBottomBarStyle provides LocalBottomBarStyle.current,
+    LocalChallengeRecovery provides LocalChallengeRecovery.current,
     LocalCommentRewards provides LocalCommentRewards.current,
     LocalDisplayDensity provides LocalDisplayDensity.current,
     LocalHideUserSignatures provides LocalHideUserSignatures.current,
