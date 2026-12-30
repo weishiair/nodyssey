@@ -6,6 +6,13 @@
 App 的总体真实状态以 [`implementation-status.md`](implementation-status.md) 为准；
 本文记录已完成核对的画板与代码入口，防止实现脱离设计稿。
 
+## 每日评论奖励
+
+- 「设置 → 帖子 → 显示每日鸡腿进度」默认开启。Android 和 iOS 共用 `SettingsItem.Toggle`，通过 `SettingsRepository` 在本机保存选择。关闭时隐藏胶囊、释放底部留白并取消进度请求和计时器。
+- `CommentRewardsPill` 在首页避让右侧翻页和发帖控件，在帖子详情位于阅读工具栏上方。打开楼中楼后，胶囊改在抽屉内的快捷回复栏上方显示。双栏阅读时由详情侧显示。
+- 「领满后继续显示」仅在开启每日鸡腿进度时可见，默认关闭。打开后，领满提示仍在 3 秒后收起，保留小胶囊。关闭总开关不会清除这个选择。
+- `CommentRewardsViewModel` 按当前账号共享数值和 3 秒提示计时。普通回复和引用回复沿用发布成功回调。详情卡显示剩余额度。Android 与 iOS 分别使用现有的主题和原生按钮适配。
+
 ## iOS 能力入口（2026-11-16）
 
 - `NotificationSettingsScreen`：iOS 显示后台消息提醒的当前限制、抽奖助手入口与 Telegram 绑定入口；

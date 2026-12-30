@@ -100,6 +100,9 @@ interface AssetsRepository {
 
     suspend fun growth(): GrowthSnapshot
 
+    /** Only the daily progress request, without the profile or attendance ledger. */
+    suspend fun commentQuota(): DailyQuota
+
     /**
      * Checks the account's own ledger without performing the sign-in write.
      *
@@ -153,15 +156,15 @@ class NetworkAssetsRepository(
                 used = progress?.postCount?.let { it * CHICKEN_PER_POST },
                 total = progress?.postCap?.let { it * CHICKEN_PER_POST } ?: POST_QUOTA_TOTAL,
             ),
-            commentQuota =
-            DailyQuota(
-                used = progress?.commentCount,
-                total = progress?.commentCap ?: COMMENT_QUOTA_TOTAL,
-            ),
+            commentQuota = progress.toCommentQuota(),
             attendanceQuota = attendanceAsync.await() ?: DailyQuota(null, null),
             feedingQuota = DailyQuota(used = progress?.freeLikeUsed, total = progress?.freeLikeCap),
         )
     }
+
+    override suspend fun commentQuota(): DailyQuota = progressToday().toCommentQuota()
+
+    private fun ProgressToday?.toCommentQuota() = DailyQuota(this?.commentCount, this?.commentCap ?: COMMENT_QUOTA_TOTAL)
 
     /** The three allowances the site publishes as one payload; see [NodeSeekSite.PROGRESS_TODAY_API_PATH]. */
     private suspend fun progressToday(): ProgressToday {
@@ -386,4 +389,4 @@ private fun CreditEntry.dateInNodeSeekZone(): LocalDate? =
 private fun Long.toDate(): LocalDate =
     Instant.fromEpochMilliseconds(this).toLocalDateTime(NODESEEK_ZONE).date
 
-private val NODESEEK_ZONE: TimeZone = TimeZone.of("Asia/Shanghai")
+val NODESEEK_ZONE: TimeZone = TimeZone.of("Asia/Shanghai")

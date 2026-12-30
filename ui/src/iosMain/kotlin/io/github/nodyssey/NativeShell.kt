@@ -56,6 +56,8 @@ import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.assets.PendingAttendance
 import io.github.nodyssey.ui.common.ChallengeRecovery
 import io.github.nodyssey.ui.common.ClipboardPost
@@ -326,6 +328,8 @@ private class NativeShell(
      * screen, and 首页's list positions.
      */
     private val shellStore = ViewModelStore()
+    private val commentRewards =
+        ViewModelProvider.create(shellStore, CommentRewardsViewModel.factory(container))[CommentRewardsViewModel::class]
     private val notificationsViewModel: NotificationsViewModel =
         ViewModelProvider.create(shellStore, NotificationsViewModel.factory(container))[NotificationsViewModel::class]
     private val updateReminderViewModel: UpdateReminderViewModel =
@@ -599,6 +603,7 @@ private class NativeShell(
                                 // [flushReleases] — and not as long as UIKit keeps the controller around.
                                 LocalViewModelStoreOwner provides owner,
                                 LocalChallengeRecovery provides challengeRecovery,
+                                LocalCommentRewards provides commentRewards,
                                 // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
                                 // 测评对比 from any report card's 对比 (n), onto this page's tab.
@@ -1385,6 +1390,7 @@ private class NativeShell(
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
             notificationsViewModel.refreshIfStale()
+            commentRewards.foreground()
             checkClipboardPost()
         }
     }

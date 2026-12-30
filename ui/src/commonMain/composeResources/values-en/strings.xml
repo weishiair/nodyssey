@@ -1039,6 +1039,10 @@
     <string name="assets_daily_title">Today’s allowance</string>
     <string name="assets_quota_post">Drumsticks from posting today</string>
     <string name="assets_quota_comment">Drumsticks from commenting today</string>
+    <string name="comment_rewards_title">Today’s comment rewards</string>
+    <string name="comment_rewards_remaining">Drumsticks left to earn: %1$d</string>
+    <string name="comment_rewards_complete">Daily comment reward limit reached</string>
+    <string name="comment_rewards_pending">Pending</string>
     <string name="assets_quota_attendance">Drumsticks from checking in today</string>
     <string name="assets_quota_feeding">Free drumsticks to give away today</string>
     <string name="assets_quota_hint">Today’s figures did not come through this time; only the ceilings are reliable.</string>
@@ -2057,6 +2061,10 @@
     <string name="settings_post_reply_style_original">Original</string>
     <string name="settings_reply_actions_spread">Spread reply actions</string>
     <string name="settings_reply_actions_spread_hint">When off, actions align right to reduce accidental taps while scrolling</string>
+    <string name="settings_show_comment_rewards">Show daily comment rewards</string>
+    <string name="settings_show_comment_rewards_hint">Show progress on Home, in threads and in nested replies.</string>
+    <string name="settings_keep_comment_rewards_after_limit">Keep showing progress at the limit</string>
+    <string name="settings_keep_comment_rewards_after_limit_hint">Keep the progress pill visible after earning all daily comment rewards.</string>
     <string name="settings_hide_user_signatures">Hide user signatures</string>
     <string name="settings_hide_user_signatures_hint">Hide signatures below posts and replies</string>
     <string name="settings_show_author_account_info">Show account age</string>

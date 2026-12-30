@@ -1032,6 +1032,10 @@
     <string name="assets_daily_title">今日額度</string>
     <string name="assets_quota_post">今日發文可得雞腿</string>
     <string name="assets_quota_comment">今日評論可得雞腿</string>
+    <string name="comment_rewards_title">今日評論獎勵</string>
+    <string name="comment_rewards_remaining">還可獲得 %1$d 個雞腿</string>
+    <string name="comment_rewards_complete">今日評論獎勵已領滿</string>
+    <string name="comment_rewards_pending">待更新</string>
     <string name="assets_quota_attendance">今日簽到獲得雞腿</string>
     <string name="assets_quota_feeding">今日免費餵食額度</string>
     <string name="assets_quota_hint">今日額度這次沒讀到，只剩上限是準的。</string>
@@ -2049,6 +2053,10 @@
     <string name="settings_post_reply_style_original">原版</string>
     <string name="settings_reply_actions_spread">回覆操作列兩端展開</string>
     <string name="settings_reply_actions_spread_hint">關閉時按讚與操作按鈕統一靠右，減少左手滑動誤觸</string>
+    <string name="settings_show_comment_rewards">顯示每日雞腿進度</string>
+    <string name="settings_show_comment_rewards_hint">在首頁、文章和樓中樓顯示回覆獎勵</string>
+    <string name="settings_keep_comment_rewards_after_limit">領滿後繼續顯示</string>
+    <string name="settings_keep_comment_rewards_after_limit_hint">當天雞腿領滿後，保留進度膠囊</string>
     <string name="settings_hide_user_signatures">隱藏使用者簽名</string>
     <string name="settings_hide_user_signatures_hint">隱藏主文和回覆下方的簽名</string>
     <string name="settings_show_author_account_info">顯示作者註冊天數</string>
