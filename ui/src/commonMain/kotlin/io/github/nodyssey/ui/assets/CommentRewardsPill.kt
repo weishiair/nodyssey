@@ -72,11 +72,15 @@ internal fun commentRewardsState(): CommentRewardsState? {
 @Composable
 internal fun CommentRewardsTopToast(current: CommentRewardsState?, modifier: Modifier = Modifier) {
     val motion = MaterialTheme.motionScheme
+    val backdrop = LocalLiquidGlassBackdrop.current
+    val slideIn = slideInVertically(motion.fastSpatialSpec()) { -it }
+    val slideOut = slideOutVertically(motion.fastSpatialSpec()) { -it }
+    // Fading clips the live glass shadow to the toast bounds.
     AnimatedVisibility(
         visible = current?.showTopToast == true,
         modifier = modifier,
-        enter = slideInVertically(motion.fastSpatialSpec()) { -it } + fadeIn(motion.fastEffectsSpec()),
-        exit = slideOutVertically(motion.fastSpatialSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
+        enter = if (backdrop != null) slideIn else slideIn + fadeIn(motion.fastEffectsSpec()),
+        exit = if (backdrop != null) slideOut else slideOut + fadeOut(motion.fastEffectsSpec()),
     ) {
         val used = current?.quota?.used ?: return@AnimatedVisibility
         val total = current.quota.total ?: return@AnimatedVisibility
@@ -92,7 +96,7 @@ internal fun CommentRewardsTopToast(current: CommentRewardsState?, modifier: Mod
                     layers = LocalPlazaLayers.current,
                     darkTheme = LocalPlazaDarkTheme.current,
                     shape = FloatingCapsuleShape,
-                    backdrop = LocalLiquidGlassBackdrop.current,
+                    backdrop = backdrop,
                     style = GlassSurfaceStyle.Notice,
                 )
                 .semantics { liveRegion = LiveRegionMode.Polite }
