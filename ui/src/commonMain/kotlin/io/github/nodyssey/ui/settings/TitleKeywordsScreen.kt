@@ -140,7 +140,7 @@ fun TitleKeywordsScreen(
                 stringResource(
                     when {
                         !alerts -> Res.string.keywords_block_footer
-                        platformHasBackgroundNotificationPolling -> Res.string.keywords_alert_footer
+                        platformNotificationPolling == NotificationPolling.FULL -> Res.string.keywords_alert_footer
                         else -> Res.string.notify_rules_local_only
                     },
                 ),

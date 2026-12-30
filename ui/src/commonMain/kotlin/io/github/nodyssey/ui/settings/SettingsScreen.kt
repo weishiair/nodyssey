@@ -33,6 +33,7 @@ import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.notifications.hasForumAlerts
 import io.github.nodyssey.ui.account.shortNameRes
 import io.github.nodyssey.ui.common.clipboardPostPromptSupported
 import io.github.nodyssey.ui.common.rememberDisplayRefreshRates
@@ -99,6 +100,7 @@ import io.github.nodyssey.ui.resources.settings_network
 import io.github.nodyssey.ui.resources.settings_network_check_entry
 import io.github.nodyssey.ui.resources.settings_notify_summary_every
 import io.github.nodyssey.ui.resources.settings_notify_summary_quiet
+import io.github.nodyssey.ui.resources.settings_notify_summary_system
 import io.github.nodyssey.ui.resources.settings_notify_summary_unavailable
 import io.github.nodyssey.ui.resources.settings_one_hand
 import io.github.nodyssey.ui.resources.settings_one_hand_hint
@@ -327,7 +329,7 @@ fun SettingsScreen(
     onAutoAttendanceModeChange: (AttendanceMode) -> Unit = {},
     onSearchAvatarChange: (Boolean) -> Unit = {},
     onSearchAvatarSizeChange: (Int) -> Unit = {},
-    backgroundPollingSupported: Boolean = platformHasBackgroundNotificationPolling,
+    notificationPolling: NotificationPolling = platformNotificationPolling,
     updateChecksSupported: Boolean = platformHasUpdateChecks,
 ) {
     val settings = state.settings
@@ -694,8 +696,8 @@ fun SettingsScreen(
         items = listOf(
             SettingsItem.Link(
                 key = "notification-settings",
-                title = stringResource(if (backgroundPollingSupported) Res.string.notify_master_title else Res.string.profile_tile_notifications),
-                value = notificationSummary(settings, backgroundPollingSupported),
+                title = stringResource(if (notificationPolling == NotificationPolling.NONE) Res.string.profile_tile_notifications else Res.string.notify_master_title),
+                value = notificationSummary(settings, notificationPolling),
                 onClick = onOpenNotifications,
                 icon = Icons.Default.Notifications,
             ),
@@ -883,18 +885,26 @@ private const val SUBTITLE_SEPARATOR = " · "
  * answers on that screen that change what a reader should expect to see, and when.
  */
 @Composable
-private fun notificationSummary(settings: UserSettings, backgroundPollingSupported: Boolean): String {
-    if (!backgroundPollingSupported) return stringResource(Res.string.settings_notify_summary_unavailable)
-    if (!settings.notificationsEnabled) return stringResource(Res.string.settings_entry_off)
-    val every =
-        stringResource(
-            Res.string.settings_notify_summary_every,
-            stringResource(pollMinutesLabel(settings.notificationPollMinutes)),
-        )
+private fun notificationSummary(settings: UserSettings, notificationPolling: NotificationPolling): String {
+    val enabled = when (notificationPolling) {
+        NotificationPolling.NONE -> return stringResource(Res.string.settings_notify_summary_unavailable)
+        NotificationPolling.FORUM_ONLY -> settings.hasForumAlerts
+        NotificationPolling.FULL -> settings.notificationsEnabled
+    }
+    if (!enabled) return stringResource(Res.string.settings_entry_off)
+    val schedule =
+        if (notificationPolling == NotificationPolling.FORUM_ONLY) {
+            stringResource(Res.string.settings_notify_summary_system)
+        } else {
+            stringResource(
+                Res.string.settings_notify_summary_every,
+                stringResource(pollMinutesLabel(settings.notificationPollMinutes)),
+            )
+        }
     return if (settings.notificationQuietHours) {
-        every + SUBTITLE_SEPARATOR + stringResource(Res.string.settings_notify_summary_quiet)
+        schedule + SUBTITLE_SEPARATOR + stringResource(Res.string.settings_notify_summary_quiet)
     } else {
-        every
+        schedule
     }
 }
 

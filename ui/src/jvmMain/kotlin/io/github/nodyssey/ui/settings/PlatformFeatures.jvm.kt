@@ -2,7 +2,7 @@ package io.github.nodyssey.ui.settings
 
 import androidx.compose.runtime.Composable
 
-internal actual val platformHasBackgroundNotificationPolling: Boolean = false
+internal actual val platformNotificationPolling: NotificationPolling = NotificationPolling.NONE
 internal actual val platformHasInAppUpdates: Boolean = false
 internal actual val platformHasUpdateChecks: Boolean = false
 internal actual val platformHasPredictiveBack: Boolean = true

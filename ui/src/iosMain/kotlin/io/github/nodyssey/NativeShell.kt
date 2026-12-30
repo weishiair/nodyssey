@@ -502,12 +502,23 @@ private class NativeShell(
             }
         }
         scope.launch {
-            IosLotteryNavigation.requests.collect { request ->
-                if (request != null) {
-                    selectTab(TopLevelDestination.HOME)
-                    stacks.getValue(TopLevelDestination.HOME).add(PostDetailKey(request.postId))
-                    IosLotteryNavigation.handled(request)
+            IosNotificationNavigation.requests.collect { request ->
+                when (request) {
+                    null -> return@collect
+
+                    is IosNotificationNavigation.Request.Lottery -> {
+                        selectTab(TopLevelDestination.HOME)
+                        stacks.getValue(TopLevelDestination.HOME).add(PostDetailKey(request.postId))
+                    }
+
+                    is IosNotificationNavigation.Request.Notifications -> {
+                        val stack = stacks.getValue(TopLevelDestination.NOTIFICATIONS)
+                        while (stack.size > 1) stack.removeLast()
+                        selectTab(TopLevelDestination.NOTIFICATIONS)
+                        notificationsViewModel.openFromNotification(request.tab)
+                    }
                 }
+                IosNotificationNavigation.handled(request)
             }
         }
         systemTabs.delegate = tabBarDelegate

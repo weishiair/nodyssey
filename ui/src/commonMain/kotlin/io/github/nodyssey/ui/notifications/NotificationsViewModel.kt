@@ -158,6 +158,11 @@ class NotificationsViewModel(
      */
     fun selectTab(tab: NotificationTab) {
         if (_uiState.value.selectedTab == tab) return
+        openFromNotification(tab)
+    }
+
+    /** A notification tap can point at a new row even when this tab was loaded seconds ago. */
+    internal fun openFromNotification(tab: NotificationTab) {
         _uiState.update { it.copy(selectedTab = tab) }
         refresh()
     }

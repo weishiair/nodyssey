@@ -3,14 +3,7 @@ import UserNotifications
 import ObjectiveC
 import NodysseyShell
 
-/// The whole of the Swift in this app.
-///
-/// `MainActivity` is the Android counterpart and it is 76 lines; this is short, and the difference is
-/// not that iOS does less — it is that everything `MainActivity` does beyond installing a composition
-/// is about the platform's own hooks, and this app has one so far: the offline downloader's
-/// background tasks. `registerBackgroundTasks` installs their `BGTaskScheduler` handlers, which
-/// **must** happen before launch finishes, so it goes here rather than in the scene. When
-/// notifications and Universal Links arrive, this is where they land too.
+/// Background task handlers must be registered before launch finishes, even without a scene.
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
@@ -30,6 +23,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let info = response.notification.request.content.userInfo
+        if let tab = info["notificationTab"] as? String,
+           let origin = info["notificationOrigin"] as? String {
+            DispatchQueue.main.async {
+                NodysseyApp.shared.openNotifications(tab: tab, origin: origin)
+            }
+        }
         if let value = info["lotteryPostId"] as? String,
            let postId = Int64(value),
            let origin = info["lotteryOrigin"] as? String {

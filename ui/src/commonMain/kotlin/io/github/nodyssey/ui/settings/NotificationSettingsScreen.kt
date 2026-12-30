@@ -23,6 +23,7 @@ import io.github.nodyssey.ui.resources.notify_background_unavailable_body
 import io.github.nodyssey.ui.resources.notify_background_unavailable_title
 import io.github.nodyssey.ui.resources.notify_channels_section
 import io.github.nodyssey.ui.resources.notify_check_section
+import io.github.nodyssey.ui.resources.notify_forum_refresh_hint
 import io.github.nodyssey.ui.resources.notify_frequency
 import io.github.nodyssey.ui.resources.notify_frequency_15
 import io.github.nodyssey.ui.resources.notify_frequency_30
@@ -99,7 +100,7 @@ fun NotificationSettingsRoute(
  *
  * 检查频率 is a row with its answer on the second line and the three choices in a sheet (6d2) rather
  * than a segmented control in the card: it is set once, and the sheet has the room to say what a
- * shorter interval costs. On iOS the sheet is the row's pop-up menu, and the cost is its title.
+ * shorter interval costs. On iOS the system schedules the checks.
  */
 @Composable
 fun NotificationSettingsScreen(
@@ -120,7 +121,7 @@ fun NotificationSettingsScreen(
     onOpenAlertKeywords: () -> Unit = {},
     onOpenTrackedThreads: () -> Unit = {},
     onOpenLottery: (() -> Unit)? = null,
-    backgroundPollingSupported: Boolean = platformHasBackgroundNotificationPolling,
+    notificationPolling: NotificationPolling = platformNotificationPolling,
 ) {
     val keywordsRow =
         SettingsItem.Link(
@@ -154,30 +155,37 @@ fun NotificationSettingsScreen(
                 ),
             ),
         )
-    val sections =
-        if (backgroundPollingSupported) {
-            pollingSections(
-                settings = settings,
-                onEnabledChange = onEnabledChange,
-                onPollMinutesChange = onPollMinutesChange,
-                onWifiOnlyChange = onWifiOnlyChange,
-                onQuietHoursChange = onQuietHoursChange,
-                onNotifyInteractionsChange = onNotifyInteractionsChange,
-                onNotifyMessagesChange = onNotifyMessagesChange,
-                onNotifyMailChange = onNotifyMailChange,
-                onNotifyKeywordAlertsChange = onNotifyKeywordAlertsChange,
-                onNotifyTrackedThreadsChange = onNotifyTrackedThreadsChange,
-                keywordsRow = keywordsRow,
-                trackedThreadsRow = trackedThreadsRow,
+    val sections = buildList {
+        if (notificationPolling != NotificationPolling.NONE) {
+            addAll(
+                pollingSections(
+                    settings = settings,
+                    notificationPolling = notificationPolling,
+                    onEnabledChange = onEnabledChange,
+                    onPollMinutesChange = onPollMinutesChange,
+                    onWifiOnlyChange = onWifiOnlyChange,
+                    onQuietHoursChange = onQuietHoursChange,
+                    onNotifyInteractionsChange = onNotifyInteractionsChange,
+                    onNotifyMessagesChange = onNotifyMessagesChange,
+                    onNotifyMailChange = onNotifyMailChange,
+                    onNotifyKeywordAlertsChange = onNotifyKeywordAlertsChange,
+                    onNotifyTrackedThreadsChange = onNotifyTrackedThreadsChange,
+                    keywordsRow = keywordsRow,
+                    trackedThreadsRow = trackedThreadsRow,
+                ),
             )
         } else {
-            listOfNotNull(
+            add(
                 SettingsSection(
                     key = "background-unavailable",
                     header = stringResource(Res.string.notify_background_unavailable_title),
                     footer = stringResource(Res.string.notify_background_unavailable_body),
                 ),
-                onOpenLottery?.let { open ->
+            )
+        }
+        if (notificationPolling != NotificationPolling.FULL) {
+            onOpenLottery?.let { open ->
+                add(
                     SettingsSection(
                         key = "lottery",
                         items =
@@ -190,15 +198,19 @@ fun NotificationSettingsScreen(
                                 onClick = open,
                             ),
                         ),
-                    )
-                },
+                    ),
+                )
+            }
+            add(
                 SettingsSection(
                     key = "saved-alerts",
                     header = stringResource(Res.string.notify_saved_alerts_section),
                     items = listOf(keywordsRow, trackedThreadsRow),
                 ),
             )
-        } + telegram
+        }
+        add(telegram)
+    }
     SettingsPageScreen(
         page = SettingsPage(title = stringResource(Res.string.notify_settings_title), sections = sections),
         onBack = onBack,
@@ -213,6 +225,7 @@ fun NotificationSettingsScreen(
 @Composable
 private fun pollingSections(
     settings: UserSettings,
+    notificationPolling: NotificationPolling,
     onEnabledChange: (Boolean) -> Unit,
     onPollMinutesChange: (Int) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
@@ -226,6 +239,56 @@ private fun pollingSections(
     trackedThreadsRow: SettingsItem,
 ): List<SettingsSection> {
     val enabled = settings.notificationsEnabled
+    val forumOnly = notificationPolling == NotificationPolling.FORUM_ONLY
+    val master =
+        SettingsSection(
+            key = "master",
+            style = SettingsSectionStyle.Prominent,
+            items =
+            listOf(
+                SettingsItem.Toggle(
+                    key = "enabled",
+                    title = stringResource(Res.string.notify_master_title),
+                    description = stringResource(if (forumOnly) Res.string.notify_forum_refresh_hint else Res.string.notify_master_hint),
+                    checked = enabled,
+                    onCheckedChange = onEnabledChange,
+                ),
+            ),
+        )
+    val quietHours =
+        SettingsItem.Toggle(
+            key = "quiet-hours",
+            title = stringResource(Res.string.notify_quiet_hours),
+            description = stringResource(Res.string.notify_quiet_hours_hint),
+            checked = settings.notificationQuietHours,
+            onCheckedChange = onQuietHoursChange,
+            icon = PlazaIcons.Bedtime,
+            enabled = enabled,
+        )
+    val interactions =
+        SettingsItem.Toggle(
+            key = "interactions",
+            title = stringResource(Res.string.notifications_interactions),
+            checked = settings.notifyInteractions,
+            onCheckedChange = onNotifyInteractionsChange,
+            icon = PlazaIcons.AlternateEmail,
+            enabled = enabled,
+        )
+    val messages =
+        SettingsItem.Toggle(
+            key = "messages",
+            title = stringResource(Res.string.notifications_messages),
+            checked = settings.notifyMessages,
+            onCheckedChange = onNotifyMessagesChange,
+            icon = Icons.Default.Email,
+            enabled = enabled,
+        )
+    if (forumOnly) {
+        return listOf(
+            master,
+            SettingsSection(key = "channels", items = listOf(interactions, messages, quietHours)),
+        )
+    }
     val choices = SettingsRepository.POLL_MINUTE_CHOICES
     val frequencyOptions =
         choices.map { minutes ->
@@ -236,20 +299,7 @@ private fun pollingSections(
         choices.indexOf(settings.notificationPollMinutes).takeIf { it >= 0 }
             ?: choices.indexOf(SettingsRepository.DEFAULT_POLL_MINUTES)
     return listOf(
-        SettingsSection(
-            key = "master",
-            style = SettingsSectionStyle.Prominent,
-            items =
-            listOf(
-                SettingsItem.Toggle(
-                    key = "enabled",
-                    title = stringResource(Res.string.notify_master_title),
-                    description = stringResource(Res.string.notify_master_hint),
-                    checked = enabled,
-                    onCheckedChange = onEnabledChange,
-                ),
-            ),
-        ),
+        master,
         SettingsSection(
             key = "check",
             header = stringResource(Res.string.notify_check_section),
@@ -274,15 +324,7 @@ private fun pollingSections(
                     icon = PlazaIcons.Wifi,
                     enabled = enabled,
                 ),
-                SettingsItem.Toggle(
-                    key = "quiet-hours",
-                    title = stringResource(Res.string.notify_quiet_hours),
-                    description = stringResource(Res.string.notify_quiet_hours_hint),
-                    checked = settings.notificationQuietHours,
-                    onCheckedChange = onQuietHoursChange,
-                    icon = PlazaIcons.Bedtime,
-                    enabled = enabled,
-                ),
+                quietHours,
             ),
         ),
         // One row for the two site groups, because one comment is filed under both and the app posts
@@ -292,22 +334,8 @@ private fun pollingSections(
             header = stringResource(Res.string.notify_channels_section),
             items =
             listOf(
-                SettingsItem.Toggle(
-                    key = "interactions",
-                    title = stringResource(Res.string.notifications_interactions),
-                    checked = settings.notifyInteractions,
-                    onCheckedChange = onNotifyInteractionsChange,
-                    icon = PlazaIcons.AlternateEmail,
-                    enabled = enabled,
-                ),
-                SettingsItem.Toggle(
-                    key = "messages",
-                    title = stringResource(Res.string.notifications_messages),
-                    checked = settings.notifyMessages,
-                    onCheckedChange = onNotifyMessagesChange,
-                    icon = Icons.Default.Email,
-                    enabled = enabled,
-                ),
+                interactions,
+                messages,
                 SettingsItem.Toggle(
                     key = "mail",
                     title = stringResource(Res.string.notify_mail),

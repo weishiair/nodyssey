@@ -63,6 +63,26 @@ class NotificationsViewModelTest {
     }
 
     @Test
+    fun `opening a system notification refreshes the current group inside the return throttle`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            advanceUntilIdle()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+
+            viewModel.openFromNotification(NotificationTab.INTERACTIONS)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(2, api.countRequests)
+
+            viewModel.openFromNotification(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(NotificationTab.MESSAGES, viewModel.uiState.value.selectedTab)
+            assertEquals(3, api.countRequests)
+        }
+
+    @Test
     fun `opening a notification tells the server and drops the badge`() =
         runTest(dispatcher) {
             val api = FakeApi(counts = """{"atMe":2}""")

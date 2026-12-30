@@ -197,7 +197,6 @@ import platform.UserNotifications.UNUserNotificationCenter
 class IosAppContainer(
     override val userAgent: UserAgent,
     private val offlineScheduler: OfflineWorkScheduler,
-    private val lotteryScheduler: BgTaskLotteryScheduler,
     override val dispatchers: AppDispatchers = AppDispatchers(),
     override val clock: AppClock = AppClock.System,
 ) : AppContainer {
@@ -369,12 +368,7 @@ class IosAppContainer(
             store = LotteryStore(createPreferenceDataStore("lottery"), site),
             source = jsonClient,
             beaconTransport = NSUrlSessionTransport { imageHostSession.current },
-            platform = IosLotteryPlatform(
-                site = site,
-                scheduler = lotteryScheduler,
-                sessionFingerprint = { sessionRepository.peek().fingerprint },
-                clearanceFingerprints = { sessionRepository.peek().clearanceFingerprints },
-            ),
+            platform = IosLotteryPlatform(site),
             currentProfile = {
                 if (!sessionRepository.peek().isSignedIn) throw SiteException(SiteError.LoginRequired)
                 profileRepository.profile()
