@@ -24,7 +24,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -169,6 +171,175 @@ class NotificationsViewModelTest {
             viewModel.refreshIfStale()
             advanceUntilIdle()
             assertEquals(5, viewModel.uiState.value.counts.mentions)
+        }
+
+    @Test
+    fun `foreground polling updates only the badge and leaves the list due on return`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false, clock = { 1_785_000_000_000L + testScheduler.currentTime })
+            val polling = backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+
+            advanceTimeBy(60_000)
+            assertEquals(1, api.countRequests)
+            runCurrent()
+            assertEquals(2, api.countRequests)
+            assertEquals(1, viewModel.uiState.value.counts.all)
+            assertEquals(1, api.replyRequests)
+
+            viewModel.refreshIfStale()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            polling.cancel()
+            advanceTimeBy(61_000)
+            assertEquals(3, api.countRequests)
+        }
+
+    @Test
+    fun `visible notifications reload on a group increase even when the total is unchanged`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val viewModel = viewModel(api, unread = false)
+            viewModel.notificationsVisible = true
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+            advanceTimeBy(61_000)
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(2, api.countRequests)
+            assertEquals(2, api.replyRequests)
+
+            advanceTimeBy(60_000)
+            assertEquals(3, api.countRequests)
+            assertEquals(2, api.replyRequests)
+            viewModel.notificationsVisible = false
+            api.counts = """{"atMe":2}"""
+            advanceTimeBy(60_000)
+            assertEquals(2, viewModel.uiState.value.counts.mentions)
+            assertEquals(2, api.replyRequests)
+        }
+
+    @Test
+    fun `a challenge pauses polling through resume until a new clearance arrives`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            val polling = backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.countsError = SiteException(SiteError.Cloudflare(NodeSeekSite.BASE_URL))
+            advanceTimeBy(121_000)
+            assertEquals(2, api.countRequests)
+            polling.cancel()
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            // A transient failure on the first request after verification must not keep polling blocked.
+            api.countsError = SiteException(SiteError.Network)
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=renewed")
+            session.sync()
+            runCurrent()
+            api.countsError = null
+            api.counts = """{"message":3}"""
+            advanceTimeBy(61_000)
+            assertEquals(3, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `expired login stops automatic checks until signing in again`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}").apply { countsError = SiteException(SiteError.LoginRequired) }
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            advanceTimeBy(121_000)
+            assertEquals(1, api.countRequests)
+
+            api.countsError = null
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=renewed")
+            session.sync()
+            runCurrent()
+            api.counts = """{"message":2}"""
+            advanceTimeBy(61_000)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `switching directly to another account cancels the old poll and starts a new timer`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            api.countsGate = null
+            api.counts = """{"message":1}"""
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            runCurrent()
+            assertEquals(1, api.cancelledCounts)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            api.counts = """{"message":2}"""
+            advanceTimeBy(61_000)
+            assertEquals(4, api.countRequests)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `foreground polling skips a pending home refresh and recovers after a failed check`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            viewModel.refreshFromHome()
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+            pending.complete(Unit)
+            runCurrent()
+
+            api.countsError = SiteException(SiteError.Network)
+            advanceTimeBy(60_000)
+            assertEquals(3, api.countRequests)
+            api.countsError = null
+            api.counts = """{"message":2}"""
+            advanceTimeBy(60_000)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `signing out cancels an in-flight badge check and stops further polls`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            cookies.removeAll()
+            session.sync()
+            runCurrent()
+            api.counts = """{"message":2}"""
+            pending.complete(Unit)
+            advanceTimeBy(61_000)
+            assertEquals(0, viewModel.uiState.value.counts.all)
+            assertEquals(2, api.countRequests)
         }
 
     @Test
@@ -1024,6 +1195,7 @@ class NotificationsViewModelTest {
         clock: AppClock = AppClock { 1_785_000_000_000L },
         messages: MessageRepository = NoMessages,
         search: SearchRepository = NoSearch,
+        session: SessionRepository = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
     ): NotificationsViewModel {
         val notifications = NotificationRepository(api)
         api.mentionUnread = unread
@@ -1031,7 +1203,7 @@ class NotificationsViewModelTest {
             repository = notifications,
             messages = messages,
             search = search,
-            session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+            session = session,
             clock = clock,
         )
     }
@@ -1109,6 +1281,7 @@ private class FakeApi(
     private val replies: String = """{"replyList":[]}""",
 ) : JsonApi {
     var countRequests = 0
+    var cancelledCounts = 0
     var replyRequests = 0
     var mentionUnread = true
     var countsGate: CompletableDeferred<Unit>? = null
@@ -1121,7 +1294,12 @@ private class FakeApi(
         when {
             path.startsWith("/api/notification/unread-count") -> {
                 countRequests++
-                countsGate?.await()
+                try {
+                    countsGate?.await()
+                } catch (cancelled: CancellationException) {
+                    cancelledCounts++
+                    throw cancelled
+                }
                 countsError?.let { throw it }
                 counts
             }
