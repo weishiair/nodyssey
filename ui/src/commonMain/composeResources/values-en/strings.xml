@@ -1043,6 +1043,8 @@
     <string name="comment_rewards_remaining">Drumsticks left to earn: %1$d</string>
     <string name="comment_rewards_complete">Daily comment reward limit reached</string>
     <string name="comment_rewards_pending">Pending</string>
+    <string name="comment_rewards_toast_remaining">Rewards today %1$d/%2$d · %3$d left</string>
+    <string name="comment_rewards_toast_complete">Rewards today %1$d/%2$d · Limit reached</string>
     <string name="assets_quota_attendance">Drumsticks from checking in today</string>
     <string name="assets_quota_feeding">Free drumsticks to give away today</string>
     <string name="assets_quota_hint">Today’s figures did not come through this time; only the ceilings are reliable.</string>
@@ -2061,8 +2063,11 @@
     <string name="settings_post_reply_style_original">Original</string>
     <string name="settings_reply_actions_spread">Spread reply actions</string>
     <string name="settings_reply_actions_spread_hint">When off, actions align right to reduce accidental taps while scrolling</string>
-    <string name="settings_show_comment_rewards">Show daily comment rewards</string>
-    <string name="settings_show_comment_rewards_hint">Show progress on Home, in threads and in nested replies.</string>
+    <string name="settings_comment_rewards">Daily comment rewards</string>
+    <string name="settings_comment_rewards_hint">Show progress at the top for 3 seconds after a reply or keep a pill at the bottom left.</string>
+    <string name="settings_comment_rewards_off">Off</string>
+    <string name="settings_comment_rewards_after_reply">After reply</string>
+    <string name="settings_comment_rewards_pill">Pill</string>
     <string name="settings_keep_comment_rewards_after_limit">Keep showing progress at the limit</string>
     <string name="settings_keep_comment_rewards_after_limit_hint">Keep the progress pill visible after earning all daily comment rewards.</string>
     <string name="settings_hide_user_signatures">Hide user signatures</string>

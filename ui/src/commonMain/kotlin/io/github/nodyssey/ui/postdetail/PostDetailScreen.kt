@@ -143,8 +143,9 @@ import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
 import io.github.nodyssey.ui.assets.CommentRewardsHeight
 import io.github.nodyssey.ui.assets.CommentRewardsPill
+import io.github.nodyssey.ui.assets.CommentRewardsTopToast
 import io.github.nodyssey.ui.assets.LocalCommentRewards
-import io.github.nodyssey.ui.assets.visibleCommentRewards
+import io.github.nodyssey.ui.assets.commentRewardsState
 import io.github.nodyssey.ui.common.BoardTag
 import io.github.nodyssey.ui.common.BottomPullToRefreshBox
 import io.github.nodyssey.ui.common.LocalDisplayDensity
@@ -572,8 +573,9 @@ fun PostDetailScreen(
 ) {
     val listState = rememberLazyListState()
     val readingControlsHeight = if (state.hasContent && !replyOpen) bottomBarClearance() else 0.dp
-    val rewards = visibleCommentRewards()
-    val readingClearance = readingControlsHeight + if (state.hasContent && !replyOpen && rewards != null) CommentRewardsHeight else 0.dp
+    val rewards = commentRewardsState()
+    val pill = rewards?.takeIf { it.showFloatingPill && state.hasContent && !replyOpen }
+    val readingClearance = readingControlsHeight + if (pill != null) CommentRewardsHeight else 0.dp
     ReportOverlayBottomClearance(readingClearance)
     val pullToRefreshState = rememberPullToRefreshState()
     var isScrollbarDragging by remember { mutableStateOf(false) }
@@ -1001,12 +1003,18 @@ fun PostDetailScreen(
             )
         }
 
-        if (state.hasContent && !replyOpen && peek == null && state.conversationSheet == null) {
+        if (state.hasContent && state.conversationSheet == null) {
+            CommentRewardsTopToast(
+                current = rewards,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + Spacing.sm, start = Spacing.lg, end = Spacing.lg),
+            )
+        }
+        if (pill != null && peek == null && state.conversationSheet == null) {
             CommentRewardsPill(
-                Modifier
+                current = pill,
+                modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 12.dp, end = 12.dp, bottom = bottomInset + readingControlsHeight),
-                current = rewards,
             )
         }
         ThreadReadingControls(
