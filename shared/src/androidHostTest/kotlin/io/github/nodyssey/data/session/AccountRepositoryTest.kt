@@ -903,12 +903,14 @@ class AccountRepositoryTest {
         val failed = fixture.repository()
         failed.awaitReady()
         assertFalse(failed.storageAvailable)
+        assertTrue(fixture.requests.isPaused)
         assertEquals(AccountFailure.STORAGE, failed.state.value.failure)
         assertEquals("", checkNotNull(fixture.vault.read().recovery).cookies)
         fixture.keepLoginOnClear = false
         val restarted = fixture.repository()
         restarted.awaitReady()
         assertTrue(restarted.storageAvailable)
+        assertFalse(fixture.requests.isPaused)
         assertFalse(fixture.session.peek().isSignedIn)
         assertNull(fixture.postDrafts.data.first()[draftKey])
         assertNull(fixture.vault.read().recovery)
@@ -1109,6 +1111,28 @@ class AccountRepositoryTest {
         assertEquals("", persisted.accounts.single { it.account.uid == 1L }.cookies)
         assertTrue(persisted.recovery != null)
         assertTrue(persisted.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Relaunching while clearing still fails must keep the request gate paused rather than
+        // reopening requests with the residual mismatched cookies.
+        fixture.afterReplace = {}
+        val relaunchedStillFailing = fixture.repository()
+        relaunchedStillFailing.awaitReady()
+        assertFalse(relaunchedStillFailing.storageAvailable)
+        assertTrue(fixture.requests.isPaused)
+        assertEquals(AccountFailure.STORAGE, relaunchedStillFailing.state.value.failure)
+        assertTrue(
+            runCatching { fixture.requests.run { "still-blocked" } }.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+
+        // Once clearing succeeds on a subsequent relaunch, the gate resumes cleanly.
+        fixture.keepLoginOnClear = false
+        val relaunchedRecovered = fixture.repository()
+        relaunchedRecovered.awaitReady()
+        assertTrue(relaunchedRecovered.storageAvailable)
+        assertFalse(fixture.requests.isPaused)
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertNull(fixture.vault.read().recovery)
+        assertEquals("ok", fixture.requests.run { "ok" })
     }
 
     @Test

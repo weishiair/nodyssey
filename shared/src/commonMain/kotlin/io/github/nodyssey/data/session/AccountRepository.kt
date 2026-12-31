@@ -74,7 +74,9 @@ class AccountRepository(
                 publish()
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                requests.resume()
+                // Keep the request gate closed when a quarantine cleanup did not finish so
+                // residual untrusted cookies cannot drive requests after a failed relaunch clear.
+                if (!hasPendingQuarantineCleanup()) requests.resume()
                 publish(failure = AccountFailure.STORAGE)
             } finally {
                 ready.complete(Unit)
@@ -95,16 +97,20 @@ class AccountRepository(
             previous = checkNotNull(vault.recovery)
             cookies.replace(previous.cookies)
         }
-        val clearingQuarantine = previous.previousUid == null && previous.cookies.isEmpty() && vault.quarantined.isNotEmpty()
+        val clearingQuarantine = hasPendingQuarantineCleanup()
+        if (clearingQuarantine) check(!session.peek().isSignedIn) { "Could not clear the invalid login" }
         local.clear(evictDownloads = clearingQuarantine)
         session.sync()
-        if (clearingQuarantine) check(!session.state.value.isSignedIn) { "Could not clear the invalid login" }
         local.restore(previous.local)
         val next = vault.copy(activeUid = previous.previousUid, recovery = null)
         store.write(next)
         vault = next
         requests.resume()
     }
+
+    private fun hasPendingQuarantineCleanup(): Boolean =
+        vault.recovery?.let { it.previousUid == null && it.cookies.isEmpty() } == true &&
+            vault.quarantined.isNotEmpty()
 
     private suspend fun restoreActiveCookies() {
         // Session-only platform cookies may disappear when the process exits. A saved account
