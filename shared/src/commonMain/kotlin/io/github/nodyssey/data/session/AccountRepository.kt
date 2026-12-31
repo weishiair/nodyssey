@@ -111,6 +111,18 @@ class AccountRepository(
         // still owns the active draft files, so restore its cookies before drawing.
         if (vault.pending != null || session.peek().isSignedIn) return
         val active = vault.accounts.find { it.account.uid == vault.activeUid } ?: return
+        if (active.cookies.isBlank()) {
+            if (!active.account.needsSignIn) {
+                val parked = active.copy(account = active.account.copy(needsSignIn = true))
+                val next = vault.copy(
+                    accounts = vault.accounts.map { if (it.account.uid == active.account.uid) parked else it },
+                    navigationKey = Uuid.random().toString(),
+                )
+                store.write(next)
+                vault = next
+            }
+            return
+        }
         var quarantined = false
         try {
             requests.pause(accountChange = false)
@@ -164,6 +176,21 @@ class AccountRepository(
         vault = next
     }
 
+    private suspend fun quarantineSavedSnapshot(active: StoredAccount) {
+        val next = vault.copy(
+            accounts = vault.accounts.map { entry ->
+                if (entry.account.uid == active.account.uid) {
+                    entry.copy(cookies = "")
+                } else {
+                    entry
+                }
+            },
+            quarantined = (vault.quarantined + PendingAccount(active.account.uid, active.cookies, active.local)).distinct(),
+        )
+        store.write(next)
+        vault = next
+    }
+
     suspend fun awaitReady() = ready.await()
     suspend fun <T> runWork(block: suspend () -> T): T {
         awaitReady()
@@ -194,15 +221,50 @@ class AccountRepository(
                     if (currentCookies == active.cookies) return@withLock false
                     var replaceStarted = false
                     var verified: StoredAccount? = null
+                    var mismatchedUid = false
+                    var keepRequestsPaused = false
                     var reconcileSession = false
-                    suspend fun rollbackLiveCookies() = withContext(NonCancellable) {
+                    var publishQuarantine = false
+                    var storageFailure = false
+                    suspend fun rollbackLiveCookies(quarantineMismatch: Boolean) = withContext(NonCancellable) {
                         val rolledBack = runCatching { cookies.replace(currentCookies) }.isSuccess
-                        if (!rolledBack) {
-                            // Fail closed when restoring the original cookies also fails: clear
-                            // any partial or mismatched cookies and re-sync `session` after the
-                            // request gate opens so memory and store cannot diverge.
-                            runCatching { cookies.replace("") }
-                            reconcileSession = true
+                        if (rolledBack) {
+                            if (quarantineMismatch) {
+                                // The live cookies are back, but the saved snapshot belongs to a
+                                // different account; clear it from the account entry so a future
+                                // launch cannot replay the wrong account's credentials.
+                                runCatching { quarantineSavedSnapshot(active) }.onFailure {
+                                    storageFailure = true
+                                }
+                            }
+                            return@withContext
+                        }
+                        // Rollback failed: preserve the account metadata and drafts while
+                        // isolating the bad snapshot, then fail closed if clearing live cookies
+                        // cannot be verified so mismatched cookies can never send requests.
+                        val quarantined = runCatching {
+                            quarantineCookies(PendingAccount(active.account.uid, active.cookies, local.capture()))
+                        }.isSuccess
+                        val cleared = runCatching {
+                            cookies.replace("")
+                            !session.peek().isSignedIn
+                        }.getOrDefault(false)
+                        if (quarantined && cleared) {
+                            runCatching {
+                                local.clear(evictDownloads = true)
+                                val settled = vault.copy(recovery = null)
+                                store.write(settled)
+                                vault = settled
+                            }.onSuccess {
+                                reconcileSession = true
+                                publishQuarantine = true
+                            }.onFailure {
+                                keepRequestsPaused = true
+                                storageFailure = true
+                            }
+                        } else {
+                            keepRequestsPaused = true
+                            storageFailure = true
                         }
                     }
                     try {
@@ -226,22 +288,30 @@ class AccountRepository(
                                     cookies = refreshedCookies,
                                     fingerprint = session.peek().fingerprint,
                                 )
+                            } else {
+                                mismatchedUid = true
                             }
                         }
                         if (verified == null) {
-                            rollbackLiveCookies()
+                            rollbackLiveCookies(quarantineMismatch = mismatchedUid)
                         }
                     } catch (failure: Exception) {
                         if (replaceStarted) {
-                            rollbackLiveCookies()
+                            rollbackLiveCookies(quarantineMismatch = mismatchedUid)
                         }
                         if (failure is CancellationException && failure !is TimeoutCancellationException) {
                             throw failure
                         }
                     } finally {
                         withContext(NonCancellable) {
-                            requests.resume()
-                            if (reconcileSession) session.sync()
+                            if (!keepRequestsPaused) {
+                                requests.resume()
+                                if (reconcileSession) session.sync()
+                            }
+                            when {
+                                publishQuarantine -> publish(revision = state.value.revision + 1)
+                                storageFailure -> publish(failure = AccountFailure.STORAGE)
+                            }
                         }
                     }
                     // Publish only after the request gate is open so refreshes triggered by the

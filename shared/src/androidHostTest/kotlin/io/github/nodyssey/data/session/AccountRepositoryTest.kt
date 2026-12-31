@@ -975,8 +975,10 @@ class AccountRepositoryTest {
         assertTrue(fixture.session.state.value.isSignedIn)
         assertEquals(generationBefore, fixture.session.state.value.generation)
 
-        // Server answering with another UID must also roll back to the live cookies.
+        // Server answering with another UID must roll back to the live cookies AND quarantine the
+        // mismatched saved snapshot so a later relaunch cannot replay the wrong account's cookies.
         fixture.beforeProfile = {}
+        fixture.draft("account 1 draft")
         fixture.vault.write(
             saved.copy(
                 accounts = saved.accounts.map { it.copy(cookies = "session=2") },
@@ -990,12 +992,26 @@ class AccountRepositoryTest {
         assertTrue(fixture.session.state.value.isSignedIn)
         assertEquals(0, fixture.currentProfileCalls)
         assertEquals(2, fixture.verifyProfileCalls)
+        val afterMismatch = fixture.vault.read()
+        assertEquals("", afterMismatch.accounts.single { it.account.uid == 1L }.cookies)
+        assertTrue(afterMismatch.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Simulating a relaunch after live cookies vanish: the quarantined wrong-account snapshot
+        // must never be replayed back into the browser jar.
+        fixture.jar.removeAll()
+        fixture.session.sync()
+        val relaunched = fixture.repository()
+        relaunched.awaitReady()
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertTrue(relaunched.state.value.accounts.single { it.uid == 1L }.needsSignIn)
     }
 
     @Test
-    fun `restoreActiveSessionCookies rolls back on cancellation or partial failure during replace and fails closed if rollback fails`() = runTest {
+    fun `restoreActiveSessionCookies rolls back on cancellation or partial failure during replace and quarantines if rollback fails`() = runTest {
         val fixture = Fixture(this)
         fixture.login(1)
+        fixture.draft("saved draft for account 1")
         val saved = fixture.vault.read()
         fixture.vault.write(saved.copy(accounts = saved.accounts.map { it.copy(cookies = "session=2") }))
         fixture.jar.removeAll()
@@ -1032,8 +1048,9 @@ class AccountRepositoryTest {
         assertTrue(fixture.session.state.value.isSignedIn)
         assertFalse(fixture.requests.isPaused)
 
-        // 3. If rollback itself fails after writing another account's cookies, fail closed by
-        //    clearing the mismatched cookies and syncing session state while preserving the vault.
+        // 3. If rollback itself fails after writing another account's cookies, quarantine the bad
+        //    snapshot while preserving account metadata and drafts, clear live cookies, and block
+        //    replaying the bad snapshot on the next launch.
         fixture.afterReplace = { snapshot ->
             if (snapshot == "session=1-fresh") error("rollback refused by WebView")
         }
@@ -1041,7 +1058,57 @@ class AccountRepositoryTest {
         assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
         assertFalse(fixture.session.state.value.isSignedIn)
         assertFalse(fixture.requests.isPaused)
-        assertEquals(listOf(1L), reopened.state.value.accounts.map { it.uid })
+        assertNull(reopened.state.value.activeUid)
+        val quarantinedAccount = reopened.state.value.accounts.single { it.uid == 1L }
+        assertTrue(quarantinedAccount.needsSignIn)
+        val vaultAfterQuarantine = fixture.vault.read()
+        assertEquals("", vaultAfterQuarantine.accounts.single { it.account.uid == 1L }.cookies)
+        assertEquals(
+            "saved draft for account 1",
+            vaultAfterQuarantine.accounts.single { it.account.uid == 1L }.local.postDrafts["draft"],
+        )
+        assertTrue(vaultAfterQuarantine.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Relaunching must not reload the mismatched saved credentials, and signing back into
+        // account 1 restores its preserved draft.
+        fixture.afterReplace = {}
+        val relaunched = fixture.repository()
+        relaunched.awaitReady()
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+
+        fixture.login(1, relaunched)
+        assertEquals("saved draft for account 1", fixture.postDrafts.data.first()[draftKey])
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies keeps requests paused when both rollback and fallback clear fail`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        fixture.vault.write(saved.copy(accounts = saved.accounts.map { it.copy(cookies = "session=2") }))
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        // Rollback fails AND fallback clear leaves the mismatched cookie signed in.
+        fixture.keepLoginOnClear = true
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=1-fresh") error("rollback refused by WebView")
+        }
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertTrue(fixture.requests.isPaused)
+        assertEquals(AccountFailure.STORAGE, reopened.state.value.failure)
+        assertTrue(
+            runCatching { fixture.requests.run { "should-not-run" } }.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+        val persisted = fixture.vault.read()
+        assertEquals("", persisted.accounts.single { it.account.uid == 1L }.cookies)
+        assertTrue(persisted.recovery != null)
+        assertTrue(persisted.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
     }
 
     @Test
