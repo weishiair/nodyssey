@@ -268,6 +268,40 @@ class ProfileScreenTest {
 
         assertEquals(1, refreshes)
     }
+
+    @Test
+    fun `cached profile keeps user details and shows session stale actions when refresh fails`() {
+        var signInClicks = 0
+        var retryClicks = 0
+        composeRule.setContent {
+            PlazaTheme {
+                ProfileScreen(
+                    state =
+                    ProfileUiState(
+                        isSignedIn = true,
+                        uid = 31037,
+                        displayName = "缭雾",
+                        error = SiteError.SessionUnrecognised,
+                    ),
+                    destinations = ProfileDestinations(),
+                    onSignIn = { signInClicks++ },
+                    onRetry = { retryClicks++ },
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = {},
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("缭雾").assertIsDisplayed()
+        composeRule.onNodeWithText("登录状态没被认出来").assertIsDisplayed()
+        composeRule.onNodeWithText("登录").performClick()
+        composeRule.onNodeWithText("重试").performClick()
+
+        assertEquals(1, signInClicks)
+        assertEquals(1, retryClicks)
+    }
 }
 
 private class FakeLifecycleOwner : LifecycleOwner {

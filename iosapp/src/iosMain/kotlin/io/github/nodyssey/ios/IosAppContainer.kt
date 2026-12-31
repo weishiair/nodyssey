@@ -793,6 +793,10 @@ class IosAppContainer(
             },
             scope = CoroutineScope(appScope.coroutineContext + dispatchers.main),
             legacyAttendance = { settingsRepository.automaticAttendance.config.first() },
+            stopSessionRequests = {
+                forumSession.cancelRequests()
+            },
+            verifyProfile = { profileRepository.verifySignedInProfile() },
         )
     }
 

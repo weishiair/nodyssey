@@ -42,13 +42,18 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -898,16 +903,306 @@ class AccountRepositoryTest {
         val failed = fixture.repository()
         failed.awaitReady()
         assertFalse(failed.storageAvailable)
+        assertTrue(fixture.requests.isPaused)
         assertEquals(AccountFailure.STORAGE, failed.state.value.failure)
         assertEquals("", checkNotNull(fixture.vault.read().recovery).cookies)
         fixture.keepLoginOnClear = false
         val restarted = fixture.repository()
         restarted.awaitReady()
         assertTrue(restarted.storageAvailable)
+        assertFalse(fixture.requests.isPaused)
         assertFalse(fixture.session.peek().isSignedIn)
         assertNull(fixture.postDrafts.data.first()[draftKey])
         assertNull(fixture.vault.read().recovery)
         assertEquals(recovery.local, fixture.vault.read().accounts.single().local)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies replays differing saved cookies and syncs the session`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=stale")
+        fixture.session.sync()
+        val epochBefore = fixture.requests.epoch
+
+        assertTrue(fixture.accounts.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(listOf(1L), fixture.accounts.state.value.accounts.map { it.uid })
+        assertEquals(0, fixture.stopPlatformCalls)
+        assertEquals(1, fixture.stopSessionCalls)
+        assertEquals(epochBefore, fixture.requests.epoch)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies skips replacing when live cookies already match the vault`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        var replaceCalls = 0
+        fixture.afterReplace = { replaceCalls++ }
+
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertEquals(0, replaceCalls)
+        assertEquals(0, fixture.stopSessionCalls)
+        assertTrue(fixture.session.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back to live cookies when server rejects the saved snapshot`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        // Vault still holds an older session token that the server no longer accepts, while the
+        // live jar already carries a newer valid token.
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "session=1-old") },
+            ),
+        )
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val generationBefore = fixture.session.state.value.generation
+        fixture.beforeProfile = {
+            if (fixture.jar.cookieHeader(NodeSeekSite.BASE_URL) == "session=1-old") {
+                throw SiteException(SiteError.SessionUnrecognised)
+            }
+        }
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(generationBefore, fixture.session.state.value.generation)
+
+        // Server answering with another UID must roll back to the live cookies AND quarantine the
+        // mismatched saved snapshot so a later relaunch cannot replay the wrong account's cookies.
+        fixture.beforeProfile = {}
+        fixture.draft("account 1 draft")
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "session=2") },
+            ),
+        )
+        val reopenedWrongUid = fixture.repository()
+        reopenedWrongUid.awaitReady()
+
+        assertFalse(reopenedWrongUid.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(0, fixture.currentProfileCalls)
+        assertEquals(2, fixture.verifyProfileCalls)
+        val afterMismatch = fixture.vault.read()
+        assertEquals("", afterMismatch.accounts.single { it.account.uid == 1L }.cookies)
+        assertTrue(afterMismatch.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Simulating a relaunch after live cookies vanish: the quarantined wrong-account snapshot
+        // must never be replayed back into the browser jar.
+        fixture.jar.removeAll()
+        fixture.session.sync()
+        val relaunched = fixture.repository()
+        relaunched.awaitReady()
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertTrue(relaunched.state.value.accounts.single { it.uid == 1L }.needsSignIn)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back on cancellation or partial failure during replace and quarantines if rollback fails`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.draft("saved draft for account 1")
+        val saved = fixture.vault.read()
+        fixture.vault.write(saved.copy(accounts = saved.accounts.map { it.copy(cookies = "session=2") }))
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        // 1. Cancellation after writing candidate cookies inside replace() (mirrors Android/iOS
+        //    replace() calling ensureActive() after writing) must still roll back.
+        var cancelJob: kotlinx.coroutines.Job? = null
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=2") {
+                cancelJob?.cancel()
+                currentCoroutineContext().ensureActive()
+            }
+        }
+        cancelJob = launch { reopened.restoreActiveSessionCookies() }
+        advanceUntilIdle()
+
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+
+        // 2. Partial write failure inside replace() after clearing previous cookies must still roll back.
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=2") {
+                fixture.jar.removeAll()
+                error("partial cookie write failed")
+            }
+        }
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+
+        // 3. If rollback itself fails after writing another account's cookies, quarantine the bad
+        //    snapshot while preserving account metadata and drafts, clear live cookies, and block
+        //    replaying the bad snapshot on the next launch.
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=1-fresh") error("rollback refused by WebView")
+        }
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+        assertNull(reopened.state.value.activeUid)
+        val quarantinedAccount = reopened.state.value.accounts.single { it.uid == 1L }
+        assertTrue(quarantinedAccount.needsSignIn)
+        val vaultAfterQuarantine = fixture.vault.read()
+        assertEquals("", vaultAfterQuarantine.accounts.single { it.account.uid == 1L }.cookies)
+        assertEquals(
+            "saved draft for account 1",
+            vaultAfterQuarantine.accounts.single { it.account.uid == 1L }.local.postDrafts["draft"],
+        )
+        assertTrue(vaultAfterQuarantine.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Relaunching must not reload the mismatched saved credentials, and signing back into
+        // account 1 restores its preserved draft.
+        fixture.afterReplace = {}
+        val relaunched = fixture.repository()
+        relaunched.awaitReady()
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+
+        fixture.login(1, relaunched)
+        assertEquals("saved draft for account 1", fixture.postDrafts.data.first()[draftKey])
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies keeps requests paused when both rollback and fallback clear fail`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        fixture.vault.write(saved.copy(accounts = saved.accounts.map { it.copy(cookies = "session=2") }))
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        // Rollback fails AND fallback clear leaves the mismatched cookie signed in.
+        fixture.keepLoginOnClear = true
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=1-fresh") error("rollback refused by WebView")
+        }
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertTrue(fixture.requests.isPaused)
+        assertEquals(AccountFailure.STORAGE, reopened.state.value.failure)
+        assertTrue(
+            runCatching { fixture.requests.run { "should-not-run" } }.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+        val persisted = fixture.vault.read()
+        assertEquals("", persisted.accounts.single { it.account.uid == 1L }.cookies)
+        assertTrue(persisted.recovery != null)
+        assertTrue(persisted.quarantined.any { it.previousUid == 1L && it.cookies == "session=2" })
+
+        // Relaunching while clearing still fails must keep the request gate paused rather than
+        // reopening requests with the residual mismatched cookies.
+        fixture.afterReplace = {}
+        val relaunchedStillFailing = fixture.repository()
+        relaunchedStillFailing.awaitReady()
+        assertFalse(relaunchedStillFailing.storageAvailable)
+        assertTrue(fixture.requests.isPaused)
+        assertEquals(AccountFailure.STORAGE, relaunchedStillFailing.state.value.failure)
+        assertTrue(
+            runCatching { fixture.requests.run { "still-blocked" } }.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+
+        // Once clearing succeeds on a subsequent relaunch, the gate resumes cleanly.
+        fixture.keepLoginOnClear = false
+        val relaunchedRecovered = fixture.repository()
+        relaunchedRecovered.awaitReady()
+        assertTrue(relaunchedRecovered.storageAvailable)
+        assertFalse(fixture.requests.isPaused)
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertNull(fixture.vault.read().recovery)
+        assertEquals("ok", fixture.requests.run { "ok" })
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies resumes requests when stopping session requests fails or is cancelled`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=stale")
+        fixture.session.sync()
+
+        // Failure while stopping session requests must not leave the request gate paused.
+        fixture.onStopSessionRequests = { error("stop failed") }
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
+
+        // Timeout while stopping session requests must resume the gate and return false without cancelling the caller.
+        fixture.onStopSessionRequests = { withTimeout(1) { delay(100) } }
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
+
+        // Cancellation while stopping session requests must also resume the gate.
+        val entered = CompletableDeferred<Unit>()
+        fixture.onStopSessionRequests = {
+            entered.complete(Unit)
+            awaitCancellation()
+        }
+        val job = launch { fixture.accounts.restoreActiveSessionCookies() }
+        entered.await()
+        job.cancel()
+        advanceUntilIdle()
+
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back to live cookies if saved snapshot is expired or invalid`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        // Saved snapshot has no valid session cookie left (e.g. locally expired on replay).
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "cf_clearance=only") },
+            ),
+        )
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+        val generationBefore = fixture.session.state.value.generation
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(generationBefore, fixture.session.state.value.generation)
+
+        // Malformed saved snapshot must also leave the live cookies intact.
+        fixture.invalidSnapshots += "corrupt-snapshot"
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "corrupt-snapshot") },
+            ),
+        )
+        val reopenedInvalid = fixture.repository()
+        reopenedInvalid.awaitReady()
+
+        assertFalse(reopenedInvalid.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
     }
 
     private class Fixture(private val test: TestScope) {
@@ -951,6 +1246,12 @@ class AccountRepositoryTest {
         val attendanceWrites = AttendanceWriteGate()
         lateinit var manualAttendance: AssetsRepository
         var rejectedUid: Long? = null
+        val requests = AccountRequestGate()
+        var stopPlatformCalls = 0
+        var stopSessionCalls = 0
+        var currentProfileCalls = 0
+        var verifyProfileCalls = 0
+        var onStopSessionRequests: suspend () -> Unit = {}
         val offline = TestOfflineLibrary()
         private val local = AccountLocalData(
             postDrafts,
@@ -966,12 +1267,36 @@ class AccountRepositoryTest {
         )
         val accounts = repository()
 
-        fun repository() = AccountRepository(vault, cookies, session, AccountRequestGate(), local, currentProfile = { refresh ->
-            beforeProfile(refresh)
-            val uid = cookies.capture().substringAfter("session=").toLong()
-            if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
-            UserProfile(uid, "account-$uid", "")
-        }, stopPlatformRequests = {}, scope = test, legacyAttendance = { settings.automaticAttendance.config.first() })
+        fun repository() = AccountRepository(
+            vault,
+            cookies,
+            session,
+            requests,
+            local,
+            currentProfile = { refresh ->
+                currentProfileCalls++
+                beforeProfile(refresh)
+                val uid =
+                    cookies.capture().substringAfter("session=").substringBefore(';').substringBefore('-').toLong()
+                if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
+                UserProfile(uid, "account-$uid", "")
+            },
+            stopPlatformRequests = { stopPlatformCalls++ },
+            scope = test,
+            legacyAttendance = { settings.automaticAttendance.config.first() },
+            stopSessionRequests = {
+                stopSessionCalls++
+                onStopSessionRequests()
+            },
+            verifyProfile = {
+                verifyProfileCalls++
+                beforeProfile(true)
+                val uid =
+                    cookies.capture().substringAfter("session=").substringBefore(';').substringBefore('-').toLong()
+                if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
+                UserProfile(uid, "account-$uid", "")
+            },
+        )
 
         suspend fun holdRefresh(): CompletableDeferred<Unit> {
             val entered = CompletableDeferred<Unit>()

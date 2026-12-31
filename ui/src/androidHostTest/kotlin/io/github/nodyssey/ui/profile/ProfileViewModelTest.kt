@@ -129,45 +129,140 @@ class ProfileViewModelTest {
         }
 
     @Test
-    fun `signs out when the site answers the profile with a guest page`() =
+    fun `restores saved cookies and loads the profile when the first request is unrecognised`() =
         runTest(dispatcher) {
             val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val expected =
+                UserProfile(
+                    uid = 31037,
+                    name = "缭雾",
+                    avatarUrl = "https://www.nodeseek.com/avatar/31037.png",
+                )
+            val profileRepository =
+                FakeProfileRepository(
+                    profile = expected,
+                    refreshFailures = ArrayDeque(listOf(SiteException(SiteError.SessionUnrecognised))),
+                )
+            var recoverCalls = 0
             val viewModel =
                 ProfileViewModel(
                     session = session,
-                    profileRepository =
-                    FakeProfileRepository(
-                        error = SiteException(SiteError.LoginRequired),
-                    ),
+                    profileRepository = profileRepository,
                     assetsRepository = FakeAssetsRepository(),
+                    recoverSession = {
+                        recoverCalls++
+                        cookies.setCookie(NodeSeekSite.BASE_URL, "session=restored")
+                        session.sync()
+                        true
+                    },
                 )
 
             advanceUntilIdle()
 
-            assertFalse(session.state.value.isSignedIn)
-            assertFalse(viewModel.uiState.value.isSignedIn)
+            assertEquals(1, recoverCalls)
+            assertEquals(2, profileRepository.refreshCount)
+            assertTrue(session.state.value.isSignedIn)
+            assertTrue(viewModel.uiState.value.hasProfile)
+            assertEquals("缭雾", viewModel.uiState.value.displayName)
             assertNull(viewModel.uiState.value.error)
         }
 
     @Test
-    fun `signs out when the site does not recognise the held session`() =
+    fun `retries once without clearing cookies when recovery keeps the same session generation`() =
         runTest(dispatcher) {
             val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val expected =
+                UserProfile(
+                    uid = 31037,
+                    name = "缭雾",
+                    avatarUrl = "https://www.nodeseek.com/avatar/31037.png",
+                )
+            val profileRepository =
+                FakeProfileRepository(
+                    profile = expected,
+                    refreshFailures = ArrayDeque(listOf(SiteException(SiteError.LoginRequired))),
+                )
+            var recoverCalls = 0
             val viewModel =
                 ProfileViewModel(
                     session = session,
-                    profileRepository =
-                    FakeProfileRepository(
-                        error = SiteException(SiteError.SessionUnrecognised),
-                    ),
+                    profileRepository = profileRepository,
                     assetsRepository = FakeAssetsRepository(),
+                    recoverSession = {
+                        recoverCalls++
+                        false
+                    },
                 )
 
             advanceUntilIdle()
 
-            assertFalse(session.state.value.isSignedIn)
-            assertFalse(viewModel.uiState.value.isSignedIn)
+            assertEquals(1, recoverCalls)
+            assertEquals(2, profileRepository.refreshCount)
+            assertTrue(session.state.value.isSignedIn)
+            assertTrue(viewModel.uiState.value.hasProfile)
             assertNull(viewModel.uiState.value.error)
+        }
+
+    @Test
+    fun `keeps cookies and reports an unrecognised session when retry still fails with guest page`() =
+        runTest(dispatcher) {
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val profileRepository =
+                FakeProfileRepository(
+                    error = SiteException(SiteError.LoginRequired),
+                )
+            var recoverCalls = 0
+            val viewModel =
+                ProfileViewModel(
+                    session = session,
+                    profileRepository = profileRepository,
+                    assetsRepository = FakeAssetsRepository(),
+                    recoverSession = {
+                        recoverCalls++
+                        false
+                    },
+                )
+
+            advanceUntilIdle()
+
+            assertEquals(1, recoverCalls)
+            assertEquals(2, profileRepository.refreshCount)
+            assertTrue(session.state.value.isSignedIn)
+            assertTrue(viewModel.uiState.value.isSignedIn)
+            assertFalse(viewModel.uiState.value.isLoading)
+            assertEquals(SiteError.SessionUnrecognised, viewModel.uiState.value.error)
+        }
+
+    @Test
+    fun `stops after one recovery retry when the restored session is still unrecognised`() =
+        runTest(dispatcher) {
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val profileRepository =
+                FakeProfileRepository(
+                    error = SiteException(SiteError.SessionUnrecognised),
+                )
+            var recoverCalls = 0
+            val viewModel =
+                ProfileViewModel(
+                    session = session,
+                    profileRepository = profileRepository,
+                    assetsRepository = FakeAssetsRepository(),
+                    recoverSession = {
+                        recoverCalls++
+                        cookies.setCookie(NodeSeekSite.BASE_URL, "session=restored-$recoverCalls")
+                        session.sync()
+                        true
+                    },
+                )
+
+            advanceUntilIdle()
+
+            assertEquals(1, recoverCalls)
+            assertEquals(2, profileRepository.refreshCount)
+            assertTrue(session.state.value.isSignedIn)
+            assertTrue(viewModel.uiState.value.isSignedIn)
+            assertFalse(viewModel.uiState.value.isLoading)
+            assertEquals(SiteError.SessionUnrecognised, viewModel.uiState.value.error)
         }
 
     @Test
@@ -466,14 +561,19 @@ private class FakeProfileRepository(
     private val profile: UserProfile? = null,
     cachedProfile: UserProfile? = null,
     private val error: Throwable? = null,
+    private val refreshFailures: ArrayDeque<Throwable> = ArrayDeque(),
     private val refreshGate: CompletableDeferred<Unit>? = null,
 ) : ProfileRepository {
     private val stored = MutableStateFlow(cachedProfile)
+    var refreshCount = 0
+        private set
 
     override fun observeProfile(sessionFingerprint: Int): Flow<UserProfile?> = stored
 
     override suspend fun refreshProfile(sessionFingerprint: Int) {
+        refreshCount++
         refreshGate?.await()
+        refreshFailures.removeFirstOrNull()?.let { throw it }
         error?.let { throw it }
         stored.value = requireNotNull(profile)
     }

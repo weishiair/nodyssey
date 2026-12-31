@@ -252,6 +252,7 @@ class DefaultAppContainer(
     override val isActive: Boolean get() = lifetime.isActive
     override val probeTurnstileEnabled: Boolean get() = true
     private val clients = mutableListOf<OkHttpClient>()
+    private val sessionClients = mutableListOf<OkHttpClient>()
 
     override suspend fun <T> runSiteWork(block: suspend () -> T): T {
         lifetime.checkActive()
@@ -285,7 +286,10 @@ class DefaultAppContainer(
         }
     }
 
-    private fun ownClient(client: OkHttpClient): OkHttpClient = synchronized(clients) {
+    private fun ownClient(
+        client: OkHttpClient,
+        sessionScoped: Boolean = false,
+    ): OkHttpClient = synchronized(clients) {
         if (!isActive) {
             client.cache?.close()
             lifetime.checkActive()
@@ -306,7 +310,22 @@ class DefaultAppContainer(
                 throw IOException("Site graph retired")
             }
             response
-        }.build().also { clients += it }
+        }.build().also { owned ->
+            clients += owned
+            if (sessionScoped) sessionClients += owned
+        }
+    }
+
+    private suspend fun stopClients(targets: List<OkHttpClient>) {
+        challengeSolver.stop()
+        webViewDohRoute.invalidate()
+        targets.forEach { it.dispatcher.cancelAll() }
+        withTimeout(10_000) {
+            while (targets.any { it.dispatcher.runningCallsCount() > 0 }) delay(20)
+        }
+        // After the calls are cancelled: a call's end is not its intercept's, which still
+        // has the answer's cookies to hand over — see [WebViewDohRoute.stop].
+        webViewDohRoute.stop()
     }
 
     /**
@@ -577,7 +596,7 @@ class DefaultAppContainer(
             // decoded page: Cloudflare compresses HTML with Brotli for any client that asks.
             .addInterceptor(BrotliInterceptor)
             .addNetworkInterceptor(CrossOriginRefererInterceptor())
-            .build().let(::ownClient)
+            .build().let { ownClient(it, sessionScoped = true) }
     }
 
     /** 代为加载 and 网页兼容模式 — off until the reader turns them on; see [DataStoreWebAssistSettings]. */
@@ -603,7 +622,7 @@ class DefaultAppContainer(
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
-            .let(::ownClient)
+            .let { ownClient(it, sessionScoped = true) }
         // Paused with the account gate: while the session changes hands, site requests abort
         // instead of being forwarded or handed back to Chromium's own network stack.
         WebViewDohRoute(
@@ -983,7 +1002,10 @@ class DefaultAppContainer(
 
     /** cAuth grants access despite being a GET; never follow redirects or auto-retry it. */
     private val forumAuthorizationHttp by lazy {
-        val forumClient = ownClient(okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build())
+        val forumClient = ownClient(
+            okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build(),
+            sessionScoped = true,
+        )
         accountRequests.guard(
             lifetime.guard(CookieScrubbingTransport(OkHttpTransport(forumClient), sessionCookies)),
         )
@@ -1091,20 +1113,15 @@ class DefaultAppContainer(
             ),
             currentProfile = { profileRepository.profile(refresh = it) },
             stopPlatformRequests = {
-                challengeSolver.stop()
-                webViewDohRoute.invalidate()
-                val opened = synchronized(clients) { clients.toList() }
-                opened.forEach { it.dispatcher.cancelAll() }
-                withTimeout(10_000) {
-                    while (opened.any { it.dispatcher.runningCallsCount() > 0 }) delay(20)
-                }
-                // After the calls are cancelled: a call's end is not its intercept's, which still
-                // has the answer's cookies to hand over — see [WebViewDohRoute.stop].
-                webViewDohRoute.stop()
+                stopClients(synchronized(clients) { clients.toList() })
                 NotificationManagerCompat.from(appContext).cancelAll()
             },
             scope = CoroutineScope(appScope.coroutineContext + dispatchers.main),
             legacyAttendance = { settingsRepository.automaticAttendance.config.first() },
+            stopSessionRequests = {
+                stopClients(synchronized(clients) { sessionClients.toList() })
+            },
+            verifyProfile = { profileRepository.verifySignedInProfile() },
         )
     }
 

@@ -266,21 +266,64 @@ class ProfileRepositoryTest {
         }
 
     /**
-     * The shape a stale cookie actually produces: a valid bootstrap with no user object.
+     * The shape a stale cookie or a transient anonymous answer produces: a valid bootstrap with no
+     * user object.
      *
      * It arrives as Unparsable from the profile parser, but the page is the site's guest front
-     * page, so the profile tab must go back to the sign-in prompt rather than a redesign card.
+     * page, so it maps through the same signed-in/signed-out split rather than the redesign card.
      */
     @Test
-    fun `a guest bootstrap page asks for a fresh sign-in instead of the redesign card`() =
+    fun `a guest bootstrap page classifies by whether a session is held instead of the redesign card`() =
         runTest {
-            val error =
-                pageError(
-                    page = GUEST_PAGE,
-                    signedIn = true,
+            assertEquals(SiteError.SessionUnrecognised, pageError(page = GUEST_PAGE, signedIn = true))
+            assertEquals(SiteError.LoginRequired, pageError(page = GUEST_PAGE, signedIn = false))
+        }
+
+    @Test
+    fun `verifySignedInProfile does not mutate cached rows, selfUid, selfIsAdmin, or account ownership`() =
+        runTest {
+            val identified = mutableListOf<Pair<Int, Long>>()
+            var html = Fixtures.load("page-1.html")
+            val repository =
+                NetworkProfileRepository(
+                    htmlSource = object : HtmlSource {
+                        override suspend fun getHtml(path: String): String = html
+                        override suspend fun resolveRedirect(path: String): String? = null
+                    },
+                    jsonSource = FakeProfileJsonSource(error = SiteException(SiteError.Http(500))),
+                    profileDao = database.profileDao(),
+                    currentSessionFingerprint = { 7 },
+                    isSignedIn = { true },
+                    clock = AppClock { 0L },
+                    onAccountIdentified = { fp, uid -> identified += fp to uid },
                 )
 
-            assertEquals(SiteError.LoginRequired, error)
+            repository.refreshProfile(sessionFingerprint = 7)
+            assertEquals(31037L, repository.selfUid.value)
+            assertEquals(false, repository.selfIsAdmin)
+            assertEquals(listOf(7 to 31037L), identified)
+
+            // Candidate cookies belong to a different account with admin role.
+            val otherBootstrap =
+                """{"user":{"member_id":99999,"member_name":"其他账号","roles":[{"name":"admin"}]}}"""
+            html =
+                """<html><body><script id="temp-script">${kotlin.io.encoding.Base64.encode(otherBootstrap.encodeToByteArray())}</script></body></html>"""
+
+            val candidate = repository.verifySignedInProfile()
+
+            assertEquals(99999L, candidate.uid)
+            assertEquals("其他账号", candidate.name)
+            assertEquals(listOf(7 to 31037L), identified)
+            assertEquals(31037L, repository.selfUid.value)
+            assertEquals(false, repository.selfIsAdmin)
+            assertEquals(31037L, repository.observeProfile(7).first()?.uid)
+        }
+
+    @Test
+    fun `a login refusal from the HTML layer while holding a session reports an unrecognised session`() =
+        runTest {
+            assertEquals(SiteError.SessionUnrecognised, htmlFailureError(SiteError.LoginRequired, signedIn = true))
+            assertEquals(SiteError.LoginRequired, htmlFailureError(SiteError.LoginRequired, signedIn = false))
         }
 
     private suspend fun anonymousPageError(signedIn: Boolean): SiteError =
@@ -307,6 +350,25 @@ class ProfileRepositoryTest {
             .error
     }
 
+    private suspend fun htmlFailureError(
+        error: SiteError,
+        signedIn: Boolean,
+    ): SiteError {
+        val repository =
+            NetworkProfileRepository(
+                htmlSource = FakeProfileHtmlSource(response = "", error = SiteException(error)),
+                jsonSource = FakeProfileJsonSource(response = "{}"),
+                profileDao = database.profileDao(),
+                currentSessionFingerprint = { 7 },
+                isSignedIn = { signedIn },
+                clock = AppClock { 0L },
+            )
+        return runCatching { repository.profile() }
+            .exceptionOrNull()
+            .let { it as SiteException }
+            .error
+    }
+
     private companion object {
         /** A front page whose bootstrap blob parses and carries no `uid`. */
         const val ANONYMOUS_PAGE =
@@ -320,12 +382,14 @@ class ProfileRepositoryTest {
 
 private class FakeProfileHtmlSource(
     private val response: String,
+    private val error: Throwable? = null,
 ) : HtmlSource {
     var callCount = 0
         private set
 
     override suspend fun getHtml(path: String): String {
         callCount++
+        error?.let { throw it }
         return response
     }
 
