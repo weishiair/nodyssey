@@ -78,11 +78,13 @@ class ImageHostViewModel(
     private var storedConfig: ImageHostConfig = ImageHostConfig(ImageHostProvider.DEFAULT)
 
     /**
-     * Origin that owns the current custom header/form secrets in the editor, so temporarily invalid
-     * intermediate URL edits (e.g. typing `%20`) do not wipe same-origin credentials while any valid
-     * cross-origin address still clears them immediately.
+     * Per-field origins for the custom header and form secrets currently in the editor, so:
+     * - temporarily invalid intermediate URL edits (e.g. typing `%20`) do not wipe same-origin credentials;
+     * - editing or clearing one field while the URL is blank cannot strip the other field's origin;
+     * - a failed save leaves the editor's in-progress credentials bound to their own origin for retry.
      */
-    private var customSecretsOrigin: String = ""
+    private var customHeaderOrigin: String = ""
+    private var customFormFieldsOrigin: String = ""
     private var stateGeneration: Int = 0
     private var opSeq: Long = 0L
     private val deletedAtSeq = mutableMapOf<String, Long>()
@@ -102,41 +104,94 @@ class ImageHostViewModel(
     }
 
     fun updateSiteUrl(value: String) {
-        var cleared = false
+        var nextHeaderOrigin = customHeaderOrigin
+        var nextFormOrigin = customFormFieldsOrigin
         _uiState.update { state ->
-            val clearSecrets =
+            val validOrigin = value.hasImageHostOrigin()
+            val clearHeader =
                 state.provider == ImageHostProvider.CUSTOM &&
-                    value.hasImageHostOrigin() &&
-                    customSecretsOrigin.isNotBlank() &&
-                    !sameImageHostOrigin(customSecretsOrigin, value)
-            cleared = clearSecrets
+                    validOrigin &&
+                    customHeaderOrigin.isNotBlank() &&
+                    !sameImageHostOrigin(customHeaderOrigin, value)
+            val clearForm =
+                state.provider == ImageHostProvider.CUSTOM &&
+                    validOrigin &&
+                    customFormFieldsOrigin.isNotBlank() &&
+                    !sameImageHostOrigin(customFormFieldsOrigin, value)
+            val updatedCustom =
+                if (clearHeader || clearForm) {
+                    state.custom.copy(
+                        headerValue = if (clearHeader) "" else state.custom.headerValue,
+                        formFields = if (clearForm) "" else state.custom.formFields,
+                    )
+                } else {
+                    state.custom
+                }
+            nextHeaderOrigin =
+                when {
+                    clearHeader -> ""
+
+                    state.provider == ImageHostProvider.CUSTOM &&
+                        validOrigin &&
+                        customHeaderOrigin.isBlank() &&
+                        updatedCustom.headerValue.isNotBlank() -> value
+
+                    else -> customHeaderOrigin
+                }
+            nextFormOrigin =
+                when {
+                    clearForm -> ""
+
+                    state.provider == ImageHostProvider.CUSTOM &&
+                        validOrigin &&
+                        customFormFieldsOrigin.isBlank() &&
+                        updatedCustom.formFields.isNotBlank() -> value
+
+                    else -> customFormFieldsOrigin
+                }
             state.copy(
                 siteUrlInput = value,
-                custom = if (clearSecrets) state.custom.copy(headerValue = "", formFields = "") else state.custom,
+                custom = updatedCustom,
                 problem = null,
             )
         }
-        if (cleared) customSecretsOrigin = ""
+        customHeaderOrigin = nextHeaderOrigin
+        customFormFieldsOrigin = nextFormOrigin
     }
 
     fun updateToken(value: String) =
         _uiState.update { it.copy(tokenInput = value, problem = null) }
 
     fun updateCustom(transform: (CustomHostFields) -> CustomHostFields) {
-        var nextOrigin: String? = null
+        var nextHeaderOrigin = customHeaderOrigin
+        var nextFormOrigin = customFormFieldsOrigin
         _uiState.update { state ->
             val updated = transform(state.custom)
-            if (updated.headerValue != state.custom.headerValue || updated.formFields != state.custom.formFields) {
-                nextOrigin =
-                    if (updated.headerValue.isNotBlank() || updated.formFields.isNotBlank()) {
-                        state.siteUrlInput.takeIf { it.hasImageHostOrigin() }.orEmpty()
-                    } else {
-                        ""
+            val validOrigin = state.siteUrlInput.hasImageHostOrigin()
+            nextHeaderOrigin =
+                if (updated.headerValue != state.custom.headerValue) {
+                    when {
+                        updated.headerValue.isBlank() -> ""
+                        validOrigin -> state.siteUrlInput
+                        else -> customHeaderOrigin
                     }
-            }
+                } else {
+                    customHeaderOrigin
+                }
+            nextFormOrigin =
+                if (updated.formFields != state.custom.formFields) {
+                    when {
+                        updated.formFields.isBlank() -> ""
+                        validOrigin -> state.siteUrlInput
+                        else -> customFormFieldsOrigin
+                    }
+                } else {
+                    customFormFieldsOrigin
+                }
             state.copy(custom = updated, problem = null)
         }
-        nextOrigin?.let { customSecretsOrigin = it }
+        customHeaderOrigin = nextHeaderOrigin
+        customFormFieldsOrigin = nextFormOrigin
     }
 
     fun toggleCustomFields() =
@@ -201,7 +256,8 @@ class ImageHostViewModel(
                 }
                 val previousConfig = storedConfig
                 storedConfig = persisted
-                customSecretsOrigin = ""
+                customHeaderOrigin = ""
+                customFormFieldsOrigin = ""
                 if (!persisted.sameHostConnection(previousConfig)) advanceGeneration()
                 _uiState.update {
                     it.copy(
@@ -244,12 +300,21 @@ class ImageHostViewModel(
             if (!state.provider.needsSiteUrl || sameImageHostOrigin(storedConfig.siteUrl, state.siteUrlInput)) storedConfig.token else ""
         }
         val custom =
-            if (
-                state.provider == ImageHostProvider.CUSTOM &&
-                customSecretsOrigin.isNotBlank() &&
-                !sameImageHostOrigin(customSecretsOrigin, state.siteUrlInput)
-            ) {
-                state.custom.copy(headerValue = "", formFields = "")
+            if (state.provider == ImageHostProvider.CUSTOM) {
+                state.custom.copy(
+                    headerValue =
+                    if (customHeaderOrigin.isNotBlank() && !sameImageHostOrigin(customHeaderOrigin, state.siteUrlInput)) {
+                        ""
+                    } else {
+                        state.custom.headerValue
+                    },
+                    formFields =
+                    if (customFormFieldsOrigin.isNotBlank() && !sameImageHostOrigin(customFormFieldsOrigin, state.siteUrlInput)) {
+                        ""
+                    } else {
+                        state.custom.formFields
+                    },
+                )
             } else {
                 state.custom
             }
@@ -271,8 +336,10 @@ class ImageHostViewModel(
             // re-encrypted.
             val persisted = repository.config(config.provider).first()
             if (!config.matchesPersisted(persisted)) {
+                // Keep customHeaderOrigin / customFormFieldsOrigin aligned with what stays in the
+                // editor so retrying after a transient keystore refusal does not treat newly typed
+                // credentials for a new server as stale secrets from `persisted`.
                 storedConfig = persisted
-                customSecretsOrigin = customOriginFor(persisted)
                 _uiState.update {
                     it.copy(
                         connected = persisted.isConfigured,
@@ -286,7 +353,7 @@ class ImageHostViewModel(
             }
             val changedHost = !persisted.sameHostConnection(previousConfig)
             storedConfig = persisted
-            customSecretsOrigin = customOriginFor(persisted)
+            syncCustomOriginsFrom(persisted)
             if (changedHost) advanceGeneration()
             _uiState.update {
                 it.copy(
@@ -324,7 +391,8 @@ class ImageHostViewModel(
                 } else {
                     storedConfig.copy(provider = provider, token = "")
                 }
-            customSecretsOrigin = ""
+            customHeaderOrigin = ""
+            customFormFieldsOrigin = ""
             advanceGeneration()
             _uiState.update {
                 it.copy(
@@ -446,7 +514,7 @@ class ImageHostViewModel(
         connectJob = null
         val config = repository.config(provider).first()
         storedConfig = config
-        customSecretsOrigin = customOriginFor(config)
+        syncCustomOriginsFrom(config)
         advanceGeneration()
         _uiState.update {
             it.copy(
@@ -474,13 +542,18 @@ class ImageHostViewModel(
         deletedAtSeq.clear()
     }
 
-    private fun customOriginFor(config: ImageHostConfig): String =
-        if (
-            config.provider == ImageHostProvider.CUSTOM &&
-            (config.custom.headerValue.isNotBlank() || config.custom.formFields.isNotBlank()) &&
-            config.siteUrl.hasImageHostOrigin()
-        ) {
-            config.siteUrl
+    private fun syncCustomOriginsFrom(config: ImageHostConfig) {
+        customHeaderOrigin = originIfSecret(config.provider, config.custom.headerValue, config.siteUrl)
+        customFormFieldsOrigin = originIfSecret(config.provider, config.custom.formFields, config.siteUrl)
+    }
+
+    private fun originIfSecret(
+        provider: ImageHostProvider,
+        secret: String,
+        siteUrl: String,
+    ): String =
+        if (provider == ImageHostProvider.CUSTOM && secret.isNotBlank() && siteUrl.hasImageHostOrigin()) {
+            siteUrl
         } else {
             ""
         }

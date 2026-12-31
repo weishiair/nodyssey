@@ -241,6 +241,71 @@ class ImageHostViewModelTest {
         }
 
     @Test
+    fun `clearing one custom secret while the url is blank still clears the remaining secret on another server`() =
+        runTest(dispatcher) {
+            val fields = CustomHostFields(headerValue = "secretA", formFields = "token=fromA")
+            repository.store(ImageHostConfig(ImageHostProvider.CUSTOM, "https://a.example.com/upload", custom = fields))
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            viewModel.updateSiteUrl("")
+            viewModel.updateCustom { it.copy(headerValue = "") }
+            viewModel.updateSiteUrl("https://b.example.com/upload")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertEquals("", viewModel.uiState.value.custom.headerValue)
+            assertEquals("", viewModel.uiState.value.custom.formFields)
+            assertEquals("", repository.saved.single().custom.headerValue)
+            assertEquals("", repository.saved.single().custom.formFields)
+        }
+
+    @Test
+    fun `retrying a cross-origin custom save after keystore refusal keeps the new server credentials`() =
+        runTest(dispatcher) {
+            val oldFields = CustomHostFields(headerValue = "secretA", formFields = "token=fromA")
+            repository.store(ImageHostConfig(ImageHostProvider.CUSTOM, "https://a.example.com/upload", custom = oldFields))
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            viewModel.updateSiteUrl("https://b.example.com/upload")
+            viewModel.updateCustom { it.copy(headerValue = "secretB", formFields = "token=fromB") }
+
+            repository.keyStoreRefuses = true
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(AccountMessage.Info(Res.string.imagehost_key_not_stored), viewModel.uiState.value.message)
+            assertEquals("secretB", viewModel.uiState.value.custom.headerValue)
+            assertEquals("token=fromB", viewModel.uiState.value.custom.formFields)
+
+            repository.keyStoreRefuses = false
+            viewModel.save()
+            advanceUntilIdle()
+
+            val persisted = repository.config(ImageHostProvider.CUSTOM).first()
+            assertEquals("https://b.example.com/upload", persisted.siteUrl)
+            assertEquals("secretB", persisted.custom.headerValue)
+            assertEquals("token=fromB", persisted.custom.formFields)
+        }
+
+    @Test
+    fun `new credentials typed before entering a server url are bound to it and cleared on a later host switch`() =
+        runTest(dispatcher) {
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            viewModel.updateCustom { it.copy(headerValue = "secretB") }
+            viewModel.updateSiteUrl("https://b.example.com/upload")
+            assertEquals("secretB", viewModel.uiState.value.custom.headerValue)
+
+            viewModel.updateSiteUrl("https://c.example.com/upload")
+            assertEquals("", viewModel.uiState.value.custom.headerValue)
+        }
+
+    @Test
     fun `saving unchanged settings while a delete is in flight still removes the deleted image`() = runTest(dispatcher) {
         val target = item("only")
         val deleteGate = CompletableDeferred<Unit>()
