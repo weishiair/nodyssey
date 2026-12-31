@@ -7,13 +7,13 @@ import kotlin.test.assertTrue
 
 class ImageHostOriginTest {
     @Test
-    fun `matches same origin across case, default port and path differences`() {
+    fun `matches same origin across case default port and path differences`() {
         assertTrue(sameImageHostOrigin("https://img.example.com", "https://IMG.example.com:443/api/v1"))
         assertTrue(sameImageHostOrigin("http://img.example.com:80/a", "http://img.example.com/b"))
     }
 
     @Test
-    fun `rejects scheme, host, port or userinfo changes`() {
+    fun `rejects scheme host port or userinfo changes`() {
         assertFalse(sameImageHostOrigin("https://old.example.com", "https://new.example.com"))
         assertFalse(sameImageHostOrigin("https://old.example.com", "http://old.example.com"))
         assertFalse(sameImageHostOrigin("https://old.example.com", "https://old.example.com:8443"))
