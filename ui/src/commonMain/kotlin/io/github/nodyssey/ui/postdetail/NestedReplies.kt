@@ -44,14 +44,57 @@ data class NestedReplyEntry(
     val isCrossPage: Boolean,
     /** Multi-target replies stay visible in the main stream and also appear in referenced drawers. */
     val isMultiTarget: Boolean = false,
+    /** Other same-post floors this multi-target reply addressed besides [directParentFloor] and [rootFloor]. */
+    val otherTargets: List<QuoteTarget> = emptyList(),
 )
+
+/**
+ * Maximum visual indentation depth for [NestedReplyMode.TREE] on narrow screens.
+ *
+ * Depths `0..3` indent successively with elbow connectors; deeper replies align under depth 3 and
+ * display a `▸ author` target label so body prose remains comfortably readable.
+ */
+internal const val MAX_TREE_INDENT_DEPTH = 3
+
+/**
+ * One flattened row of a [NestedReplyMode.TREE] conversation forest, aligned 1:1 with
+ * [NestedReplyGraph.visibleCommentIndices].
+ */
+@Immutable
+data class TreeCommentRow(
+    val commentIndex: Int,
+    val floorNumber: Int?,
+    val rootFloor: Int?,
+    val directParentFloor: Int?,
+    val replyToAuthor: String?,
+    val depth: Int,
+    val visualDepth: Int,
+    /**
+     * Bitmask of visual rails (`0 until MAX_TREE_INDENT_DEPTH`) that exit the bottom edge of this
+     * row into the next visible row of the same root tree.
+     */
+    val outgoingRailsMask: Int,
+    val hasChildren: Boolean,
+    val isCollapsed: Boolean,
+    val totalDescendantCount: Int,
+    val isTreeStart: Boolean,
+    val isTreeEnd: Boolean,
+    val isCrossPage: Boolean,
+    val sourcePage: Int,
+    /** Out-of-band cross-page replies in this root's conversation not currently in loaded `comments`. */
+    val extraCrossPageCount: Int = 0,
+) {
+    /** True when the guide rail for visual column [level] continues below this row. */
+    fun hasOutgoingRail(level: Int): Boolean =
+        level in 0 until MAX_TREE_INDENT_DEPTH && (outgoingRailsMask and (1 shl level)) != 0
+}
 
 /**
  * Client-side conversation index built from loaded (and optionally peeked) floors.
  *
  * [childrenByRootFloor] is always computed so quote peek and conversation drawers work even when
- * [mode] is [NestedReplyMode.OFF]. Only [foldedCommentIndices] and [inlinePodChildren] depend on
- * the active presentation mode.
+ * [mode] is [NestedReplyMode.OFF]. Presentation-specific fields ([foldedCommentIndices],
+ * [visibleCommentIndices], [treeRows], and [inlinePodChildren]) depend on the active mode.
  */
 @Immutable
 data class NestedReplyGraph(
@@ -60,13 +103,16 @@ data class NestedReplyGraph(
     val childrenByRootFloor: Map<Int, List<NestedReplyEntry>> = emptyMap(),
     val rootFloorByCommentIndex: Map<Int, Int> = emptyMap(),
     val rootFloorByFloorNumber: Map<Int, Int> = emptyMap(),
+    val directParentFloorByFloor: Map<Int, Int> = emptyMap(),
     val foldedCommentIndices: Set<Int> = emptySet(),
+    val collapsedAnchorByCommentIndex: Map<Int, Int> = emptyMap(),
     val visibleCommentIndices: List<Int> = emptyList(),
+    val treeRows: List<TreeCommentRow> = emptyList(),
     val floorContentByNumber: Map<Int, PeekedFloor> = emptyMap(),
 ) {
-    /** Replies rendered inside a parent floor's inline pod; empty when nested presentation is off. */
+    /** Replies rendered inside a parent floor's inline pod; empty outside GROUPED / INLINE modes. */
     fun inlinePodChildren(rootFloor: Int): List<NestedReplyEntry> {
-        if (onlyAuthor || mode == NestedReplyMode.OFF) return emptyList()
+        if (onlyAuthor || (mode != NestedReplyMode.GROUPED && mode != NestedReplyMode.INLINE)) return emptyList()
         return childrenByRootFloor[rootFloor].orEmpty()
     }
 
@@ -77,9 +123,28 @@ data class NestedReplyGraph(
     /** The root floor of a conversation containing [floorNumber], or [floorNumber] itself if root. */
     fun rootOf(floorNumber: Int): Int = rootFloorByFloorNumber[floorNumber] ?: floorNumber
 
+    /** Ancestor floors (nearest parent first) of [floorNumber] in the single-parent reply chain. */
+    fun ancestorFloorsOf(floorNumber: Int): List<Int> {
+        val result = mutableListOf<Int>()
+        val visited = HashSet<Int>(4).apply { add(floorNumber) }
+        var current = directParentFloorByFloor[floorNumber]
+        while (current != null && visited.add(current)) {
+            result += current
+            current = directParentFloorByFloor[current]
+        }
+        return result
+    }
+
+    /** Visible floor that currently represents [foldedCommentIndex] when it is folded or collapsed. */
+    fun foldedAnchorFloor(foldedCommentIndex: Int): Int? =
+        collapsedAnchorByCommentIndex[foldedCommentIndex] ?: rootFloorByCommentIndex[foldedCommentIndex]
+
     /** Non-null in [NestedReplyMode.INLINE] when this linear floor is also nested under an earlier root. */
     fun inlineParentBadgeFloor(commentIndex: Int): Int? =
         if (!onlyAuthor && mode == NestedReplyMode.INLINE) rootFloorByCommentIndex[commentIndex] else null
+
+    /** Non-null in [NestedReplyMode.TREE] for the rendered row at [slot]. */
+    fun treeRowAt(slot: Int): TreeCommentRow? = treeRows.getOrNull(slot)
 
     companion object {
         val EMPTY = NestedReplyGraph()
@@ -179,6 +244,60 @@ internal fun extractDirectQuoteTargets(
 }
 
 /**
+ * Extracts consecutive leading same-post reply headers from [nodes] — the exact set of leading
+ * quote references and quoted blocks that [nestedPreviewSummary] strips before the first real body
+ * content, excluding mid-body mentions and cross-post references.
+ */
+internal fun extractLeadingQuoteTargets(
+    nodes: List<RichNode>,
+    selfFloor: Int?,
+    currentPostId: Long = 0L,
+): List<QuoteTarget> {
+    val result = mutableListOf<QuoteTarget>()
+    val seenFloors = HashSet<Int>()
+
+    fun recordIfHeader(ref: InlineNode.QuoteRef): Boolean {
+        if (!isSamePostQuoteRef(ref, currentPostId)) return false
+        val refFloor = NodeSeekSite.parseFloorNumber(ref.floor) ?: return false
+        if (selfFloor != null && refFloor !in 0 until selfFloor) return false
+        if (refFloor >= 0 && seenFloors.add(refFloor)) {
+            result += QuoteTarget(floor = refFloor, author = ref.name)
+        }
+        return true
+    }
+
+    for (node in nodes) {
+        when (node) {
+            is RichNode.Quote -> {
+                val quoteRef = node.children
+                    .filterIsInstance<RichNode.Paragraph>()
+                    .firstOrNull()
+                    ?.inlines
+                    ?.firstOrNull() as? InlineNode.QuoteRef
+                if (quoteRef != null && recordIfHeader(quoteRef)) continue
+                return result
+            }
+
+            is RichNode.Paragraph -> {
+                for (inline in node.inlines) {
+                    when (inline) {
+                        is InlineNode.Text -> if (inline.text.isNotBlank()) return result
+                        InlineNode.LineBreak -> Unit
+                        is InlineNode.QuoteRef -> if (!recordIfHeader(inline)) return result
+                        is InlineNode.Link -> if (inline.text.isNotBlank()) return result
+                        is InlineNode.Image -> if (!inline.alt.isNullOrBlank()) return result
+                        is InlineNode.Sticker -> return result
+                    }
+                }
+            }
+
+            else -> return result
+        }
+    }
+    return result
+}
+
+/**
  * Builds the two-level conversation graph over [comments] and any out-of-band [peekedFloors].
  *
  * Pinned replies, page-1 featured copies and multi-target replies are never folded away from the
@@ -196,6 +315,7 @@ internal fun buildNestedReplyGraph(
     showBlockedContent: Boolean = false,
     postId: Long = 0L,
     peekedFloors: Map<Int, PeekedFloor> = emptyMap(),
+    collapsedTreeFloors: Set<Int> = emptySet(),
 ): NestedReplyGraph {
     if (comments.isEmpty() && peekedFloors.isEmpty()) return NestedReplyGraph(mode = mode, onlyAuthor = onlyAuthor)
 
@@ -279,6 +399,8 @@ internal fun buildNestedReplyGraph(
 
     val groupedByRoot = LinkedHashMap<Int, MutableList<NestedReplyEntry>>()
     val rootByCommentIndex = HashMap<Int, Int>()
+    val directParentByFloor = HashMap<Int, Int>()
+    val directAuthorByFloor = HashMap<Int, String>()
     val foldedIndices = HashSet<Int>()
 
     for ((floor, item) in floorContentByNumber) {
@@ -296,6 +418,8 @@ internal fun buildNestedReplyGraph(
             val parentAuthor = floorContentByNumber[direct.floor]?.content?.authorName
                 ?.takeIf(String::isNotBlank)
                 ?: direct.author
+            directParentByFloor[floor] = direct.floor
+            directAuthorByFloor[floor] = parentAuthor
             val entry =
                 NestedReplyEntry(
                     commentIndex = commentIndex,
@@ -319,26 +443,40 @@ internal fun buildNestedReplyGraph(
         } else {
             // Multi-target replies stay visible in the main stream, while also showing up inside
             // each referenced root's conversation so readers inspecting a thread do not miss them.
-            val attachedRoots = HashSet<Int>()
+            // Group by resolved root and prefer the root itself when both a root and its child are
+            // quoted so the attached entry does not depend on the author's quote order.
+            val targetsByRoot = LinkedHashMap<Int, MutableList<QuoteTarget>>()
             for (target in targets) {
                 if (target.floor <= 0 || target.floor !in floorContentByNumber) continue
                 val rootFloor = resolveRoot(target.floor) ?: target.floor
-                if (!attachedRoots.add(rootFloor)) continue
+                targetsByRoot.getOrPut(rootFloor) { mutableListOf() }.add(target)
+            }
+            val leadingTargets = extractLeadingQuoteTargets(
+                nodes = item.content.nodes,
+                selfFloor = floor,
+                currentPostId = postId,
+            )
+            val leadingFloors = leadingTargets.mapTo(HashSet(leadingTargets.size)) { it.floor }
+            for ((rootFloor, rootTargets) in targetsByRoot) {
+                val candidates = rootTargets.filter { it.floor in leadingFloors }.ifEmpty { rootTargets }
+                val primaryTarget = candidates.firstOrNull { it.floor == rootFloor } ?: candidates.first()
                 val rootSourcePage = floorContentByNumber[rootFloor]?.page ?: NodeSeekSite.pageOfFloor(rootFloor)
-                val parentAuthor = floorContentByNumber[target.floor]?.content?.authorName
+                val parentAuthor = floorContentByNumber[primaryTarget.floor]?.content?.authorName
                     ?.takeIf(String::isNotBlank)
-                    ?: target.author
+                    ?: primaryTarget.author
+                val otherTargets = leadingTargets.filter { it.floor != primaryTarget.floor && it.floor != rootFloor }
                 groupedByRoot.getOrPut(rootFloor) { mutableListOf() }.add(
                     NestedReplyEntry(
                         commentIndex = commentIndex,
                         comment = item.content,
                         floorNumber = floor,
                         sourcePage = item.page,
-                        directParentFloor = target.floor,
+                        directParentFloor = primaryTarget.floor,
                         rootFloor = rootFloor,
                         replyToAuthor = parentAuthor,
                         isCrossPage = item.page != rootSourcePage,
                         isMultiTarget = true,
+                        otherTargets = otherTargets,
                     ),
                 )
             }
@@ -348,6 +486,36 @@ internal fun buildNestedReplyGraph(
     val sortedChildren = groupedByRoot.mapValues { (_, list) ->
         list.sortedBy(NestedReplyEntry::floorNumber)
     }
+
+    if (!onlyAuthor && mode == NestedReplyMode.TREE) {
+        val treeProjection =
+            buildTreeProjection(
+                comments = comments,
+                commentSourcePages = commentSourcePages,
+                isCrossPageHotCopy = isCrossPageHotCopy,
+                loadedIndexByFloor = loadedIndexByFloor,
+                floorContentByNumber = floorContentByNumber,
+                directParentByFloor = directParentByFloor,
+                directAuthorByFloor = directAuthorByFloor,
+                sortedChildrenByRoot = sortedChildren,
+                showBlockedContent = showBlockedContent,
+                collapsedTreeFloors = collapsedTreeFloors,
+            )
+        return NestedReplyGraph(
+            mode = mode,
+            onlyAuthor = false,
+            childrenByRootFloor = sortedChildren,
+            rootFloorByCommentIndex = rootByCommentIndex,
+            rootFloorByFloorNumber = resolvedRootByFloor,
+            directParentFloorByFloor = directParentByFloor,
+            foldedCommentIndices = treeProjection.collapsedCommentIndices,
+            collapsedAnchorByCommentIndex = treeProjection.collapsedAnchorByCommentIndex,
+            visibleCommentIndices = treeProjection.visibleCommentIndices,
+            treeRows = treeProjection.treeRows,
+            floorContentByNumber = floorContentByNumber,
+        )
+    }
+
     val visibleIndices =
         if (foldedIndices.isEmpty()) {
             comments.indices.toList()
@@ -361,24 +529,440 @@ internal fun buildNestedReplyGraph(
         childrenByRootFloor = sortedChildren,
         rootFloorByCommentIndex = rootByCommentIndex,
         rootFloorByFloorNumber = resolvedRootByFloor,
+        directParentFloorByFloor = directParentByFloor,
         foldedCommentIndices = foldedIndices,
         visibleCommentIndices = visibleIndices,
         floorContentByNumber = floorContentByNumber,
     )
 }
 
+private class TreeProjection(
+    val visibleCommentIndices: List<Int>,
+    val treeRows: List<TreeCommentRow>,
+    val collapsedCommentIndices: Set<Int>,
+    val collapsedAnchorByCommentIndex: Map<Int, Int>,
+)
+
+private class PendingTreeRow(
+    val commentIndex: Int,
+    val floorNumber: Int?,
+    val rootFloor: Int?,
+    val directParentFloor: Int?,
+    val replyToAuthor: String?,
+    val depth: Int,
+    val visualDepth: Int,
+    val hasChildren: Boolean,
+    val isCollapsed: Boolean,
+    val totalDescendantCount: Int,
+    val isCrossPage: Boolean,
+    val sourcePage: Int,
+)
+
+private class TreeVisitFrame(
+    val commentIndex: Int,
+    val floor: Int?,
+    val depth: Int,
+    val directParentFloor: Int?,
+    val replyToAuthor: String?,
+)
+
+private fun buildTreeProjection(
+    comments: List<PostContent>,
+    commentSourcePages: List<Int>,
+    isCrossPageHotCopy: (Int) -> Boolean,
+    loadedIndexByFloor: Map<Int, Int>,
+    floorContentByNumber: Map<Int, PeekedFloor>,
+    directParentByFloor: Map<Int, Int>,
+    directAuthorByFloor: Map<Int, String>,
+    sortedChildrenByRoot: Map<Int, List<NestedReplyEntry>>,
+    showBlockedContent: Boolean,
+    collapsedTreeFloors: Set<Int>,
+): TreeProjection {
+    val attachedChildIndices = HashSet<Int>()
+    val loadedChildrenByParentFloor = HashMap<Int, MutableList<Int>>()
+    val nearestLoadedForUnloaded = HashMap<Int, Int>()
+    val loadedRootByFloor = HashMap<Int, Int>(loadedIndexByFloor.size)
+
+    fun nearestLoadedParentFloor(floor: Int): Int? {
+        val firstParent = directParentByFloor[floor] ?: return null
+        if (firstParent in loadedIndexByFloor) return firstParent
+        nearestLoadedForUnloaded[firstParent]?.let { cached ->
+            return cached.takeIf { it > 0 }
+        }
+        var current: Int = firstParent
+        var path: MutableList<Int>? = null
+        val visited = HashSet<Int>(4).apply { add(floor) }
+        var resolved = 0
+        while (visited.add(current)) {
+            if (current in loadedIndexByFloor) {
+                resolved = current
+                break
+            }
+            val cached = nearestLoadedForUnloaded[current]
+            if (cached != null) {
+                resolved = cached
+                break
+            }
+            if (path == null) path = mutableListOf(current) else path.add(current)
+            current = directParentByFloor[current] ?: break
+        }
+        path?.forEach { node -> nearestLoadedForUnloaded[node] = resolved }
+        return resolved.takeIf { it > 0 }
+    }
+
+    // Path-compressed resolution guarantees amortized O(n) work even on deep linear reply chains.
+    fun loadedRootFloorOf(startLoadedFloor: Int): Int {
+        loadedRootByFloor[startLoadedFloor]?.let { return it }
+        val firstParent = nearestLoadedParentFloor(startLoadedFloor)
+            ?: run {
+                loadedRootByFloor[startLoadedFloor] = startLoadedFloor
+                return startLoadedFloor
+            }
+        loadedRootByFloor[firstParent]?.let { cachedRoot ->
+            loadedRootByFloor[startLoadedFloor] = cachedRoot
+            return cachedRoot
+        }
+        var current: Int = firstParent
+        var path: MutableList<Int>? = null
+        val visited = HashSet<Int>(4).apply { add(startLoadedFloor) }
+        while (true) {
+            loadedRootByFloor[current]?.let { cachedRoot ->
+                current = cachedRoot
+                break
+            }
+            if (!visited.add(current)) break
+            val next = nearestLoadedParentFloor(current) ?: break
+            if (path == null) path = mutableListOf(current) else path.add(current)
+            current = next
+        }
+        loadedRootByFloor[startLoadedFloor] = current
+        loadedRootByFloor[current] = current
+        path?.forEach { node -> loadedRootByFloor[node] = current }
+        return current
+    }
+
+    for (index in comments.indices) {
+        if (isCrossPageHotCopy(index)) continue
+        val floor = NodeSeekSite.parseFloorNumber(comments[index].floor) ?: continue
+        // Build the on-screen tree strictly from loaded ancestors so peeking an unloaded cross-page
+        // root (e.g. #1 while reading page 2's #11 -> #12) never detaches #12 from #11.
+        val loadedParent = nearestLoadedParentFloor(floor) ?: continue
+        val loadedRootFloor = loadedRootFloorOf(loadedParent)
+        loadedRootByFloor[floor] = loadedRootFloor
+        val loadedRootContent = floorContentByNumber[loadedRootFloor]?.content
+        val rootIsHiddenBlocked = loadedRootContent?.isBlocked == true && !showBlockedContent
+        if (rootIsHiddenBlocked) continue
+        attachedChildIndices += index
+        loadedChildrenByParentFloor.getOrPut(loadedParent) { mutableListOf() }.add(index)
+    }
+
+    loadedChildrenByParentFloor.values.forEach { children ->
+        children.sortBy { NodeSeekSite.parseFloorNumber(comments[it].floor) ?: Int.MAX_VALUE }
+    }
+
+    val descendantCounts = HashMap<Int, Int>(loadedChildrenByParentFloor.size)
+    fun countDescendants(startFloor: Int): Int {
+        descendantCounts[startFloor]?.let { return it }
+        val pending = ArrayDeque<Int>()
+        val order = ArrayList<Int>()
+        pending.addLast(startFloor)
+        while (pending.isNotEmpty()) {
+            val floor = pending.removeLast()
+            if (floor in descendantCounts) continue
+            val children = loadedChildrenByParentFloor[floor]
+            if (children == null) {
+                descendantCounts[floor] = 0
+                continue
+            }
+            order += floor
+            for (childIndex in children) {
+                val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                if (childFloor != null && childFloor !in descendantCounts) {
+                    pending.addLast(childFloor)
+                }
+            }
+        }
+        for (i in order.lastIndex downTo 0) {
+            val floor = order[i]
+            var total = 0
+            for (childIndex in loadedChildrenByParentFloor[floor].orEmpty()) {
+                total += 1
+                val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                if (childFloor != null) total += descendantCounts[childFloor] ?: 0
+            }
+            descendantCounts[floor] = total
+        }
+        return descendantCounts[startFloor] ?: 0
+    }
+
+    val visibleIndices = ArrayList<Int>(comments.size)
+    val rows = ArrayList<TreeCommentRow>(comments.size)
+    val collapsedIndices = HashSet<Int>()
+    val collapsedAnchors = HashMap<Int, Int>()
+
+    fun recordCollapsedSubtree(parentFloor: Int, anchorFloor: Int) {
+        val stack = ArrayDeque<Int>()
+        loadedChildrenByParentFloor[parentFloor]?.forEach(stack::addLast)
+        while (stack.isNotEmpty()) {
+            val childIndex = stack.removeLast()
+            if (collapsedIndices.add(childIndex)) {
+                collapsedAnchors[childIndex] = anchorFloor
+                val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                if (childFloor != null) {
+                    loadedChildrenByParentFloor[childFloor]?.forEach(stack::addLast)
+                }
+            }
+        }
+    }
+
+    for (rootIndex in comments.indices) {
+        if (rootIndex in attachedChildIndices) continue
+        val isHotCopy = isCrossPageHotCopy(rootIndex)
+        val rootFloor = NodeSeekSite.parseFloorNumber(comments[rootIndex].floor)
+        val rootPage = commentSourcePages.getOrNull(rootIndex)
+            ?: rootFloor?.let(NodeSeekSite::pageOfFloor)
+            ?: 1
+        val treeBuffer = ArrayList<PendingTreeRow>()
+        val visitStack = ArrayDeque<TreeVisitFrame>()
+        visitStack.addLast(
+            TreeVisitFrame(
+                commentIndex = rootIndex,
+                floor = rootFloor,
+                depth = 0,
+                directParentFloor = null,
+                replyToAuthor = null,
+            ),
+        )
+        while (visitStack.isNotEmpty()) {
+            val frame = visitStack.removeLast()
+            val children =
+                if (!isHotCopy && frame.floor != null) {
+                    loadedChildrenByParentFloor[frame.floor].orEmpty()
+                } else {
+                    emptyList()
+                }
+            val hasChildren = children.isNotEmpty()
+            val isCollapsed = hasChildren && frame.floor != null && frame.floor in collapsedTreeFloors
+            val totalDescendants = if (hasChildren && frame.floor != null) countDescendants(frame.floor) else 0
+            val commentPage = commentSourcePages.getOrNull(frame.commentIndex)
+                ?: frame.floor?.let(NodeSeekSite::pageOfFloor)
+                ?: rootPage
+            treeBuffer +=
+                PendingTreeRow(
+                    commentIndex = frame.commentIndex,
+                    floorNumber = frame.floor,
+                    rootFloor = rootFloor,
+                    directParentFloor = frame.directParentFloor,
+                    replyToAuthor = frame.replyToAuthor,
+                    depth = frame.depth,
+                    visualDepth = frame.depth.coerceAtMost(MAX_TREE_INDENT_DEPTH),
+                    hasChildren = hasChildren,
+                    isCollapsed = isCollapsed,
+                    totalDescendantCount = totalDescendants,
+                    isCrossPage = frame.depth > 0 && commentPage != rootPage,
+                    sourcePage = commentPage,
+                )
+            if (hasChildren && frame.floor != null) {
+                if (isCollapsed) {
+                    recordCollapsedSubtree(frame.floor, anchorFloor = frame.floor)
+                } else {
+                    for (i in children.lastIndex downTo 0) {
+                        val childIndex = children[i]
+                        val childFloor = NodeSeekSite.parseFloorNumber(comments[childIndex].floor)
+                        val trueParent = childFloor?.let(directParentByFloor::get) ?: frame.floor
+                        val targetAuthor =
+                            childFloor?.let(directAuthorByFloor::get)
+                                ?: floorContentByNumber[trueParent]?.content?.authorName
+                        visitStack.addLast(
+                            TreeVisitFrame(
+                                commentIndex = childIndex,
+                                floor = childFloor,
+                                depth = frame.depth + 1,
+                                directParentFloor = trueParent,
+                                replyToAuthor = targetAuthor,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        val outgoingMasks = IntArray(treeBuffer.size)
+        var activeBelow = 0
+        for (i in treeBuffer.lastIndex downTo 0) {
+            outgoingMasks[i] = activeBelow
+            val v = treeBuffer[i].visualDepth
+            activeBelow = activeBelow and ((1 shl v) - 1)
+            if (v > 0) activeBelow = activeBelow or (1 shl (v - 1))
+        }
+
+        val extraCrossPage =
+            if (!isHotCopy && rootFloor != null) {
+                sortedChildrenByRoot[rootFloor].orEmpty().count { it.commentIndex == null }
+            } else {
+                0
+            }
+
+        for (i in treeBuffer.indices) {
+            val pending = treeBuffer[i]
+            val isEnd = i == treeBuffer.lastIndex
+            visibleIndices += pending.commentIndex
+            rows +=
+                TreeCommentRow(
+                    commentIndex = pending.commentIndex,
+                    floorNumber = pending.floorNumber,
+                    rootFloor = pending.rootFloor,
+                    directParentFloor = pending.directParentFloor,
+                    replyToAuthor = pending.replyToAuthor,
+                    depth = pending.depth,
+                    visualDepth = pending.visualDepth,
+                    outgoingRailsMask = outgoingMasks[i],
+                    hasChildren = pending.hasChildren,
+                    isCollapsed = pending.isCollapsed,
+                    totalDescendantCount = pending.totalDescendantCount,
+                    isTreeStart = i == 0,
+                    isTreeEnd = isEnd,
+                    isCrossPage = pending.isCrossPage,
+                    sourcePage = pending.sourcePage,
+                    extraCrossPageCount = if (isEnd) extraCrossPage else 0,
+                )
+        }
+    }
+
+    return TreeProjection(
+        visibleCommentIndices = visibleIndices,
+        treeRows = rows,
+        collapsedCommentIndices = collapsedIndices,
+        collapsedAnchorByCommentIndex = collapsedAnchors,
+    )
+}
+
 /**
- * Produces a concise summary for an inline nested-reply preview row, stripping the redundant
- * leading quote reference and quoted block that merely repeat the parent floor above it.
+ * Strips the redundant outer blockquote and/or leading `@parent #N` quote reference that merely
+ * repeat [directParentFloor] when this reply is already positioned directly under that parent in
+ * [NestedReplyMode.TREE]. Falls back to [nodes] untouched if stripping would leave an empty body.
+ */
+internal fun nodesWithoutDirectParentQuote(
+    nodes: List<RichNode>,
+    directParentFloor: Int,
+    currentPostId: Long = 0L,
+): List<RichNode> {
+    if (nodes.isEmpty() || directParentFloor <= 0) return nodes
+    var strippedQuote = false
+    var strippedLeadingRef = false
+    val result = ArrayList<RichNode>(nodes.size)
+
+    for (node in nodes) {
+        when (node) {
+            is RichNode.Quote -> {
+                if (!strippedQuote && !strippedLeadingRef && result.isEmpty()) {
+                    val quoteRef = node.children
+                        .filterIsInstance<RichNode.Paragraph>()
+                        .firstOrNull()
+                        ?.inlines
+                        ?.firstOrNull() as? InlineNode.QuoteRef
+                    val quoteFloor = quoteRef
+                        ?.takeIf { isSamePostQuoteRef(it, currentPostId) }
+                        ?.let { NodeSeekSite.parseFloorNumber(it.floor) }
+                    if (quoteFloor == directParentFloor) {
+                        strippedQuote = true
+                        continue
+                    }
+                }
+                result += node
+            }
+
+            is RichNode.Paragraph -> {
+                if (!strippedLeadingRef && result.isEmpty()) {
+                    val trimmed = stripLeadingParentRef(node.inlines, directParentFloor, currentPostId)
+                    if (trimmed != null) {
+                        strippedLeadingRef = true
+                        if (trimmed.isNotEmpty()) result += RichNode.Paragraph(trimmed)
+                        continue
+                    }
+                }
+                result += node
+            }
+
+            else -> result += node
+        }
+    }
+    return result.ifEmpty { nodes }
+}
+
+private fun stripLeadingParentRef(
+    inlines: List<InlineNode>,
+    directParentFloor: Int,
+    currentPostId: Long,
+): List<InlineNode>? {
+    var refIndex = -1
+    for (i in inlines.indices) {
+        when (val inline = inlines[i]) {
+            is InlineNode.Text -> if (inline.text.isNotBlank()) return null
+
+            InlineNode.LineBreak -> continue
+
+            is InlineNode.QuoteRef -> {
+                if (!isSamePostQuoteRef(inline, currentPostId)) return null
+                if (NodeSeekSite.parseFloorNumber(inline.floor) != directParentFloor) return null
+                refIndex = i
+                break
+            }
+
+            else -> return null
+        }
+    }
+    if (refIndex < 0) return null
+    val remaining = ArrayList<InlineNode>(inlines.size - refIndex - 1)
+    var trimmingLead = true
+    for (i in (refIndex + 1) until inlines.size) {
+        val inline = inlines[i]
+        if (trimmingLead) {
+            when (inline) {
+                InlineNode.LineBreak -> continue
+
+                is InlineNode.Text -> {
+                    val trimmed = inline.text.trimStart()
+                    if (trimmed.isNotEmpty()) {
+                        remaining += InlineNode.Text(trimmed)
+                        trimmingLead = false
+                    }
+                }
+
+                else -> {
+                    remaining += inline
+                    trimmingLead = false
+                }
+            }
+        } else {
+            remaining += inline
+        }
+    }
+    return remaining
+}
+
+/**
+ * Produces a concise summary for an inline nested-reply preview row, stripping leading same-post
+ * reply headers (consecutive quote references and quoted blocks) while preserving mid-body and
+ * cross-post references.
  */
 internal fun PostContent.nestedPreviewSummary(
     stickerFallback: String,
     directParentFloor: Int? = null,
     currentPostId: Long = 0L,
 ): NestedReplySummary {
+    val selfFloor = NodeSeekSite.parseFloorNumber(floor)
     val stickerUrls = mutableSetOf<String>()
+
+    fun isLeadingReplyRef(ref: InlineNode.QuoteRef): Boolean {
+        if (!isSamePostQuoteRef(ref, currentPostId)) return false
+        val refFloor = NodeSeekSite.parseFloorNumber(ref.floor) ?: return false
+        if (directParentFloor != null && refFloor == directParentFloor) return true
+        return selfFloor == null || refFloor in 0 until selfFloor
+    }
+
     val text = buildAnnotatedString {
-        var strippedLeadingRef = false
+        var inLeadingHeader = true
         val pending = StringBuilder()
 
         // Normalize whitespace before inserting each sticker so its inline range stays intact.
@@ -389,29 +973,43 @@ internal fun PostContent.nestedPreviewSummary(
             pending.clear()
         }
 
-        fun appendLine(inlines: List<InlineNode>, stripParent: Boolean = false) {
-            pending.append(' ')
+        fun appendLine(inlines: List<InlineNode>, stripLeadingRefs: Boolean = false) {
+            if (!inLeadingHeader) pending.append(' ')
             for (inline in inlines) {
                 when (inline) {
-                    is InlineNode.Text -> pending.append(inline.text)
+                    is InlineNode.Text -> {
+                        if (stripLeadingRefs && inLeadingHeader && inline.text.isBlank()) continue
+                        if (inline.text.isNotBlank()) inLeadingHeader = false
+                        pending.append(inline.text)
+                    }
 
-                    is InlineNode.Link -> pending.append(inline.text)
+                    is InlineNode.Link -> {
+                        if (inline.text.isNotBlank()) inLeadingHeader = false
+                        pending.append(inline.text)
+                    }
 
-                    is InlineNode.Image -> inline.alt?.let(pending::append)
+                    is InlineNode.Image -> {
+                        inline.alt?.let { alt ->
+                            if (alt.isNotBlank()) inLeadingHeader = false
+                            pending.append(alt)
+                        }
+                    }
 
-                    InlineNode.LineBreak -> pending.append(' ')
+                    InlineNode.LineBreak -> {
+                        if (stripLeadingRefs && inLeadingHeader) continue
+                        pending.append(' ')
+                    }
 
                     is InlineNode.QuoteRef -> {
-                        if (stripParent && !strippedLeadingRef && isSamePostQuoteRef(inline, currentPostId) &&
-                            (directParentFloor == null || NodeSeekSite.parseFloorNumber(inline.floor) == directParentFloor)
-                        ) {
-                            strippedLeadingRef = true
+                        if (stripLeadingRefs && inLeadingHeader && isLeadingReplyRef(inline)) {
                             continue
                         }
+                        inLeadingHeader = false
                         pending.append("@${inline.name} ${inline.floor}")
                     }
 
                     is InlineNode.Sticker -> {
+                        inLeadingHeader = false
                         val label = inline.alt?.trim().orEmpty().ifEmpty { stickerFallback }
                         if (inline.url.isBlank()) {
                             pending.append(label)
@@ -438,26 +1036,30 @@ internal fun PostContent.nestedPreviewSummary(
         for (node in nodes) {
             when (node) {
                 is RichNode.Quote -> {
-                    // Skip the outer blockquote when it repeats the parent we are already sitting under.
+                    // Skip leading blockquotes that quote earlier floors in this thread.
                     val quoteRef = node.children
                         .filterIsInstance<RichNode.Paragraph>()
                         .firstOrNull()
                         ?.inlines
                         ?.firstOrNull() as? InlineNode.QuoteRef
-                    val quoteFloor = quoteRef
-                        ?.takeIf { isSamePostQuoteRef(it, currentPostId) }
-                        ?.let { NodeSeekSite.parseFloorNumber(it.floor) }
-                    if (directParentFloor != null && quoteFloor == directParentFloor) continue
+                    if (inLeadingHeader && quoteRef != null && isLeadingReplyRef(quoteRef)) continue
+                    inLeadingHeader = false
                     appendParagraphs(node.children)
                 }
 
-                is RichNode.Paragraph -> appendLine(node.inlines, stripParent = true)
+                is RichNode.Paragraph -> appendLine(node.inlines, stripLeadingRefs = true)
 
-                is RichNode.Heading -> appendLine(node.inlines)
+                is RichNode.Heading -> {
+                    inLeadingHeader = false
+                    appendLine(node.inlines)
+                }
 
-                is RichNode.ListBlock -> node.items.firstOrNull()?.let(::appendParagraphs)
+                is RichNode.ListBlock -> {
+                    inLeadingHeader = false
+                    node.items.firstOrNull()?.let(::appendParagraphs)
+                }
 
-                else -> Unit
+                else -> inLeadingHeader = false
             }
         }
         flushText(last = true)

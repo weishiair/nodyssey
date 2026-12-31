@@ -52,6 +52,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             PostListRoute(
                 viewModel = viewModel,
                 feedStates = homeFeedStates,
+                onManualRefresh = notificationsViewModel::refreshFromHome,
                 // The whole of what the row is already showing, not just the id: the thread
                 // draws these four before the network answers, and they are what the row's own
                 // title, avatar, name and board tag fly into.
@@ -103,7 +104,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
             // A user result now has a screen of its own, so it stays in the app. Finding
             // yourself in search must open the same self-shaped space 我的 opens.
             onUserClick = openSpace,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onSignIn = { backStack.add(SignInKey) },
             onOpenBrowser = openWebUrl,
             onVerify = { backStack.add(WebKey(it, siteTitle, WebViewGoal.CHALLENGE)) },
@@ -162,7 +163,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
         MessageThreadRoute(
             viewModel = viewModel,
             showBackButton = !(isListDetailExpanded() && backStack.hidesDetailBackButton(key, LocalIosPad.current)),
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
@@ -212,6 +213,7 @@ internal fun EntryProviderScope<NavKey>.tabRootEntries(nav: StackEntryScope) = w
                 history = { backStack.add(ReadHistoryKey) },
                 following = { backStack.add(FollowKey()) },
                 followers = { backStack.add(FollowKey(showFollowers = true)) },
+                userNotes = { backStack.add(UserNotesKey) },
                 credit = { backStack.add(CreditKey) },
                 stardust = { backStack.add(StardustKey) },
                 invite = { backStack.add(InviteKey) },

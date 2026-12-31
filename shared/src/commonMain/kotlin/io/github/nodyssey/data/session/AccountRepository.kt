@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,10 @@ class AccountRepository(
     private val stopPlatformRequests: suspend () -> Unit,
     private val scope: CoroutineScope,
     private val legacyAttendance: suspend () -> AutoAttendanceConfig = { AutoAttendanceConfig() },
+    /** Stops only requests that share the forum cookie store; keeps notifications and unrelated clients intact. */
+    private val stopSessionRequests: suspend () -> Unit = stopPlatformRequests,
+    /** Read-only profile lookup for verifying candidate cookies without mutating caches or history ownership. */
+    private val verifyProfile: suspend () -> UserProfile = { currentProfile(true) },
 ) {
     private val mutableState = MutableStateFlow(AccountsState())
     val state = mutableState.asStateFlow()
@@ -69,7 +74,9 @@ class AccountRepository(
                 publish()
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                requests.resume()
+                // Keep the request gate closed when a quarantine cleanup did not finish so
+                // residual untrusted cookies cannot drive requests after a failed relaunch clear.
+                if (!hasPendingQuarantineCleanup()) requests.resume()
                 publish(failure = AccountFailure.STORAGE)
             } finally {
                 ready.complete(Unit)
@@ -90,10 +97,10 @@ class AccountRepository(
             previous = checkNotNull(vault.recovery)
             cookies.replace(previous.cookies)
         }
-        val clearingQuarantine = previous.previousUid == null && previous.cookies.isEmpty() && vault.quarantined.isNotEmpty()
+        val clearingQuarantine = hasPendingQuarantineCleanup()
+        if (clearingQuarantine) check(!session.peek().isSignedIn) { "Could not clear the invalid login" }
         local.clear(evictDownloads = clearingQuarantine)
         session.sync()
-        if (clearingQuarantine) check(!session.state.value.isSignedIn) { "Could not clear the invalid login" }
         local.restore(previous.local)
         val next = vault.copy(activeUid = previous.previousUid, recovery = null)
         store.write(next)
@@ -101,33 +108,55 @@ class AccountRepository(
         requests.resume()
     }
 
+    private fun hasPendingQuarantineCleanup(): Boolean =
+        vault.recovery?.let { it.previousUid == null && it.cookies.isEmpty() } == true &&
+            vault.quarantined.isNotEmpty()
+
     private suspend fun restoreActiveCookies() {
         // Session-only platform cookies may disappear when the process exits. A saved account
         // still owns the active draft files, so restore its cookies before drawing.
         if (vault.pending != null || session.peek().isSignedIn) return
         val active = vault.accounts.find { it.account.uid == vault.activeUid } ?: return
-        requests.pause()
-        stopPlatformRequests()
-        try {
-            cookies.replace(active.cookies)
-        } catch (_: InvalidAccountCookieSnapshot) {
-            // The files may be newer than the last saved snapshot. Preserve them for this UID,
-            // but never attribute them to whoever signs in after this recovery.
-            quarantineCookies(PendingAccount(active.account.uid, active.cookies, local.capture()))
-            recoverInterruptedChange()
+        if (active.cookies.isBlank()) {
+            if (!active.account.needsSignIn) {
+                val parked = active.copy(account = active.account.copy(needsSignIn = true))
+                val next = vault.copy(
+                    accounts = vault.accounts.map { if (it.account.uid == active.account.uid) parked else it },
+                    navigationKey = Uuid.random().toString(),
+                )
+                store.write(next)
+                vault = next
+            }
             return
         }
-        session.sync()
-        if (!session.state.value.isSignedIn) {
-            val parked = active.copy(account = active.account.copy(needsSignIn = true))
-            val next = vault.copy(
-                accounts = vault.accounts.map { if (it.account.uid == active.account.uid) parked else it },
-                navigationKey = Uuid.random().toString(),
-            )
-            store.write(next)
-            vault = next
+        var quarantined = false
+        try {
+            requests.pause(accountChange = false)
+            stopSessionRequests()
+            try {
+                cookies.replace(active.cookies)
+            } catch (_: InvalidAccountCookieSnapshot) {
+                // The files may be newer than the last saved snapshot. Preserve them for this UID,
+                // but never attribute them to whoever signs in after this recovery.
+                quarantineCookies(PendingAccount(active.account.uid, active.cookies, local.capture()))
+                quarantined = true
+            }
+            if (!quarantined) {
+                session.sync()
+                if (!session.state.value.isSignedIn) {
+                    val parked = active.copy(account = active.account.copy(needsSignIn = true))
+                    val next = vault.copy(
+                        accounts = vault.accounts.map { if (it.account.uid == active.account.uid) parked else it },
+                        navigationKey = Uuid.random().toString(),
+                    )
+                    store.write(next)
+                    vault = next
+                }
+            }
+        } finally {
+            withContext(NonCancellable) { requests.resume() }
         }
-        requests.resume()
+        if (quarantined) recoverInterruptedChange()
     }
 
     private suspend fun quarantineCookies(previous: PendingAccount) {
@@ -153,11 +182,164 @@ class AccountRepository(
         vault = next
     }
 
+    private suspend fun quarantineSavedSnapshot(active: StoredAccount) {
+        val next = vault.copy(
+            accounts = vault.accounts.map { entry ->
+                if (entry.account.uid == active.account.uid) {
+                    entry.copy(cookies = "")
+                } else {
+                    entry
+                }
+            },
+            quarantined = (vault.quarantined + PendingAccount(active.account.uid, active.cookies, active.local)).distinct(),
+        )
+        store.write(next)
+        vault = next
+    }
+
     suspend fun awaitReady() = ready.await()
     suspend fun <T> runWork(block: suspend () -> T): T {
         awaitReady()
         return requests.run(block)
     }
+
+    /**
+     * Replays the active saved account's cookies when the live browser jar differs from the vault,
+     * and verifies with the server that the restored cookies still authenticate the same account.
+     *
+     * Returns `true` only when the server accepts the restored cookies for [AccountVault.activeUid].
+     * If replaying or server verification fails (or returns another account), the previous live
+     * cookies are restored before publishing anything so stale vault data can never overwrite a
+     * newer valid credential.
+     */
+    suspend fun restoreActiveSessionCookies(): Boolean =
+        withContext(scope.coroutineContext.minusKey(Job)) {
+            awaitReady()
+            if (!userAction.tryLock()) return@withContext false
+            try {
+                refreshJob?.cancel()
+                mutex.withLock {
+                    if (!vaultLoaded || vault.pending != null || vault.recovery != null) return@withLock false
+                    val active = vault.accounts.find { it.account.uid == vault.activeUid } ?: return@withLock false
+                    if (active.cookies.isBlank()) return@withLock false
+                    val currentCookies =
+                        runCatchingExceptCancellation { cookies.capture() }.getOrElse { return@withLock false }
+                    if (currentCookies == active.cookies) return@withLock false
+                    var replaceStarted = false
+                    var verified: StoredAccount? = null
+                    var mismatchedUid = false
+                    var keepRequestsPaused = false
+                    var reconcileSession = false
+                    var publishQuarantine = false
+                    var storageFailure = false
+                    suspend fun rollbackLiveCookies(quarantineMismatch: Boolean) = withContext(NonCancellable) {
+                        val rolledBack = runCatching { cookies.replace(currentCookies) }.isSuccess
+                        if (rolledBack) {
+                            if (quarantineMismatch) {
+                                // The live cookies are back, but the saved snapshot belongs to a
+                                // different account; clear it from the account entry so a future
+                                // launch cannot replay the wrong account's credentials.
+                                runCatching { quarantineSavedSnapshot(active) }.onFailure {
+                                    storageFailure = true
+                                }
+                            }
+                            return@withContext
+                        }
+                        // Rollback failed: preserve the account metadata and drafts while
+                        // isolating the bad snapshot, then fail closed if clearing live cookies
+                        // cannot be verified so mismatched cookies can never send requests.
+                        val quarantined = runCatching {
+                            quarantineCookies(PendingAccount(active.account.uid, active.cookies, local.capture()))
+                        }.isSuccess
+                        val cleared = runCatching {
+                            cookies.replace("")
+                            !session.peek().isSignedIn
+                        }.getOrDefault(false)
+                        if (quarantined && cleared) {
+                            runCatching {
+                                local.clear(evictDownloads = true)
+                                val settled = vault.copy(recovery = null)
+                                store.write(settled)
+                                vault = settled
+                            }.onSuccess {
+                                reconcileSession = true
+                                publishQuarantine = true
+                            }.onFailure {
+                                keepRequestsPaused = true
+                                storageFailure = true
+                            }
+                        } else {
+                            keepRequestsPaused = true
+                            storageFailure = true
+                        }
+                    }
+                    try {
+                        requests.pause(accountChange = false)
+                        stopSessionRequests()
+                        // Assume rollback responsibility before touching the cookie store so a
+                        // partial write failure or cancellation inside `replace()` cannot skip it.
+                        replaceStarted = true
+                        cookies.replace(active.cookies)
+                        if (session.peek().isSignedIn) {
+                            val profile = requests.verify { verifyProfile() }
+                            if (profile.uid == active.account.uid) {
+                                val refreshedCookies =
+                                    runCatchingExceptCancellation { cookies.capture() }.getOrDefault(active.cookies)
+                                verified = active.copy(
+                                    account = active.account.copy(
+                                        name = profile.name,
+                                        avatarUrl = profile.avatarUrl,
+                                        needsSignIn = false,
+                                    ),
+                                    cookies = refreshedCookies,
+                                    fingerprint = session.peek().fingerprint,
+                                )
+                            } else {
+                                mismatchedUid = true
+                            }
+                        }
+                        if (verified == null) {
+                            rollbackLiveCookies(quarantineMismatch = mismatchedUid)
+                        }
+                    } catch (failure: Exception) {
+                        if (replaceStarted) {
+                            rollbackLiveCookies(quarantineMismatch = mismatchedUid)
+                        }
+                        if (failure is CancellationException && failure !is TimeoutCancellationException) {
+                            throw failure
+                        }
+                    } finally {
+                        withContext(NonCancellable) {
+                            if (!keepRequestsPaused) {
+                                requests.resume()
+                                if (reconcileSession) session.sync()
+                            }
+                            when {
+                                publishQuarantine -> publish(revision = state.value.revision + 1)
+                                storageFailure -> publish(failure = AccountFailure.STORAGE)
+                            }
+                        }
+                    }
+                    // Publish only after the request gate is open so refreshes triggered by the
+                    // updated session generation are not cancelled mid-transition.
+                    if (verified != null) {
+                        val next = vault.copy(
+                            accounts = vault.accounts.map { if (it.account.uid == verified.account.uid) verified else it },
+                        )
+                        runCatchingExceptCancellation { store.write(next) }.onSuccess {
+                            vault = next
+                            publish()
+                        }
+                        session.sync()
+                        session.state.value.isSignedIn
+                    } else {
+                        false
+                    }
+                }
+            } finally {
+                userAction.unlock()
+            }
+        }
 
     suspend fun configureAttendance(uid: Long, change: (AutoAttendanceConfig) -> AutoAttendanceConfig) =
         withContext(scope.coroutineContext.minusKey(Job)) {

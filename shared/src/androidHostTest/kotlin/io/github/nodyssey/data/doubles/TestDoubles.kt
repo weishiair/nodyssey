@@ -1,7 +1,6 @@
 package io.github.nodyssey.data
 
 import android.content.Context
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.nodyssey.data.local.NodeSeekDatabase
@@ -17,8 +16,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asExecutor
-import java.io.File
-import java.nio.file.Files
 
 /**
  * An in-memory database on the real Room implementation.
@@ -218,9 +215,5 @@ internal class FakePostRemoteDataSource : PostRemoteDataSource {
  *
  * [scope] should be a test's `backgroundScope` so the store's collector is cancelled with the test.
  */
-internal fun testSettingsRepository(scope: CoroutineScope): SettingsRepository {
-    val directory = Files.createTempDirectory("nodyssey-settings").toFile().apply { deleteOnExit() }
-    return SettingsRepository(
-        PreferenceDataStoreFactory.create(scope = scope) { File(directory, "settings.preferences_pb") },
-    )
-}
+internal fun testSettingsRepository(scope: CoroutineScope): SettingsRepository =
+    SettingsRepository(testPreferenceStore(scope, name = "settings"))

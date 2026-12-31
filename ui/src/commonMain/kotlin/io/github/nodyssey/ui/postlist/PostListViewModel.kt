@@ -196,23 +196,28 @@ class PostListViewModel(
 
         // Reconcile the first cookie snapshot before opening a Pager. Later generations either
         // invalidate authenticated data or clear it when the user becomes signed out.
+        var previousSession: SessionState? = null
         session
             .distinctUntilChangedBy { it.generation }
             .onEach { sessionState ->
                 val isInitial = feedGeneration.value < 0
-                val cleared =
-                    repository.reconcileSession(
-                        isSignedIn = sessionState.isSignedIn,
-                        fingerprint = sessionState.fingerprint,
-                    )
-                if (!isInitial && sessionState.isSignedIn && !cleared) {
-                    repository.invalidateCaches()
-                }
-                feedGeneration.update { generation ->
-                    when {
-                        generation < 0 -> 0
-                        cleared || !isInitial -> generation + 1
-                        else -> generation
+                val previous = previousSession
+                val clearanceOnly =
+                    !isInitial &&
+                        previous != null &&
+                        sessionState.isSignedIn == previous.isSignedIn &&
+                        sessionState.fingerprint == previous.fingerprint &&
+                        sessionState.hasClearance &&
+                        sessionState.clearanceGeneration > previous.generation
+                previousSession = sessionState
+                repository.prepareSession(
+                    state = sessionState,
+                    initial = isInitial,
+                    invalidateOnSameSession = !isInitial && !clearanceOnly,
+                )
+                if (!clearanceOnly) {
+                    feedGeneration.update { generation ->
+                        if (generation < 0) 0 else generation + 1
                     }
                 }
             }.launchIn(viewModelScope)

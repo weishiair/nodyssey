@@ -21,6 +21,7 @@ import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.backdropGlass
+import io.github.plaza.designsys.theme.cardBorder
 import io.github.plaza.designsys.theme.floatShadow
 import io.github.plaza.designsys.theme.glassChromeSurface
 
@@ -101,7 +102,7 @@ fun PlazaExtendedFab(
                                 ).copy(alpha = if (darkTheme) 0.46f else 0.48f),
                             )
                     } else {
-                        Modifier.floatShadow(shape, layers.shadows)
+                        Modifier.floatShadow(shape, layers.shadows).cardBorder(layers, shape)
                     },
                 )
                 .semantics { contentDescription = text },

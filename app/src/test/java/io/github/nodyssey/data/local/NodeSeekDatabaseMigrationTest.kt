@@ -550,7 +550,7 @@ class NodeSeekDatabaseMigrationTest {
             close()
         }
 
-        val migrated = helper.runMigrationsAndValidate(DATABASE_NAME, 21, true, *NODESEEK_MIGRATIONS)
+        val migrated = helper.runMigrationsAndValidate(DATABASE_NAME, 23, true, *NODESEEK_MIGRATIONS)
 
         migrated.query("SELECT title, isBlocked, isAwarded FROM posts WHERE postId = 42").use {
             it.moveToFirst()
@@ -616,6 +616,44 @@ class NodeSeekDatabaseMigrationTest {
         migrated.query("SELECT COUNT(*) FROM post_read_marks").use {
             assertTrue(it.moveToFirst())
             assertEquals(1, it.getInt(0))
+        }
+        migrated.close()
+    }
+
+    @Test
+    fun `v21 to v22 upgrade preserves existing user notes and adds groups table`() {
+        helper.createDatabase(DATABASE_NAME, 21).apply {
+            execSQL("INSERT INTO user_notes(uid, note, updatedAtMillis) VALUES(41892, '东京软银车主', 1000)")
+            close()
+        }
+        val migrated = helper.runMigrationsAndValidate(DATABASE_NAME, 22, true, MIGRATION_21_22)
+        migrated.query("SELECT uid, note, updatedAtMillis, userName, groupId FROM user_notes WHERE uid = 41892").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(41892L, it.getLong(0))
+            assertEquals("东京软银车主", it.getString(1))
+            assertEquals(1000L, it.getLong(2))
+            assertTrue(it.isNull(3))
+            assertTrue(it.isNull(4))
+        }
+        migrated.query("SELECT COUNT(*) FROM user_note_groups").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+        migrated.close()
+    }
+
+    @Test
+    fun `v22 to v23 upgrade adds fingerprintVersion defaulting to zero on existing cache_session`() {
+        helper.createDatabase(DATABASE_NAME, 22).apply {
+            execSQL("INSERT INTO cache_session(id, authenticated, fingerprint) VALUES(0, 1, 98765)")
+            close()
+        }
+        val migrated = helper.runMigrationsAndValidate(DATABASE_NAME, 23, true, MIGRATION_22_23)
+        migrated.query("SELECT authenticated, fingerprint, fingerprintVersion FROM cache_session WHERE id = 0").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(1, it.getInt(0))
+            assertEquals(98765, it.getInt(1))
+            assertEquals(0, it.getInt(2))
         }
         migrated.close()
     }

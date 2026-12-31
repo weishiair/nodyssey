@@ -31,9 +31,12 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -116,13 +120,17 @@ import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
 import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.AnimatedSvgImage
+import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.inlineSvgPreview
 import io.github.plaza.designsys.image.naturalSize
 import io.github.plaza.designsys.image.platformDefersBlockImages
+import io.github.plaza.designsys.image.preferDiskCache
 import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
@@ -135,6 +143,7 @@ import io.github.plaza.designsys.resources.richtext_fold_title_fallback
 import io.github.plaza.designsys.resources.richtext_image_label
 import io.github.plaza.designsys.resources.richtext_image_load_failed
 import io.github.plaza.designsys.resources.richtext_image_loading
+import io.github.plaza.designsys.resources.richtext_image_play
 import io.github.plaza.designsys.resources.richtext_image_view_full
 import io.github.plaza.designsys.resources.richtext_quote_reply
 import io.github.plaza.designsys.resources.richtext_quote_source
@@ -150,6 +159,7 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.asProse
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.ceil
 import coil3.size.Size as CoilSize
 
 /**
@@ -260,6 +270,11 @@ fun RichContent(
     selectable: Boolean = true,
     /** Lets a host with its own long-press actions handle a press on a link as well. */
     onLinkLongClick: (() -> Unit)? = null,
+    /**
+     * Optional full-document selection/copy actions when this [RichContent] renders one virtualized
+     * slice of a longer post; replaces the slice-scoped `Select all` toolbar item.
+     */
+    fullTextSelection: FullTextSelectionActions? = null,
 ) {
     // Reading upgrades happen here, at the display seam, so the same styles stay safe to reuse in
     // editors — see `TextStyle.asProse` for why an editor must never inherit them.
@@ -281,7 +296,10 @@ fun RichContent(
     // select nothing — `DisableSelection` inside one would still leave the gesture detector there.
     CompositionLocalProvider(LocalRichLinkLongClick provides onLinkLongClick) {
         if (selectable) {
-            RichSelectionContainer(modifier = modifier) { blocks(Modifier) }
+            RichSelectionContainer(
+                modifier = modifier,
+                fullTextSelection = fullTextSelection,
+            ) { blocks(Modifier) }
         } else {
             blocks(modifier)
         }
@@ -785,6 +803,7 @@ private fun BlockImage(
     onLinkClick: (String) -> Unit,
 ) {
     var naturalSize by remember(node.url) { mutableStateOf(NaturalImageSizes[node.url]) }
+    var animated by remember(node.url) { mutableStateOf(false) }
     val deferred = Modifier.deferImageUntilVisible(node.url)
     if (deferred != null && naturalSize == null) {
         Spacer(deferred.fillMaxWidth().height(INLINE_IMAGE_LOADING_HEIGHT))
@@ -792,6 +811,7 @@ private fun BlockImage(
     }
     var allowMetered by remember(node.url) { mutableStateOf(false) }
     var retryToken by remember(node.url) { mutableIntStateOf(0) }
+    val measuring = remember(node.url, retryToken, allowMetered) { naturalSize == null }
     var phase by remember(node.url, allowMetered, retryToken) {
         mutableStateOf(InlineImagePhase.Loading)
     }
@@ -860,7 +880,9 @@ private fun BlockImage(
                             } else {
                                 with(density) {
                                     val height = displayWidth * (natural.height.toFloat() / natural.width.toFloat())
-                                    size(displayWidth.roundToPx(), height.roundToPx())
+                                    inlineSvgPreview(displayWidth.roundToPx(), height.roundToPx(), Sizes.maxInlineImageHeight.roundToPx())
+                                    // Reuse the bytes just measured. A revisit or a retry must check freshness.
+                                    preferDiskCache(measuring && retryToken == 0)
                                 }
                             }
                         }
@@ -882,6 +904,7 @@ private fun BlockImage(
                     onSuccess = { success ->
                         phase = InlineImagePhase.Success
                         val image = success.result.image
+                        animated = image is AnimatedSvgImage || image is AnimatedSvgPreview
                         // First write wins: an SVG's second, sharp decode comes back at display
                         // size in physical pixels, and recording that as "natural" would grow the
                         // image a density-multiple per pass.
@@ -933,7 +956,28 @@ private fun BlockImage(
                     }
                 }
             }
-            if (cropped) {
+            if (animated && phase == InlineImagePhase.Success && displayWidth >= 44.dp && pendingHeight >= 40.dp) {
+                val compactBadge = displayWidth < 120.dp || pendingHeight < 48.dp
+                val eink = LocalEinkMode.current
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.sm),
+                    shape = CircleShape,
+                    color = if (eink) MaterialTheme.colorScheme.surface else Color.Black.copy(alpha = 0.62f),
+                    contentColor = if (eink) MaterialTheme.colorScheme.onSurface else Color.White,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (compactBadge) 6.dp else 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        PlazaIcon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (!compactBadge) {
+                            Text(stringResource(Res.string.richtext_image_play), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            if (cropped && !animated) {
                 // The gradient is the worst thing this app draws on electronic paper: a smooth ramp
                 // across thirty rows is exactly what a sixteen-level panel has to dither, and it sits
                 // in the middle of a post rather than off in some settings screen. On paper it becomes
@@ -1373,7 +1417,7 @@ private fun InlineText(
 
     // The ranges are offsets into the string the same pass produces, so the two are remembered
     // together or not at all.
-    val (text, quoteRanges) =
+    val (text, quoteRanges, hasLineEndPangu) =
         remember(
             inlines,
             linkStyles,
@@ -1506,7 +1550,14 @@ private fun InlineText(
                         }
                     }
                 }
-            built to ranges.toList()
+            val lineEndPangu =
+                built.spanStyles.any { range ->
+                    if (range.item !== PANGU_SPAN) return@any false
+                    var next = range.end
+                    while (next < built.length && built.text[next] == ' ') next++
+                    next < built.length && built.text[next] == '\n'
+                }
+            Triple(built, ranges.toList(), lineEndPangu)
         }
 
     val stickerSizing = LocalStickerSizing.current
@@ -1599,14 +1650,56 @@ private fun InlineText(
             STICKER_PREFIX + url to content
         }
 
+    val fittedStyle = style.fitStickers(stickerBoxes.values, density)
+    val lineEndPanguSlackPx =
+        if (hasLineEndPangu) {
+            val fontSize = if (fittedStyle.fontSize.isSpecified) fittedStyle.fontSize else LocalTextStyle.current.fontSize
+            if (fontSize.isSpecified) {
+                with(density) {
+                    // Android's `Layout.getDesiredWidth` trims the trailing half-letter-spacing of
+                    // the final glyph before `\n` (and Compose's b/173574230 workaround only adds a
+                    // flat 0.5px), whereas `StaticLayout` keeps `\n` in the paragraph as a separate
+                    // run and measures the full `PANGU_SPAN` advance (0.0625em trailing half, ~2.8px
+                    // at 15sp xxhdpi). When a short multi-line paragraph shrinks to its intrinsic
+                    // width, that deficit kicks the last character onto an orphan line. Giving
+                    // `measure` one trailing half-em of slack (+1px for subpixel rounding) lets
+                    // `StaticLayout` fit the line without stretching wrap-content bubbles to full
+                    // width. Remove when Compose's `LayoutIntrinsics` accounts for
+                    // `LetterSpacingSpanEm` before line breaks instead of adding a flat 0.5f px.
+                    ceil((fontSize * PANGU_TRAILING_HALF_EM).toPx()).toInt() + 1
+                }
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    val lineEndPanguModifier =
+        if (lineEndPanguSlackPx > 0) {
+            Modifier.layout { measurable, constraints ->
+                val measureConstraints =
+                    if (constraints.minWidth < constraints.maxWidth) {
+                        val desired = measurable.maxIntrinsicWidth(constraints.maxHeight)
+                        val widened = (desired + lineEndPanguSlackPx).coerceIn(constraints.minWidth, constraints.maxWidth)
+                        constraints.copy(minWidth = widened)
+                    } else {
+                        constraints
+                    }
+                val placeable = measurable.measure(measureConstraints)
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
+        } else {
+            Modifier
+        }
+
     var textLayoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     RichLinkText(
         text = text,
-        style = style.fitStickers(stickerBoxes.values, density),
+        style = fittedStyle,
         inlineContent = stickerContent,
         onTextLayout = { textLayoutResult = it },
         modifier =
-        Modifier.drawBehind {
+        lineEndPanguModifier.drawBehind {
             val layout = textLayoutResult ?: return@drawBehind
             val chipHeight = QUOTE_HEIGHT.toPx()
             val labelCenter = QUOTE_LABEL_CENTER.toPx()
@@ -1757,7 +1850,9 @@ private const val QUOTE_PREFIX = "quote:"
  * one-character span would put as much space inside the word as at the seam; a real space
  * character would survive into copied text.
  */
-private val PANGU_SPAN = SpanStyle(letterSpacing = 0.125.em)
+private val PANGU_SPACING = 0.125.em
+private val PANGU_SPAN = SpanStyle(letterSpacing = PANGU_SPACING)
+private val PANGU_TRAILING_HALF_EM = PANGU_SPACING.value / 2f
 
 /** A seam is hanzi (or \u3007) touching a halfwidth letter or digit, in either order. */
 private fun isPanguSeam(

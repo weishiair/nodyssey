@@ -1,7 +1,10 @@
 package io.github.nodyssey.ui.settings
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,13 +29,14 @@ class NotificationSettingsScreenTest {
     private var openedKeywords = 0
     private var pickedMinutes: Int? = null
 
-    private fun show(settings: UserSettings) {
+    private fun show(settings: UserSettings, notificationPolling: NotificationPolling = NotificationPolling.FULL) {
+        val current = mutableStateOf(settings)
         composeRule.setContent {
             PlazaTheme {
                 NotificationSettingsScreen(
-                    settings = settings,
+                    settings = current.value,
                     onBack = {},
-                    onEnabledChange = {},
+                    onEnabledChange = { current.value = current.value.copy(notificationsEnabled = it) },
                     onPollMinutesChange = { pickedMinutes = it },
                     onWifiOnlyChange = {},
                     onQuietHoursChange = {},
@@ -40,7 +44,7 @@ class NotificationSettingsScreenTest {
                     onNotifyMessagesChange = {},
                     onOpenTelegram = {},
                     onOpenAlertKeywords = { openedKeywords++ },
-                    backgroundPollingSupported = true,
+                    notificationPolling = notificationPolling,
                 )
             }
         }
@@ -54,6 +58,23 @@ class NotificationSettingsScreenTest {
         composeRule.onNodeWithText("仅 Wi-Fi 下检查").assertIsNotEnabled()
         composeRule.onNodeWithText("提醒关键词").performScrollTo().assertIsEnabled().performClick()
 
+        assertEquals(1, openedKeywords)
+    }
+
+    @Test
+    fun `forum only enables site alerts without offering a schedule and keeps local rules accessible`() {
+        show(UserSettings(notificationsEnabled = false), NotificationPolling.FORUM_ONLY)
+
+        composeRule.onNodeWithText("互动").assertIsNotEnabled()
+        composeRule.onNodeWithText("私信").assertIsNotEnabled()
+        composeRule.onNodeWithText("免打扰时段").assertIsNotEnabled()
+        composeRule.onNodeWithText("新消息通知").performClick()
+        composeRule.onNodeWithText("互动").assertIsEnabled()
+        composeRule.onNodeWithText("私信").assertIsEnabled()
+        composeRule.onNodeWithText("免打扰时段").assertIsEnabled()
+        composeRule.onNode(hasText("检查频率") and hasClickAction()).assertDoesNotExist()
+        composeRule.onNode(hasText("邮箱新邮件") and hasClickAction()).assertDoesNotExist()
+        composeRule.onNodeWithText("提醒关键词").performScrollTo().performClick()
         assertEquals(1, openedKeywords)
     }
 

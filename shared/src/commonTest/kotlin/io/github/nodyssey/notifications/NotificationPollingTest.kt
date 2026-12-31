@@ -2,12 +2,22 @@ package io.github.nodyssey.notifications
 
 import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationTab
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import io.github.nodyssey.data.settings.UserSettings
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class NotificationPollingTest {
+    @Test
+    fun `forum checks require the master switch and at least one enabled site channel`() {
+        val muted = UserSettings(notificationsEnabled = true, notifyInteractions = false, notifyMessages = false)
+        assertFalse(muted.hasForumAlerts)
+        assertTrue(muted.copy(notifyInteractions = true).hasForumAlerts)
+        assertTrue(muted.copy(notifyMessages = true).hasForumAlerts)
+        assertFalse(muted.copy(notificationsEnabled = false, notifyMessages = true).hasForumAlerts)
+    }
+
     @Test
     fun `quiet window covers the overnight wrap`() {
         assertTrue(isInQuietHours(23 * 60))

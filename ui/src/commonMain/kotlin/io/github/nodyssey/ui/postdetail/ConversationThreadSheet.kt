@@ -69,6 +69,10 @@ import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.countOf
 import io.github.nodyssey.model.hasSpent
+import io.github.nodyssey.ui.assets.CommentRewardsHeight
+import io.github.nodyssey.ui.assets.CommentRewardsPill
+import io.github.nodyssey.ui.assets.CommentRewardsTopToast
+import io.github.nodyssey.ui.assets.commentRewardsState
 import io.github.nodyssey.ui.common.NodeSeekIcons
 import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.UserNoteTag
@@ -239,6 +243,8 @@ internal fun ConversationThreadSheet(
         },
     ) {
         val nativeDismissGestures = nativeControls && contentSwipeBackSupported
+        val rewards = commentRewardsState()
+        val pill = rewards?.takeIf { it.showFloatingPill }
         Box(
             modifier =
             Modifier
@@ -253,7 +259,12 @@ internal fun ConversationThreadSheet(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+                contentPadding = PaddingValues(
+                    start = Spacing.lg,
+                    end = Spacing.lg,
+                    top = Spacing.sm,
+                    bottom = Spacing.sm + if (pill != null) CommentRewardsHeight + Spacing.md else 0.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
                 item(key = "root") {
@@ -395,6 +406,11 @@ internal fun ConversationThreadSheet(
                     }
                 }
             }
+            if (pill != null) CommentRewardsPill(pill, Modifier.align(Alignment.BottomStart).padding(Spacing.md))
+            CommentRewardsTopToast(
+                current = rewards,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = Spacing.sm, start = Spacing.md, end = Spacing.md),
+            )
         }
 
         if (rootContent != null && !rootContent.isMine) {

@@ -56,11 +56,15 @@ import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.assets.PendingAttendance
+import io.github.nodyssey.ui.common.ChallengeRecovery
 import io.github.nodyssey.ui.common.ClipboardPost
 import io.github.nodyssey.ui.common.IosClipboardPostReader
 import io.github.nodyssey.ui.common.ListFabCentreAboveSafeArea
 import io.github.nodyssey.ui.common.LocalBottomBarSafeAreaOverlap
+import io.github.nodyssey.ui.common.LocalChallengeRecovery
 import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.LocalIosPadLandscape
@@ -73,6 +77,7 @@ import io.github.nodyssey.ui.common.clipboardPostToOffer
 import io.github.nodyssey.ui.common.iosPadReadableWidthSpec
 import io.github.nodyssey.ui.compare.LocalOpenReportCompare
 import io.github.nodyssey.ui.composer.PendingComposerShare
+import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.navigation.PaneGroup
 import io.github.nodyssey.ui.navigation.PaneKind
 import io.github.nodyssey.ui.navigation.StackMirror
@@ -132,6 +137,8 @@ import platform.QuartzCore.kCATransitionFade
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationState
+import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIDevice
 import platform.UIKit.UIGestureRecognizer
@@ -323,6 +330,8 @@ private class NativeShell(
      * screen, and 首页's list positions.
      */
     private val shellStore = ViewModelStore()
+    private val commentRewards =
+        ViewModelProvider.create(shellStore, CommentRewardsViewModel.factory(container))[CommentRewardsViewModel::class]
     private val notificationsViewModel: NotificationsViewModel =
         ViewModelProvider.create(shellStore, NotificationsViewModel.factory(container))[NotificationsViewModel::class]
     private val updateReminderViewModel: UpdateReminderViewModel =
@@ -355,6 +364,12 @@ private class NativeShell(
     private val systemTabs = ShellTabBarController(onLayout = ::onSystemTabLayout)
     val root: UIViewController = systemTabs
     private var selectedTab = TopLevelDestination.HOME
+    private val challengeRecovery = ChallengeRecovery(container.sessionRepository.state, container.clock) { url ->
+        val stack = stacks.getValue(selectedTab)
+        if (stack.lastOrNull() !is WebKey) {
+            stack.add(WebKey(url, strings.siteTitle, WebViewGoal.CHALLENGE))
+        }
+    }
 
     private val navigationControllers: Map<TopLevelDestination, UINavigationController> =
         TopLevelDestination.entries.associateWith { destination ->
@@ -443,6 +458,7 @@ private class NativeShell(
     private val navigationDelegates = TopLevelDestination.entries.associateWith { NavigationDelegate(it) }
     private val popGestureDelegates = TopLevelDestination.entries.associateWith { PopGestureDelegate(it) }
     private var foregroundObserver: Any? = null
+    private var inactiveObserver: Any? = null
     private var clipboardCheckJob: Job? = null
     private var clipboardOffer by mutableStateOf<ClipboardPost?>(null)
     private var activePageState by mutableStateOf<PageState?>(null)
@@ -465,6 +481,7 @@ private class NativeShell(
         finishSqueeze()
         scope.cancel()
         foregroundObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        inactiveObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         splits.values.forEach { pairs ->
             pairs.values.forEach { it.empty() }
             pairs.clear()
@@ -479,7 +496,7 @@ private class NativeShell(
         root.overrideUserInterfaceStyle = initialSettings.nativeInterfaceStyle()
         scope.launch {
             container.sessionRepository.state.collectLatest { session ->
-                container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint)
+                container.postRepository.prepareSession(session, initial = true)
                 if (session.isSignedIn) {
                     runCatchingExceptCancellation {
                         val profile = container.profileRepository.profile()
@@ -489,12 +506,23 @@ private class NativeShell(
             }
         }
         scope.launch {
-            IosLotteryNavigation.requests.collect { request ->
-                if (request != null) {
-                    selectTab(TopLevelDestination.HOME)
-                    stacks.getValue(TopLevelDestination.HOME).add(PostDetailKey(request.postId))
-                    IosLotteryNavigation.handled(request)
+            IosNotificationNavigation.requests.collect { request ->
+                when (request) {
+                    null -> return@collect
+
+                    is IosNotificationNavigation.Request.Lottery -> {
+                        selectTab(TopLevelDestination.HOME)
+                        stacks.getValue(TopLevelDestination.HOME).add(PostDetailKey(request.postId))
+                    }
+
+                    is IosNotificationNavigation.Request.Notifications -> {
+                        val stack = stacks.getValue(TopLevelDestination.NOTIFICATIONS)
+                        while (stack.size > 1) stack.removeLast()
+                        selectTab(TopLevelDestination.NOTIFICATIONS)
+                        notificationsViewModel.openFromNotification(request.tab)
+                    }
                 }
+                IosNotificationNavigation.handled(request)
             }
         }
         systemTabs.delegate = tabBarDelegate
@@ -520,7 +548,9 @@ private class NativeShell(
             }
             sync(destination)
             scope.launch {
-                snapshotFlow { stacks.getValue(destination).toList() }.collect { sync(destination) }
+                // A List would let snapshotFlow conflate a pop and a push of an equal key.
+                // Emit each changed stack so the mirror can compare the actual key instances.
+                snapshotFlow { stacks.getValue(destination).toTypedArray() }.collect { sync(destination) }
             }
         }
         observeSettings()
@@ -587,6 +617,8 @@ private class NativeShell(
                                 // view model lives exactly as long as its entry is on the stack — see
                                 // [flushReleases] — and not as long as UIKit keeps the controller around.
                                 LocalViewModelStoreOwner provides owner,
+                                LocalChallengeRecovery provides challengeRecovery,
+                                LocalCommentRewards provides commentRewards,
                                 // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
                                 LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
                                 // 测评对比 from any report card's 对比 (n), onto this page's tab.
@@ -788,7 +820,7 @@ private class NativeShell(
                     )
         val reconciled = mirror.reconcile(keys)
         if (reconciled == null && !needsRelayout) {
-            // Re-opening the same detail during a closing squeeze leaves mirror.keys unchanged, so
+            // Restoring the original key instance during a closing squeeze keeps its controller, so
             // reconcile returns null even though the split is still offset toward the right edge.
             if (isRootSplit && currentRootSplit != null && (currentRootSplit.controller.isSqueezing || currentRootSplit.controller.detailsOffset != 0.0)) {
                 val listPage = currentRootSplit.list
@@ -1364,17 +1396,29 @@ private class NativeShell(
                         unread.takeIf { it > 0 }?.toString()
                 }
         }
-        // The Android root refreshes the badge on every resume, because a count grown stale overnight
-        // is most visibly wrong the moment the app comes back. This is that resume.
-        notificationsViewModel.refreshIfStale()
+        var polling: Job? = null
+        fun resumeNotifications() {
+            notificationsViewModel.refreshIfStale()
+            polling?.cancel()
+            polling = scope.launch { notificationsViewModel.pollUnreadCounts() }
+        }
+        if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) {
+            resumeNotifications()
+        }
         foregroundObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             name = UIApplicationDidBecomeActiveNotification,
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
-            notificationsViewModel.refreshIfStale()
+            resumeNotifications()
+            commentRewards.foreground()
             checkClipboardPost()
         }
+        inactiveObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = UIApplicationWillResignActiveNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ -> polling?.cancel() }
     }
 
     private fun selectTab(destination: TopLevelDestination) {

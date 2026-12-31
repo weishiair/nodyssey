@@ -29,6 +29,8 @@ import io.github.nodyssey.ui.space.FollowRoute
 import io.github.nodyssey.ui.space.FollowViewModel
 import io.github.nodyssey.ui.space.UserSpaceRoute
 import io.github.nodyssey.ui.space.UserSpaceViewModel
+import io.github.nodyssey.ui.usernotes.UserNotesRoute
+import io.github.nodyssey.ui.usernotes.UserNotesViewModel
 
 /**
  * A person and their things: the space page, and the 我的 lists — 收藏, 浏览历史, 关注, 资产.
@@ -48,7 +50,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             )
         UserSpaceRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onPostClick = { post, floor ->
                 backStack.openFromList(
                     key,
@@ -82,7 +84,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         BookmarksRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onPostClick = { postId -> backStack.openFromList(key, PostDetailKey(postId), isListDetailExpanded()) },
             onOpenBrowser = openWebUrl,
             webPageUrl = selfUid?.let { NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(it, NodeSeekSite.SPACE_TAB_COLLECTIONS) } ?: NodeSeekSite.BASE_URL,
@@ -98,7 +100,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             viewModel(factory = ReadHistoryViewModel.factory(container))
         ReadHistoryRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onPostClick = { postId -> backStack.openFromList(key, PostDetailKey(postId), isListDetailExpanded()) },
         )
     }
@@ -109,7 +111,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         MyTopicsRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             onPostClick = { post ->
                 backStack.openFromList(key, PostDetailKey(post.postId, preview = post.threadPreview(THREAD_ORIGIN_MY_TOPICS)), isListDetailExpanded())
             },
@@ -130,7 +132,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         val selfUid by container.profileRepository.selfUid.collectAsStateWithLifecycle()
         MyCommentsRoute(
             viewModel = viewModel,
-            onBack = { backStack.closeList(key) },
+            onBack = backStack.rememberEntryBack(key, list = true),
             // The floor rides along, so the thread opens on the comment rather than at its top.
             onCommentClick = { postId, floor -> backStack.openFromList(key, PostDetailKey(postId, floor), isListDetailExpanded()) },
             onBrowseFeed = openHomeTab,
@@ -152,7 +154,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             )
         FollowRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onUserClick = openSpace,
             // `/fans` only exists for the signed-in user, so it follows the app's rule for
             // authenticated pages: the session's own web view, never the system browser.
@@ -167,6 +169,21 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         )
     }
 
+    entry<UserNotesKey> {
+        val viewModel: UserNotesViewModel =
+            viewModel(factory = UserNotesViewModel.factory(container))
+        UserNotesRoute(
+            viewModel = viewModel,
+            onBack = backStack.rememberEntryBack(UserNotesKey),
+            onOpenUser = openSpace,
+            onMessageUser = { uid, name -> backStack.add(MessageThreadKey(uid, name)) },
+            onSignIn = { backStack.add(SignInKey) },
+            onVerify = { url ->
+                backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
+            },
+        )
+    }
+
     entry<AssetsKey> {
         val viewModel: AssetsViewModel =
             viewModel(factory = AssetsViewModel.factory(container))
@@ -174,7 +191,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         LaunchedEffect(attendance) { pendingAttendance.take()?.let(viewModel::signInForToday) }
         AssetsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AssetsKey),
             onChickenLedger = { backStack.add(CreditKey) },
             onStardust = { backStack.add(StardustKey) },
             // In-app, not the system browser: a Cloudflare pass earned out there lands in
@@ -193,7 +210,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
             viewModel(factory = CreditViewModel.factory(container))
         CreditRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(CreditKey),
             // `/credit` needs the session's cookies, so it opens in the app's own web view
             // like every other authenticated page.
             //
@@ -217,7 +234,7 @@ internal fun EntryProviderScope<NavKey>.spaceEntries(nav: StackEntryScope) = wit
         val ledgerUrl = state.uid?.let { NodeSeekSite.BASE_URL + NodeSeekSite.stardustPath(it) }
         StardustRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(StardustKey),
             // The ledger needs the session's cookies, so it opens in-app like every other
             // authenticated page rather than in the cookie-less system browser.
             onOpenBrowser = {

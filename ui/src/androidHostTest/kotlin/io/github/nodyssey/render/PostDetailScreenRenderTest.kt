@@ -66,16 +66,19 @@ class PostDetailScreenRenderTest {
         state: PostDetailUiState = STATE,
         fontScale: Float = 1f,
         pureWhite: Boolean = false,
+        inkPaper: Boolean = false,
         softPalette: PlazaSoftPalette? = null,
         frostedGlass: Boolean = false,
         einkMode: Boolean = false,
         density: DisplayDensity = DisplayDensity.STANDARD,
         showNestedToggle: Boolean = false,
+        showNestedMenu: Boolean = false,
     ) {
         PlazaTheme(
             darkTheme = darkTheme,
             fontScale = fontScale,
             pureWhite = pureWhite,
+            inkPaper = inkPaper,
             softPalette = softPalette,
             frostedGlass = frostedGlass,
             einkMode = einkMode,
@@ -91,6 +94,7 @@ class PostDetailScreenRenderTest {
                     onLoadMore = {},
                     onVerify = {},
                     onToggleNestedReplies = if (showNestedToggle) ({}) else null,
+                    onSelectNestedReplyMode = if (showNestedMenu) ({}) else null,
                 )
             }
         }
@@ -296,6 +300,20 @@ class PostDetailScreenRenderTest {
     }
 
     @Test
+    fun `the thread in ink paper light`() {
+        composeRule.setContent { Screen(darkTheme = false, inkPaper = true) }
+
+        composeRule.onRoot().captureRender("post-detail-ink-paper-light")
+    }
+
+    @Test
+    fun `the thread in ink paper dark`() {
+        composeRule.setContent { Screen(darkTheme = true, inkPaper = true) }
+
+        composeRule.onRoot().captureRender("post-detail-ink-paper-dark")
+    }
+
+    @Test
     fun `nested replies conversation sheet in light`() {
         val state = NESTED_REPLIES.copy(conversationSheet = ConversationSheetState(rootFloor = 1))
         composeRule.setContent { Screen(darkTheme = false, state = state, showNestedToggle = true) }
@@ -308,6 +326,68 @@ class PostDetailScreenRenderTest {
         composeRule.setContent { Screen(darkTheme = true, state = NESTED_PEEK_STATE, showNestedToggle = true) }
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
         composeRule.onRoot().captureRender("post-detail-nested-quote-peek-dark")
+    }
+
+    @Test
+    fun `nested replies tree style in flat light`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = false,
+                state = NESTED_TREE_STATE.copy(postReplyStyle = PostReplyStyle.FLAT),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-flat-light")
+    }
+
+    @Test
+    fun `nested replies tree style in cards light`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = false,
+                state = NESTED_TREE_STATE.copy(postReplyStyle = PostReplyStyle.CARDS),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-cards-light")
+    }
+
+    @Test
+    fun `nested replies tree style in dark with collapsed branch`() {
+        composeRule.setContent {
+            Screen(
+                darkTheme = true,
+                state = NESTED_TREE_STATE.copy(
+                    postReplyStyle = PostReplyStyle.FLAT,
+                    collapsedTreeFloors = setOf(5),
+                ),
+                pureWhite = true,
+                showNestedMenu = true,
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRender("post-detail-nested-tree-collapsed-dark")
+    }
+
+    @Test
+    fun `nested multi-target replies in light`() {
+        composeRule.setContent { Screen(darkTheme = false, state = NESTED_MULTI_TARGET, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-multi-target-light")
+    }
+
+    @Test
+    fun `nested multi-target replies in dark`() {
+        composeRule.setContent { Screen(darkTheme = true, state = NESTED_MULTI_TARGET, showNestedToggle = true) }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onRoot().captureRender("post-detail-nested-multi-target-dark")
     }
 
     @Test
@@ -963,6 +1043,44 @@ class PostDetailScreenRenderTest {
             peekedFloors = mapOf(122 to PeekedFloor(NESTED_FLOOR_122, page = 13)),
         )
 
+        val NESTED_TREE_STATE = NESTED_REPLIES.copy(
+            nestedReplyMode = NestedReplyMode.TREE,
+            replyActionsSpread = true,
+            comments = listOf(
+                NESTED_FLOOR_1,
+                NESTED_FLOOR_2,
+                floor(
+                    id = 503,
+                    author = "feelym",
+                    floor = "#3",
+                    createdAt = "26分钟前",
+                    text = listOf("WordPress / zblog / typecho 都不错，不过现在 AI 时代建议自己搓一个。"),
+                    reactions = PostReactions(upvoteCount = 2),
+                ),
+                floor(
+                    id = 504,
+                    author = "kyrie-0928",
+                    floor = "#4",
+                    createdAt = "24分钟前",
+                    isOp = true,
+                    text = emptyList(),
+                    reactions = PostReactions(),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(
+                            listOf(
+                                InlineNode.QuoteRef("feelym", "#3", "/post-100-1#3"),
+                                InlineNode.Text(" 我去看看吧，手搓有点费劲，还是想在现有基础上改一下。"),
+                            ),
+                        ),
+                    ),
+                ),
+                NESTED_FLOOR_5,
+                NESTED_FLOOR_8,
+            ),
+            commentPages = listOf(1, 1, 1, 1, 1, 1),
+        )
+
         val NESTED_PEEK_STATE = LATER_PAGE.copy(
             nestedReplyMode = NestedReplyMode.GROUPED,
             replyCount = 396,
@@ -986,6 +1104,72 @@ class PostDetailScreenRenderTest {
                 originFloor = "#122",
             ),
             returnOrigin = ReturnOrigin(13, "#122"),
+        )
+
+        val NESTED_MULTI_TARGET = STATE.copy(
+            nestedReplyMode = NestedReplyMode.GROUPED,
+            replyCount = 15,
+            lastFloor = 15,
+            totalPages = 2,
+            hasNextPage = false,
+            replyAuthors = mapOf(
+                610L to ReplyAuthorInfo(5, 352),
+                611L to ReplyAuthorInfo(5, 131),
+                612L to ReplyAuthorInfo(4, 652),
+                613L to ReplyAuthorInfo(3, 95),
+            ),
+            comments = listOf(
+                floor(
+                    id = 610,
+                    author = "segukami",
+                    floor = "#10",
+                    createdAt = "9小时前",
+                    text = listOf("便宜家宽肯定有便宜的缺点，但个人用用够了，贵的家宽可以筛选掉低质用户。"),
+                    reactions = PostReactions(upvoteCount = 2),
+                ),
+                floor(
+                    id = 611,
+                    author = "Dream-Painter",
+                    floor = "#11",
+                    createdAt = "9小时前",
+                    text = listOf("高价本身也是一种筛选，家宽最主要的指标还是干净和稳定。"),
+                ),
+                floor(
+                    id = 612,
+                    author = "okmomakz",
+                    floor = "#12",
+                    createdAt = "9小时前",
+                    text = emptyList(),
+                    isOp = true,
+                    reactions = PostReactions(upvoteCount = 4),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(listOf(InlineNode.QuoteRef("segukami", "#10", "/post-100-1#10"))),
+                        RichNode.Paragraph(listOf(InlineNode.QuoteRef("Dream-Painter", "#11", "/post-100-2#11"))),
+                        RichNode.Paragraph(listOf(InlineNode.Text("确实，贵点的家宽很多人不愿意买，滥用的人大概率不会花大价钱买家宽。"))),
+                    ),
+                ),
+                floor(
+                    id = 613,
+                    author = "alice",
+                    floor = "#13",
+                    createdAt = "8小时前",
+                    text = emptyList(),
+                ).copy(
+                    nodes = listOf(
+                        RichNode.Paragraph(
+                            listOf(
+                                InlineNode.QuoteRef("op", "#0", "/post-100-1#0"),
+                                InlineNode.Text(" "),
+                                InlineNode.QuoteRef("Dream-Painter", "#11", "/post-100-2#11"),
+                                InlineNode.Text(" 同意主帖和十一楼的看法，稳定确实更重要。"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            commentPages = listOf(1, 2, 2, 2),
+            commentSourcePages = listOf(1, 2, 2, 2),
         )
     }
 }

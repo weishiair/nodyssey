@@ -21,6 +21,7 @@ import io.github.nodyssey.data.session.SessionState
 import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
 import io.github.nodyssey.model.ThreadSnapshot
@@ -153,6 +154,25 @@ class PostDetailViewModelTest {
 
         assertEquals(17, vm.uiState.value.readerLastFloor())
         assertEquals(17, vm.uiState.value.replyCount)
+    }
+
+    @Test
+    fun `a blocked deep link resumes its own page only after clearance`() = runTest(dispatcher) {
+        remote.detailError = SiteException(SiteError.Cloudflare("https://www.nodeseek.com/post-42-4"))
+        val vm = viewModel(initialPage = 4)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.error is SiteError.Cloudflare)
+        val before = remote.detailRequests.size
+
+        session.value = SessionState(generation = 1)
+        advanceUntilIdle()
+        assertEquals(before, remote.detailRequests.size)
+
+        remote.detailError = null
+        session.value = SessionState(generation = 2, hasClearance = true, clearanceGeneration = 2)
+        advanceUntilIdle()
+        assertEquals(listOf(42L to 4), remote.detailRequests.drop(before))
+        assertNull(vm.uiState.value.error)
     }
 
     @Test
@@ -868,6 +888,212 @@ class PostDetailViewModelTest {
             assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
             assertEquals(1..1, repository.cachedPages(42))
         }
+    }
+
+    private fun treeReply(floor: Int, parent: Int = 1): PostContent {
+        val ref = InlineNode.QuoteRef("op", "#$parent", "/post-42-${NodeSeekSite.pageOfFloor(parent)}#$parent")
+        return FakePostRemoteDataSource.content("reply").copy(
+            floor = "#$floor",
+            commentId = floor.toLong(),
+            authorUid = floor.toLong(),
+            nodes = listOf(RichNode.Paragraph(listOf(ref))),
+        )
+    }
+
+    private fun givenTreePages(vararg pages: List<PostContent>) {
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = pages.size).copy(comments = pages[page - 1])
+        }
+    }
+
+    @Test
+    fun `tree refresh of another page keeps the prior branch while pending and after failure`() = runTest(dispatcher) {
+        givenTreePages(
+            listOf(FakePostRemoteDataSource.content("one").copy(floor = "#1")),
+            listOf(FakePostRemoteDataSource.content("two").copy(floor = "#11")),
+            listOf(treeReply(21, 1)),
+            listOf(treeReply(31, 11)),
+        )
+        val vm = viewModel(settings = flowOf(UserSettings(nestedReplyMode = NestedReplyMode.TREE)))
+        advanceUntilIdle()
+        repeat(2) {
+            vm.loadNextPage()
+            advanceUntilIdle()
+        }
+        vm.pullRefresh()
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        vm.openConversation(11)
+        vm.scanConversationPages()
+        advanceUntilIdle()
+        vm.closeConversation()
+        fun rows() = requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber }
+        val original = listOf(1, 21, 11)
+        assertEquals(original, rows())
+        val gate = CompletableDeferred<Unit>()
+        remote.gate = gate
+        vm.refreshPage(2)
+        advanceUntilIdle()
+        assertEquals(original, rows())
+        remote.detailError = SiteException(SiteError.Network)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(SiteError.Network, vm.uiState.value.error)
+        assertEquals(original, rows())
+    }
+
+    @Test
+    fun `tree refresh follows the loaded root after peeking an earlier ancestor even when collapsed`() = runTest(dispatcher) {
+        givenTreePages(
+            listOf(FakePostRemoteDataSource.content("one").copy(floor = "#1")),
+            listOf(treeReply(11)),
+            listOf(treeReply(21, 11)),
+        )
+        val vm = viewModel(initialPage = 2, settings = flowOf(UserSettings(nestedReplyMode = NestedReplyMode.TREE)))
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        vm.peekQuoteRef(InlineNode.QuoteRef("op", "#1", "/post-42-1#1"), originPage = 2, originFloor = "#11")
+        advanceUntilIdle()
+        vm.dismissQuotePeek()
+        assertEquals(1, vm.uiState.value.readingIndex?.nestedGraph?.rootOf(21))
+        vm.toggleTreeBranchCollapsed(11)
+        remote.detailRequests.clear()
+        vm.refreshPage(2)
+        advanceUntilIdle()
+        assertEquals(listOf(42L to 2, 42L to 3), remote.detailRequests)
+        assertEquals(setOf(21), vm.uiState.value.readingIndex?.foldedFloors)
+        vm.toggleTreeBranchCollapsed(11)
+        assertEquals(11, vm.uiState.value.readingIndex?.treeRows?.last()?.rootFloor)
+
+        vm.loadPreviousPage()
+        advanceUntilIdle()
+        assertEquals(1..2, repository.cachedPages(42))
+        val rows = requireNotNull(vm.uiState.value.readingIndex).treeRows
+        assertEquals(listOf(1, 11, 21), rows.map { it.floorNumber })
+        assertEquals(1, rows.last().rootFloor)
+        assertEquals(11, rows.last().directParentFloor)
+        assertEquals(0, rows.last().extraCrossPageCount)
+    }
+
+    @Test
+    fun `tree refresh retains author info and accepts new author lookups and pin confirmations`() = runTest(dispatcher) {
+        givenTreePages(
+            listOf(FakePostRemoteDataSource.content("one").copy(floor = "#1")),
+            listOf(treeReply(11, 1), treeReply(12, 1).copy(canPin = true)),
+        )
+        val calls = mutableListOf<Long>()
+        val pins = mutableListOf<Long>()
+        val writer = object : PostRepository by repository {
+            override suspend fun setCommentPinned(postId: Long, commentId: Long, pinned: Boolean): Boolean {
+                pins += commentId
+                return pinned
+            }
+        }
+        session.value = SessionState(isSignedIn = true)
+        val vm = PostDetailViewModel(
+            42,
+            writer,
+            session,
+            settings = flowOf(UserSettings(nestedReplyMode = NestedReplyMode.TREE)),
+            profiles = accountProfiles { uid ->
+                calls += uid
+                UserProfile(uid, "author", "", rank = 0, createdAt = "2026-07-01")
+            },
+            dispatchers = dispatchers,
+        )
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        vm.loadVisibleAuthors(setOf(11))
+        advanceUntilIdle()
+        vm.pullRefresh()
+        advanceUntilIdle()
+        assertEquals(setOf(11L), vm.uiState.value.replyAuthors.keys)
+        repeat(2) {
+            vm.loadVisibleAuthors(setOf(11, 12))
+            advanceUntilIdle()
+        }
+        assertEquals(setOf(11L, 12L), vm.uiState.value.replyAuthors.keys)
+        assertEquals(listOf(11L, 12L), calls.filter { it == 11L || it == 12L })
+        vm.requestCommentPin(12)
+        assertEquals(CommentPinConfirmation(12, true), vm.uiState.value.pinConfirmation)
+        assertTrue(pins.isEmpty())
+        vm.confirmCommentPin()
+        advanceUntilIdle()
+        assertEquals(listOf(12L), pins)
+    }
+
+    @Test
+    fun `tree refresh excludes blocked branches and newly pinned replies on a retained page`() = runTest(dispatcher) {
+        val roots = listOf(
+            FakePostRemoteDataSource.content("one").copy(floor = "#1"),
+            FakePostRemoteDataSource.content("blocked").copy(floor = "#2", isBlocked = true),
+        )
+        val replies = listOf(treeReply(11, 1), treeReply(12, 2))
+        givenTreePages(roots, replies)
+        val show = MutableStateFlow(false)
+        val vm = PostDetailViewModel(42, repository, session, showBlockedContent = show, dispatchers = dispatchers)
+        advanceUntilIdle()
+        vm.setNestedReplyMode(NestedReplyMode.TREE)
+        vm.loadNextPage()
+        advanceUntilIdle()
+        givenTreePages(roots, replies + treeReply(13, 1).copy(isPinned = true))
+        vm.pullRefresh()
+        advanceUntilIdle()
+        show.value = true
+        advanceUntilIdle()
+        assertEquals(listOf(1, 11, 2), vm.uiState.value.readingIndex?.treeRows?.map { it.floorNumber })
+    }
+
+    @Test
+    fun `tree refresh keeps loaded branches inline until paging takes over`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#1", isHot = true)
+        val other = FakePostRemoteDataSource.content("other").copy(floor = "#13")
+        var secondPage = listOf(treeReply(11), treeReply(12), other)
+        var secondPageGate: CompletableDeferred<Unit>? = null
+        remote.detailResult = { postId, page ->
+            if (page == 1) remote.gate = secondPageGate
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(root) else secondPage,
+            )
+        }
+        val vm = viewModel(settings = flowOf(UserSettings(nestedReplyMode = NestedReplyMode.TREE)))
+        advanceUntilIdle()
+        fun rows() = requireNotNull(vm.uiState.value.readingIndex).treeRows
+        fun children() = rows().filter { it.rootFloor == 1 && it.depth > 0 }.map { it.floorNumber }
+
+        vm.openConversation(1)
+        vm.scanConversationPages()
+        advanceUntilIdle()
+        vm.closeConversation()
+        vm.pullRefresh()
+        advanceUntilIdle()
+        assertEquals(2, rows().single().extraCrossPageCount)
+
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+
+        vm.pullRefresh()
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+        assertEquals(listOf(1, 11, 12), rows().map { it.floorNumber })
+        assertEquals(1..1, repository.cachedPages(42))
+
+        secondPage = listOf(treeReply(11), other, treeReply(14))
+        val gate = CompletableDeferred<Unit>()
+        secondPageGate = gate
+        vm.refreshPage(1)
+        advanceUntilIdle()
+        assertEquals(listOf(11, 12), children())
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(11, 14), children())
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(1, 11, 14, 13), rows().map { it.floorNumber })
     }
 
     @Test
@@ -2606,6 +2832,310 @@ class PostDetailViewModelTest {
             vm.scanConversationPages()
             advanceUntilIdle()
             assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+        }
+
+    @Test
+    fun `switching to tree mode collapses branches and auto-expands ancestors when jumping to a hidden descendant`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "路远湖平")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(commentId = 2, floor = "#2", authorName = "feelym")
+            val floor3 = FakePostRemoteDataSource.content("三楼").copy(
+                commentId = 3,
+                floor = "#3",
+                authorName = "kyrie",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("路远湖平", "#1", "/post-42-1#1"), InlineNode.Text(" 回复一楼")))),
+            )
+            val floor5 = FakePostRemoteDataSource.content("五楼").copy(
+                commentId = 5,
+                floor = "#5",
+                authorName = "路远湖平",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("kyrie", "#3", "/post-42-1#3"), InlineNode.Text(" 回复三楼")))),
+            )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                    comments = listOf(floor1, floor2, floor3, floor5),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            advanceUntilIdle()
+            val expanded = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(NestedReplyMode.TREE, vm.uiState.value.nestedReplyMode)
+            assertEquals(listOf(1, 3, 5, 2), expanded.treeRows.map { it.floorNumber })
+
+            vm.toggleTreeBranchCollapsed(3)
+            advanceUntilIdle()
+            val collapsed = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(listOf(1, 3, 2), collapsed.treeRows.map { it.floorNumber })
+            assertEquals(setOf(5), collapsed.foldedFloors)
+            assertEquals(1, collapsed.floorPositions[5])
+
+            // Jumping to hidden #5 expands its collapsed ancestor #3 and targets #5 directly.
+            vm.jumpToFloor("#5")
+            advanceUntilIdle()
+            val afterJump = vm.uiState.value
+            assertTrue(afterJump.collapsedTreeFloors.isEmpty())
+            val restored = requireNotNull(afterJump.readingIndex)
+            assertEquals(listOf(1, 3, 5, 2), restored.treeRows.map { it.floorNumber })
+            assertEquals(2, restored.floorPositions[5])
+            assertEquals(PendingScroll(page = 1, floor = "#5"), afterJump.pendingScroll)
+        }
+
+    @Test
+    fun `publishing a reply under a collapsed tree root expands that root after reload and lands on the new floor`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+                commentId = 2,
+                floor = "#2",
+                authorName = "u2",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 旧回复")))),
+            )
+            val floor3 = FakePostRemoteDataSource.content("三楼").copy(
+                commentId = 3,
+                floor = "#3",
+                authorName = "me",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 刚发的回复")))),
+            )
+            var published = false
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                    comments = if (published) listOf(floor1, floor2, floor3) else listOf(floor1, floor2),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(listOf(1), requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber })
+
+            // Publish #3 replying to collapsed #1: #3 is unknown until the page reloads.
+            published = true
+            vm.showPublishedReply(3)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 2, 3), index.treeRows.map { it.floorNumber })
+            assertEquals(2, index.floorPositions[3])
+            assertEquals(PendingScroll(page = 1, floor = "#3"), state.pendingScroll)
+        }
+
+    @Test
+    fun `cross-page jump to an unloaded child of a collapsed root expands the root once the page arrives`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+                commentId = 2,
+                floor = "#2",
+                authorName = "u2",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 同页子回复")))),
+            )
+            val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+                commentId = 11,
+                floor = "#11",
+                authorName = "u11",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 跨页子回复")))),
+            )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1, floor2) else listOf(floor11),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(setOf(1), vm.uiState.value.collapsedTreeFloors)
+
+            // Jump to unloaded #11 on page 2 while #1 is collapsed.
+            vm.jumpToFloor("#11")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 2, 11), index.treeRows.map { it.floorNumber })
+            assertEquals(2, index.floorPositions[11])
+            assertEquals(PendingScroll(page = 2, floor = "#11"), state.pendingScroll)
+        }
+
+    @Test
+    fun `opening a page link expands collapsed tree ancestors when every reply on that page is hidden`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+                commentId = 11,
+                floor = "#11",
+                authorName = "u11",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 第二页子回复1")))),
+            )
+            val floor12 = FakePostRemoteDataSource.content("十二楼").copy(
+                commentId = 12,
+                floor = "#12",
+                authorName = "u12",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 第二页子回复2")))),
+            )
+            val floor21 = FakePostRemoteDataSource.content("二十一楼").copy(commentId = 21, floor = "#21", authorName = "u21")
+            remote.detailResult = { postId, page ->
+                val comments = when (page) {
+                    1 -> listOf(floor1)
+                    2 -> listOf(floor11, floor12)
+                    else -> listOf(floor21)
+                }
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(comments = comments)
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.loadNextPage()
+            advanceUntilIdle()
+            vm.loadNextPage()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(listOf(1, 21), requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber })
+
+            // Open page 2 while #1 is collapsed: #1 must expand so landing hits #11 instead of #21.
+            assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-2"))
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 11, 12, 21), index.treeRows.map { it.floorNumber })
+            assertEquals(PendingScroll(page = 2, floor = null), state.pendingScroll)
+            assertEquals(1, index.floorPositions[11])
+            assertEquals(3, state.firstIndexOfPage(2, index))
+        }
+
+    @Test
+    fun `loading an adjoining page whose replies are all under a collapsed root expands that root upon arrival`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+                commentId = 2,
+                floor = "#2",
+                authorName = "u2",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 同页子回复")))),
+            )
+            val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+                commentId = 11,
+                floor = "#11",
+                authorName = "u11",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 跨页子回复")))),
+            )
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1, floor2) else listOf(floor11),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(setOf(1), vm.uiState.value.collapsedTreeFloors)
+
+            // Jump to unloaded page 2 while #1 is collapsed; once page 2 arrives, #1 must uncollapse.
+            vm.loadPage(2)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 2, 11), index.treeRows.map { it.floorNumber })
+            assertEquals(2, index.floorPositions[11])
+            assertEquals(4, state.firstIndexOfPage(2, index))
+        }
+
+    @Test
+    fun `jumping to a deleted floor expands the next surviving collapsed reply instead of skipping to a later visible floor`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor12 = FakePostRemoteDataSource.content("十二楼").copy(
+                commentId = 12,
+                floor = "#12",
+                authorName = "u12",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 被折叠的下一楼")))),
+            )
+            val floor13 = FakePostRemoteDataSource.content("十三楼").copy(commentId = 13, floor = "#13", authorName = "u13")
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1) else listOf(floor12, floor13),
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.loadNextPage()
+            advanceUntilIdle()
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(listOf(1, 13), requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber })
+
+            // #11 was deleted; #12 is the next surviving floor and must be exposed instead of landing on #13.
+            vm.jumpToFloor("#11")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 12, 13), index.treeRows.map { it.floorNumber })
+            assertEquals(1, index.floorPositions[12])
+        }
+
+    @Test
+    fun `opening an empty page expands the next surviving page and lands on it instead of a later root page`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "u1")
+            val floor21 = FakePostRemoteDataSource.content("二十一楼").copy(
+                commentId = 21,
+                floor = "#21",
+                authorName = "u21",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-42-1#1"), InlineNode.Text(" 第三页子回复")))),
+            )
+            val floor31 = FakePostRemoteDataSource.content("三十一楼").copy(commentId = 31, floor = "#31", authorName = "u31")
+            remote.detailResult = { postId, page ->
+                val comments = when (page) {
+                    1 -> listOf(floor1)
+                    2 -> emptyList()
+                    3 -> listOf(floor21)
+                    else -> listOf(floor31)
+                }
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 4).copy(comments = comments)
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+            repeat(3) {
+                vm.loadNextPage()
+                advanceUntilIdle()
+            }
+
+            vm.setNestedReplyMode(NestedReplyMode.TREE)
+            vm.toggleTreeBranchCollapsed(1)
+            advanceUntilIdle()
+            assertEquals(listOf(1, 31), requireNotNull(vm.uiState.value.readingIndex).treeRows.map { it.floorNumber })
+
+            // Page 2 has no replies; opening page 2 must expand #1 and land on page 3's #21, not page 4's #31.
+            assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-2"))
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            val index = requireNotNull(state.readingIndex)
+            assertTrue(state.collapsedTreeFloors.isEmpty())
+            assertEquals(listOf(1, 21, 31), index.treeRows.map { it.floorNumber })
+            assertEquals(3, state.firstIndexOfPage(2, index))
         }
 
     private fun givenReplyAuthors() {

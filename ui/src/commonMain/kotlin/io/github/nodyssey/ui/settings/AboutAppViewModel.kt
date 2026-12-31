@@ -5,8 +5,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.nodyssey.data.settings.ColorSource
+import io.github.nodyssey.data.settings.SettingsRepository
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.data.update.AppUpdateRepository
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.settings.theme.NEW_YEAR_2027_PRESET_ID
+import io.github.nodyssey.ui.settings.theme.activeHoliday
+import io.github.nodyssey.ui.settings.theme.holidayOn
+import io.github.nodyssey.ui.settings.theme.localDate
+import io.github.nodyssey.ui.settings.theme.occurrence
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppVersion
 import io.github.plaza.core.crash.CrashReport
 import io.github.plaza.core.crash.CrashReportStore
@@ -19,14 +28,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 
 class AboutAppViewModel(
     private val updates: AppUpdateRepository,
     private val installer: ApkInstaller,
     private val appVersion: AppVersion,
     private val crashes: CrashReportStore,
+    private val settings: SettingsRepository? = null,
+    private val clock: AppClock = AppClock.System,
 ) : ViewModel() {
     /**
      * "允许安装未知应用" is off for this app.
@@ -39,8 +53,17 @@ class AboutAppViewModel(
     /** Read once when the screen opens; a crash cannot happen while the user is looking at 关于. */
     private val crashReport = MutableStateFlow<CrashReport?>(null)
 
+    private val settingsFlow = settings?.settings ?: flowOf(UserSettings())
+    private val currentDate = MutableStateFlow(clock.localDate())
+
     val uiState: StateFlow<AboutAppUiState> =
-        combine(updates.state, needsInstallPermission, crashReport) { update, blocked, crash ->
+        combine(
+            updates.state,
+            needsInstallPermission,
+            crashReport,
+            settingsFlow,
+            currentDate,
+        ) { update, blocked, crash, prefs, today ->
             AboutAppUiState(
                 appName = appVersion.label,
                 versionName = appVersion.name.ifBlank { "—" },
@@ -48,6 +71,11 @@ class AboutAppViewModel(
                 update = update,
                 needsInstallPermission = blocked,
                 crashReport = crash,
+                newYear2027ThemeUnlocked = prefs.newYear2027ThemeUnlocked,
+                isNewYear2027ThemeActive =
+                prefs.colorSource == ColorSource.PRESET &&
+                    prefs.presetId == NEW_YEAR_2027_PRESET_ID &&
+                    prefs.activeHoliday(today) == null,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -72,6 +100,33 @@ class AboutAppViewModel(
         viewModelScope.launch {
             crashes.clear()
             crashReport.value = null
+        }
+    }
+
+    /** Updates the local date used to check whether a holiday palette is currently overriding Starlight 2027. */
+    fun onDateChanged(date: LocalDate) {
+        currentDate.value = date
+    }
+
+    /** Persists unlock of the 2027 memorial theme once the About badge easter egg triggers. */
+    fun unlockNewYear2027Theme() {
+        val repo = settings ?: return
+        viewModelScope.launch { repo.unlockNewYear2027Theme() }
+    }
+
+    /** Unlocks and immediately applies Starlight 2027, pausing any active holiday override first. */
+    fun applyNewYear2027Theme() {
+        val repo = settings ?: return
+        val date = clock.localDate()
+        currentDate.value = date
+        viewModelScope.launch {
+            val period = holidayOn(date)
+            if (period != null && repo.settings.first().activeHoliday(date) != null) {
+                repo.setHolidaySkipped(period.occurrence, true)
+            }
+            repo.setPresetId(NEW_YEAR_2027_PRESET_ID)
+            repo.setColorSource(ColorSource.PRESET)
+            repo.unlockNewYear2027Theme()
         }
     }
 
@@ -121,6 +176,8 @@ class AboutAppViewModel(
                         installer = container.apkInstaller,
                         appVersion = container.appVersion,
                         crashes = container.crashReportStore,
+                        settings = container.settingsRepository,
+                        clock = container.clock,
                     )
                 }
             }
@@ -136,4 +193,6 @@ data class AboutAppUiState(
     val needsInstallPermission: Boolean = false,
     /** The last crash, when one is on record — see [CrashReportStore]. Null hides the 导出 rows. */
     val crashReport: CrashReport? = null,
+    val newYear2027ThemeUnlocked: Boolean = false,
+    val isNewYear2027ThemeActive: Boolean = false,
 )

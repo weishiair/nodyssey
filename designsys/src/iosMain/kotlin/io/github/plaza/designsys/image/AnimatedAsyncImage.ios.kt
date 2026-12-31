@@ -32,6 +32,7 @@ import platform.UIKit.UIApplicationWillResignActiveNotification
 import kotlin.time.TimeSource
 
 internal actual val platformDefersBlockImages = false
+internal actual val platformUsesVectorSvg = false
 
 private object AnimationClock {
     val epoch = TimeSource.Monotonic.markNow()

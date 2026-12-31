@@ -1,10 +1,17 @@
 package io.github.nodyssey.ui.settings
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertAll
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import io.github.nodyssey.data.attendance.AutoAttendanceConfig
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
 import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.ReadMarkStyle
@@ -124,6 +132,32 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `e ink mode disables read mark color swatches and shows light grey hint`() {
+        var pickedColor = false
+        showSettings(
+            state = { SettingsUiState(UserSettings(einkMode = true, readMarkStyle = ReadMarkStyle.BLOCK)) },
+            onReadMarkColorChange = { pickedColor = true },
+        )
+
+        composeRule.onNodeWithText("标记颜色").performScrollTo().assertExists()
+        composeRule.onNodeWithText("墨水屏模式固定使用浅灰底色").performScrollTo().assertExists()
+        composeRule.onNodeWithText("跟随主题").assertDoesNotExist()
+
+        val swatches = composeRule.onAllNodesWithTag(READ_MARK_COLOR_SWATCH_TAG)
+        swatches.assertCountEquals(11)
+        swatches.assertAll(isNotEnabled())
+        swatches[1].performClick()
+
+        val custom = composeRule.onNodeWithTag(READ_MARK_COLOR_CUSTOM_TAG)
+        custom.assertIsNotEnabled()
+        custom.performClick()
+
+        composeRule.waitForIdle()
+        assertTrue(!pickedColor)
+        composeRule.onNodeWithText("用这个颜色").assertDoesNotExist()
+    }
+
+    @Test
     fun `disabling uniform stickers hides their size slider`() {
         val state = mutableStateOf(SettingsUiState(UserSettings(stickerUniformSize = false)))
         showSettings(state = { state.value })
@@ -151,6 +185,33 @@ class SettingsScreenTest {
 
         composeRule.runOnIdle { assertEquals(ReadMarkStyle.BLOCK, state.value.settings.readMarkStyle) }
         composeRule.onNodeWithText("标记颜色").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `only the floating pill offers to keep showing rewards after the limit`() {
+        val settings = mutableStateOf(UserSettings())
+        showSettings(
+            state = { SettingsUiState(settings.value) },
+            onCommentRewardsDisplayModeChange = { settings.value = settings.value.copy(commentRewardsDisplayMode = it) },
+        )
+        val afterReply = composeRule.onNodeWithText("回复后提示")
+        val pill = composeRule.onNodeWithText("悬浮胶囊")
+        val off = composeRule.onNode(hasText("关闭") and hasAnySibling(hasText("悬浮胶囊")))
+        val keepAfterLimit = composeRule.onNodeWithText("领满后继续显示")
+        afterReply.performScrollTo().assertIsSelected()
+        keepAfterLimit.assertDoesNotExist()
+
+        pill.performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.PILL, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.performScrollTo().assertExists()
+
+        off.performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.OFF, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.assertDoesNotExist()
+
+        afterReply.performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(CommentRewardsDisplayMode.AFTER_REPLY, settings.value.commentRewardsDisplayMode) }
+        keepAfterLimit.assertDoesNotExist()
     }
 
     @Test
@@ -230,7 +291,9 @@ class SettingsScreenTest {
         state: () -> SettingsUiState,
         attendanceConfig: AutoAttendanceConfig = AutoAttendanceConfig(),
         onDisplayDensityChange: (DisplayDensity) -> Unit = {},
+        onCommentRewardsDisplayModeChange: (CommentRewardsDisplayMode) -> Unit = {},
         onReadMarkStyleChange: (ReadMarkStyle) -> Unit = {},
+        onReadMarkColorChange: (Int?) -> Unit = {},
         onReportFormatChange: (ReportFormat) -> Unit = {},
         onPadLayoutModeChange: (PadLayoutMode) -> Unit = {},
         onClearCache: () -> Unit = {},
@@ -246,8 +309,9 @@ class SettingsScreenTest {
                     onOpenTheme = {},
                     onThemeModeChange = {},
                     onDisplayDensityChange = onDisplayDensityChange,
+                    onCommentRewardsDisplayModeChange = onCommentRewardsDisplayModeChange,
                     onReadMarkStyleChange = onReadMarkStyleChange,
-                    onReadMarkColorChange = {},
+                    onReadMarkColorChange = onReadMarkColorChange,
                     onOneHandModeChange = {},
                     onFontScaleChange = {},
                     onStickerUniformSizeChange = {},

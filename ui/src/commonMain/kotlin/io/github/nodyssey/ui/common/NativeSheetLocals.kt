@@ -2,6 +2,7 @@ package io.github.nodyssey.ui.common
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidedValue
+import io.github.nodyssey.ui.assets.LocalCommentRewards
 import io.github.nodyssey.ui.compare.LocalOpenReportCompare
 import io.github.nodyssey.ui.compare.LocalReportCompareBasket
 import io.github.nodyssey.ui.compare.LocalReportOrigin
@@ -13,6 +14,9 @@ import io.github.nodyssey.ui.postdetail.LocalHideUserSignatures
 import io.github.nodyssey.ui.postlist.LocalSelectedPostId
 import io.github.nodyssey.ui.richtext.LocalReportFormat
 import io.github.nodyssey.ui.richtext.LocalReportTheme
+import io.github.nodyssey.ui.settings.theme.LocalActiveHoliday
+import io.github.nodyssey.ui.settings.theme.LocalHolidayActions
+import io.github.nodyssey.ui.settings.theme.LocalHolidayDate
 import io.github.nodyssey.ui.sticker.LocalImageActions
 import io.github.nodyssey.ui.sticker.LocalStickerLibrary
 import io.github.nodyssey.ui.sticker.LocalStickerNavigation
@@ -30,11 +34,16 @@ import io.github.nodyssey.ui.sticker.LocalStickerNavigation
 @Composable
 internal fun nativeSheetLocals(): Array<ProvidedValue<*>> = arrayOf(
     LocalAccountBadgeStyle provides LocalAccountBadgeStyle.current,
+    LocalActiveHoliday provides LocalActiveHoliday.current,
     LocalAppName provides LocalAppName.current,
     LocalBottomBarPosition provides LocalBottomBarPosition.current,
     LocalBottomBarStyle provides LocalBottomBarStyle.current,
+    LocalChallengeRecovery provides LocalChallengeRecovery.current,
+    LocalCommentRewards provides LocalCommentRewards.current,
     LocalDisplayDensity provides LocalDisplayDensity.current,
     LocalHideUserSignatures provides LocalHideUserSignatures.current,
+    LocalHolidayActions provides LocalHolidayActions.current,
+    LocalHolidayDate provides LocalHolidayDate.current,
     LocalImageActions provides LocalImageActions.current,
     LocalImageHostRepository provides LocalImageHostRepository.current,
     LocalIosPad provides LocalIosPad.current,

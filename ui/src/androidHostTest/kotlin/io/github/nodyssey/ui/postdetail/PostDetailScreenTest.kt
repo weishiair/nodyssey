@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.postdetail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +33,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -42,24 +45,37 @@ import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.size.Size
 import io.github.nodyssey.ThreadPreview
+import io.github.nodyssey.data.DailyQuota
+import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.CommentRewardsDisplayMode
+import io.github.nodyssey.data.settings.NestedReplyMode
 import io.github.nodyssey.data.settings.PostReplyStyle
+import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.model.PostContent
 import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
+import io.github.nodyssey.ui.assets.CommentRewardsViewModel
+import io.github.nodyssey.ui.assets.LocalCommentRewards
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.theme.PlazaTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 
 /** Screen-level tests for the thread view, including the offline-first error behaviour. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -107,6 +123,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         onLoadPrevious: () -> Unit = {},
         onJumpToFloor: (String) -> Unit = {},
         onToggleNestedReplies: (() -> Unit)? = null,
+        onSelectNestedReplyMode: ((NestedReplyMode) -> Unit)? = null,
+        onToggleTreeBranchCollapsed: (Int) -> Unit = {},
         onPeekQuote: ((InlineNode.QuoteRef, Int, String?) -> Unit)? = null,
         onJumpFromQuotePeek: () -> Unit = {},
         onOpenConversation: (Int, Int?) -> Unit = { _, _ -> },
@@ -131,6 +149,8 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                     onLoadPrevious = onLoadPrevious,
                     onJumpToFloor = onJumpToFloor,
                     onToggleNestedReplies = onToggleNestedReplies,
+                    onSelectNestedReplyMode = onSelectNestedReplyMode,
+                    onToggleTreeBranchCollapsed = onToggleTreeBranchCollapsed,
                     onPeekQuote = onPeekQuote,
                     onJumpFromQuotePeek = onJumpFromQuotePeek,
                     onOpenConversation = onOpenConversation,
@@ -145,6 +165,62 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
                 )
             }
         }
+    }
+
+    @Test
+    fun `a reply toast leaves the thread reading area intact`() = checkReplyToast(sheet = null)
+
+    @Test
+    fun `a nested reply shows one toast inside the sheet without reducing its reading area`() =
+        checkReplyToast(sheet = ConversationSheetState(rootFloor = 1))
+
+    private fun checkReplyToast(sheet: ConversationSheetState?) {
+        val settings = MutableStateFlow(UserSettings(commentRewardsDisplayMode = CommentRewardsDisplayMode.OFF))
+        val state = jumpedState(floors = (1..10).toList(), page = 1).copy(conversationSheet = sheet)
+        lateinit var rewards: CommentRewardsViewModel
+        composeRule.setContent {
+            rewards = viewModel {
+                CommentRewardsViewModel(MutableStateFlow(SessionState(isSignedIn = true)), AppClock { 0L }, settings) {
+                    DailyQuota(14, 20)
+                }
+            }
+            CompositionLocalProvider(LocalCommentRewards provides rewards) {
+                PlazaTheme(frostedGlass = frostedGlass) {
+                    PostDetailScreen(
+                        state = state,
+                        postUrl = "https://www.nodeseek.com/post-1-1",
+                        onBack = {},
+                        onOpenBrowser = {},
+                        onImageClick = {},
+                        onRetry = {},
+                        onLoadMore = {},
+                        onVerify = {},
+                    )
+                }
+            }
+        }
+        val list = composeRule.onAllNodes(hasScrollToIndexAction()).onLast()
+
+        // LazyColumn reports the viewport with its content padding subtracted.
+        fun readingHeight(): Float {
+            val length = mutableListOf<Float>()
+            list.performSemanticsAction(SemanticsActions.GetScrollViewportLength) { it(length) }
+            return length.single()
+        }
+
+        val height = readingHeight()
+        val toast = composeRule.onNodeWithText("还可领", substring = true)
+        composeRule.runOnIdle { settings.value = UserSettings() }
+        toast.assertDoesNotExist()
+        assertEquals(height, readingHeight(), 0.5f)
+        composeRule.runOnIdle { rewards.published() }
+        val notice = toast.assertIsDisplayed().fetchSemanticsNode()
+        val reader = list.fetchSemanticsNode()
+        assertSame(reader.root, notice.root)
+        assertTrue(notice.boundsInRoot.bottom < reader.boundsInRoot.center.y)
+        assertEquals(height, readingHeight(), 0.5f)
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
+        toast.assertDoesNotExist()
     }
 
     /** What a feed row hands over, and what the thread then draws before the network answers. */
@@ -172,6 +248,41 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
 
         assertEquals(title, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun `segmented long opening post offers full-body selection dialog covering all segments`() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("previous", "previous clipboard value"))
+        val inlines = buildList {
+            for (i in 1..120) {
+                add(InlineNode.Text("segment-line-$i"))
+                if (i < 120) add(InlineNode.LineBreak)
+            }
+        }
+        val longBody = content("ignored").copy(nodes = listOf(RichNode.Paragraph(inlines)))
+        val expectedFullBody = longBody.nodes.copyableText()
+        setScreen(PostDetailUiState(title = "long thread title", body = longBody))
+
+        composeRule.onNodeWithText("long thread title").performTouchInput { longClick(center) }
+        composeRule.onNodeWithText("选择并复制正文").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("选择正文").assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFullBody).assertIsDisplayed()
+        composeRule.onNodeWithText("复制全部").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(expectedFullBody, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun `short unsegmented opening post does not add redundant full-body selection action`() {
+        setScreen(PostDetailUiState(title = "short thread title", body = content("short body")))
+
+        composeRule.onNodeWithContentDescription("楼层操作").performClick()
+        composeRule.onNodeWithText("选择并复制标题").assertIsDisplayed()
+        composeRule.onAllNodesWithText("选择并复制正文").assertCountEquals(0)
     }
 
     @Test
@@ -743,6 +854,64 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
     @Test
     fun `joining page one does not move the reader onto the opening post`() =
         assertHeaderPrependKeepsReply(page = 2, firstFloor = 11)
+
+    @Test
+    fun `joining page one with a heavily segmented opening post after scrolling past the header keeps the reply anchored`() {
+        val longBodyInlines = buildList {
+            for (i in 1..4000) {
+                add(InlineNode.Text("opening-line-$i"))
+                if (i < 4000) add(InlineNode.LineBreak)
+            }
+        }
+        val longBody = content("the opening post").copy(nodes = listOf(RichNode.Paragraph(longBodyInlines)))
+        var state by mutableStateOf(
+            jumpedState(page = 2, floors = (11..20).toList()).copy(body = longBody),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-2",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onLoadPrevious = { state = state.copy(isPrepending = true) },
+                    onVerify = {},
+                )
+            }
+        }
+        // Scroll past the header so firstVisibleItemIndex >= headerItemCount, then scroll gently
+        // backward within the reply stream to trigger loadPrevious while the header stays off-screen.
+        composeRule.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeUp(startY = bottom * 0.75f, endY = bottom * 0.45f)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeDown(startY = bottom * 0.45f, endY = bottom * 0.52f)
+        }
+        composeRule.runOnIdle { assertEquals(true, state.isPrepending) }
+        val anchorFloor = if (composeRule.onAllNodesWithText("floor 12").fetchSemanticsNodes().isNotEmpty()) {
+            "floor 12"
+        } else {
+            "floor 13"
+        }
+        val before = composeRule.onNodeWithText(anchorFloor).fetchSemanticsNode().positionInRoot.y
+        composeRule.runOnIdle {
+            state = state.copy(
+                isPrepending = false,
+                firstLoadedPage = 1,
+                comments = (1..10).map { content("floor $it", floor = "#$it") } + state.comments,
+                commentPages = List(10) { 1 } + state.commentPages,
+            )
+        }
+        composeRule.waitForIdle()
+
+        val after = composeRule.onNodeWithText(anchorFloor).fetchSemanticsNode().positionInRoot.y
+        assertEquals("$anchorFloor jumped into the segmented opening post on page-1 prepend", before, after, 1f)
+        composeRule.onNodeWithText("opening-line-1").assertDoesNotExist()
+    }
 
     private fun assertHeaderPrependKeepsReply(page: Int, firstFloor: Int) {
         var state by mutableStateOf(jumpedState(page = page, floors = (firstFloor until firstFloor + 10).toList()))
@@ -1918,6 +2087,381 @@ class PostDetailScreenTest(private val frostedGlass: Boolean) {
         }
         composeRule.onNodeWithText("第二页唯一一条最新回复").assertIsDisplayed()
         assertEquals(2 to "#11", reported.lastOrNull())
+    }
+
+    @Test
+    fun `tree mode renders inline descendants without duplicate parent refs, collapses branches, and switches mode`() {
+        val selectedModes = mutableListOf<NestedReplyMode>()
+        val floor1 = content("现在不用模板了", author = "路远湖平", floor = "#1")
+        val floor3 = content("有现成的肯定用现成的", author = "kyrie", floor = "#3").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("路远湖平", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" 有现成的肯定用现成的"),
+                    ),
+                ),
+            ),
+        )
+        val floor13 = content("不一定模板很多功能用不上", author = "路远湖平", floor = "#13").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("kyrie", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 不一定模板很多功能用不上"),
+                    ),
+                ),
+            ),
+        )
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "tree thread",
+                body = content("opening"),
+                comments = listOf(floor1, floor3, floor13),
+                commentPages = listOf(1, 1, 1),
+                firstLoadedPage = 1,
+                lastLoadedPage = 1,
+                totalPages = 1,
+                hasNextPage = false,
+                nestedReplyMode = NestedReplyMode.TREE,
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onSelectNestedReplyMode = { mode ->
+                        selectedModes += mode
+                        state = state.copy(nestedReplyMode = mode)
+                    },
+                    onToggleTreeBranchCollapsed = { floor ->
+                        val next =
+                            if (floor in state.collapsedTreeFloors) {
+                                state.collapsedTreeFloors - floor
+                            } else {
+                                state.collapsedTreeFloors + floor
+                            }
+                        state = state.copy(collapsedTreeFloors = next)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("有现成的肯定用现成的").assertIsDisplayed()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Collapse #3's branch (the second collapse button after #1's).
+        composeRule.onAllNodesWithContentDescription("收起回复")[1].performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("不一定模板很多功能用不上").assertCountEquals(0)
+        composeRule.onNodeWithText("展开 1 条回复").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("不一定模板很多功能用不上").assertIsDisplayed()
+
+        // Switch mode right from the comments header dropdown.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("树状").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("归组").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(NestedReplyMode.GROUPED), selectedModes)
+    }
+
+    @Test
+    fun `firstIndexOfPage in tree mode prefers target page root, then target page child, before later pages`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor12 = content("page 2 second child", author = "u12", floor = "#12").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2b")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+
+        // When every reply on page 2 is nested under page 1's #1, jumping to page 2 must land on #11
+        // (index 2 + 1 = 3) rather than overshooting to page 3's root #21 (index 2 + 3 = 5).
+        val allChildrenState = PostDetailUiState(
+            postId = 1,
+            title = "page jump tree",
+            body = content("opening"),
+            comments = listOf(floor1, floor11, floor12, floor21),
+            commentPages = listOf(1, 2, 2, 3),
+            firstLoadedPage = 1,
+            lastLoadedPage = 3,
+            totalPages = 3,
+            nestedReplyMode = NestedReplyMode.TREE,
+        )
+        val allChildrenIndex = ReadingIndex(allChildrenState)
+        assertEquals(listOf(1, 11, 12, 21), allChildrenIndex.treeRows.map { it.floorNumber })
+        assertEquals(3, allChildrenState.firstIndexOfPage(2, allChildrenIndex))
+
+        // When page 2 also has its own root #15, jumping to page 2 lands on #15 (slot 3 -> item 5)
+        // rather than hoisted child #11 inside page 1's tree.
+        val floor15 = content("page 2 root", author = "u15", floor = "#15")
+        val withRootState = allChildrenState.copy(
+            comments = listOf(floor1, floor11, floor12, floor15, floor21),
+            commentPages = listOf(1, 2, 2, 2, 3),
+        )
+        val withRootIndex = ReadingIndex(withRootState)
+        assertEquals(listOf(1, 11, 12, 15, 21), withRootIndex.treeRows.map { it.floorNumber })
+        assertEquals(5, withRootState.firstIndexOfPage(2, withRootIndex))
+
+        // When page 2 is completely empty, page 3 only has a nested child #21, and page 4 has a
+        // root #31, jumping to page 2 must land on page 3's #21 (slot 1 -> item 3), not page 4's #31.
+        val floor21Child = content("page 3 child", author = "u21", floor = "#21").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p3")))),
+        )
+        val floor31Root = content("page 4 root", author = "u31", floor = "#31")
+        val emptyPage2State = allChildrenState.copy(
+            comments = listOf(floor1, floor21Child, floor31Root),
+            commentPages = listOf(1, 3, 4),
+            lastLoadedPage = 4,
+            totalPages = 4,
+        )
+        val emptyPage2Index = ReadingIndex(emptyPage2State)
+        assertEquals(listOf(1, 21, 31), emptyPage2Index.treeRows.map { it.floorNumber })
+        assertEquals(3, emptyPage2State.firstIndexOfPage(2, emptyPage2Index))
+    }
+
+    @Test
+    fun `pending page scroll in tree mode expands collapsed ancestors hiding the target page before scrolling`() {
+        val floor1 = content("page 1 root", author = "u1", floor = "#1")
+        val floor11 = content("page 2 child", author = "u11", floor = "#11").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" reply p2")))),
+        )
+        val floor21 = content("page 3 root", author = "u21", floor = "#21")
+        val expandedRequests = mutableListOf<Int>()
+        var scrollHandled = 0
+        var state by mutableStateOf(
+            PostDetailUiState(
+                postId = 1,
+                title = "collapsed page jump",
+                body = content("opening"),
+                comments = listOf(floor1, floor11, floor21),
+                commentPages = listOf(1, 2, 3),
+                firstLoadedPage = 1,
+                lastLoadedPage = 3,
+                totalPages = 3,
+                nestedReplyMode = NestedReplyMode.TREE,
+                collapsedTreeFloors = setOf(1),
+                pendingScroll = PendingScroll(page = 2, floor = null),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onExpandTreeAncestors = { floor ->
+                        expandedRequests += floor
+                        val ancestors = ReadingIndex(state).nestedGraph.ancestorFloorsOf(floor).toSet()
+                        state = state.copy(collapsedTreeFloors = state.collapsedTreeFloors - ancestors)
+                    },
+                    onScrollHandled = {
+                        scrollHandled++
+                        state = state.copy(pendingScroll = null)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(11), expandedRequests)
+        assertEquals(emptySet<Int>(), state.collapsedTreeFloors)
+        assertEquals(1, scrollHandled)
+        composeRule.onNodeWithText("reply p2").assertIsDisplayed()
+    }
+
+    @Test
+    fun `nested multi-target preview peeks single other target from parent origin and opens thread for multiple`() {
+        val peeked = mutableListOf<Triple<String, Int, String?>>()
+        val opened = mutableListOf<Pair<Int, Int?>>()
+        val floor1 = content("一楼原文", author = "segukami", floor = "#1")
+        val floor2 = content("二楼原文", author = "Dream-Painter", floor = "#2")
+        val floor3 = content("三楼原文", author = "other", floor = "#3")
+        val replyTwo = content("共同回复正文", author = "okmomakz", floor = "#4").copy(
+            nodes = listOf(
+                RichNode.Paragraph(listOf(InlineNode.QuoteRef("segukami", "#1", "/post-1-1#1"))),
+                RichNode.Paragraph(listOf(InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"))),
+                RichNode.Paragraph(listOf(InlineNode.Text("共同回复正文"))),
+            ),
+        )
+        val replyOpAndTwo = content("同时回复主楼正文", author = "alice", floor = "#5").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("op", "#0", "/post-1-1#0"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"),
+                        InlineNode.Text(" 同时回复主楼正文"),
+                    ),
+                ),
+            ),
+        )
+        val replyThree = content("三目标回复正文", author = "bob", floor = "#6").copy(
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("segukami", "#1", "/post-1-1#1"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("Dream-Painter", "#2", "/post-1-1#2"),
+                        InlineNode.Text(" "),
+                        InlineNode.QuoteRef("other", "#3", "/post-1-1#3"),
+                        InlineNode.Text(" 三目标回复正文"),
+                    ),
+                ),
+            ),
+        )
+        setScreen(
+            PostDetailUiState(
+                postId = 1,
+                title = "multi-target preview",
+                body = content("主楼内容", author = "op", floor = "#0"),
+                comments = listOf(floor1, floor2, floor3, replyTwo, replyOpAndTwo, replyThree),
+                commentPages = listOf(1, 1, 1, 2, 2, 2),
+                commentSourcePages = listOf(1, 1, 1, 2, 2, 2),
+                firstLoadedPage = 1,
+                lastLoadedPage = 2,
+                totalPages = 2,
+                hasNextPage = false,
+            ),
+            onPeekQuote = { ref, originPage, originFloor -> peeked += Triple(ref.floor, originPage, originFloor) },
+            onOpenConversation = { root, highlight -> opened += root to highlight },
+        )
+
+        // Under #1, tapping "同时回复 #2" peeks #2 and records #1 (page 1) as the return origin.
+        composeRule.onNodeWithText("同时回复 #2").performClick()
+        assertEquals(listOf(Triple("#2", 1, "#1")), peeked)
+        assertEquals(emptyList<Pair<Int, Int?>>(), opened)
+
+        // Under #1, tapping the collapsed multi-target line opens #1's conversation focused on #6.
+        composeRule.onNodeWithText("同时回复另外 2 层").performClick()
+        assertEquals(listOf(1 to 6), opened)
+        assertEquals(1, peeked.size)
+
+        // Under #2, tapping "同时回复主楼" peeks #0 and records #2 (page 1) as the return origin.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("同时回复主楼").performClick()
+        assertEquals(Triple("#0", 1, "#2"), peeked.last())
+    }
+
+    @Test
+    fun `tree mode offers direct conversation scan link and more-menu entry only while pages remain unscanned`() {
+        val opened = mutableListOf<Pair<Int, Int?>>()
+        val floor1 = content("一楼根回复", author = "u1", floor = "#1")
+        val floor2 = content("二楼子回复", author = "u2", floor = "#2").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" 二楼子回复")))),
+        )
+        val floor3 = content("三楼独立回复", author = "u3", floor = "#3")
+        val peekedCrossPage = content("跨页缓存回复", author = "u25", floor = "#25").copy(
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("u1", "#1", "/post-1-1#1"), InlineNode.Text(" 跨页回复")))),
+        )
+        val readingViews = ReadingViewCache()
+        var state by mutableStateOf(
+            readingViews.viewOf(
+                PostDetailUiState(
+                    postId = 1,
+                    title = "multi-page tree",
+                    body = content("主楼"),
+                    comments = listOf(floor1, floor2, floor3),
+                    commentPages = listOf(1, 1, 1),
+                    firstLoadedPage = 1,
+                    lastLoadedPage = 1,
+                    totalPages = 3,
+                    hasNextPage = true,
+                    nestedReplyMode = NestedReplyMode.TREE,
+                ),
+            ),
+        )
+        composeRule.setContent {
+            PlazaTheme(frostedGlass = frostedGlass) {
+                PostDetailScreen(
+                    state = state,
+                    postUrl = "https://www.nodeseek.com/post-1-1",
+                    onBack = {},
+                    onOpenBrowser = {},
+                    onImageClick = {},
+                    onRetry = {},
+                    onLoadMore = {},
+                    onVerify = {},
+                    onOpenConversation = { root, highlight -> opened += root to highlight },
+                )
+            }
+        }
+
+        // Expanded tree on a multi-page thread shows a single bottom conversation scan link (not on standalone #3).
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(1)
+        composeRule.onNodeWithText("查看对话 · 可扫描其余页").assertIsDisplayed().performClick()
+        assertEquals(listOf(1 to null), opened)
+
+        // Collapsing #1 hides the scan link rather than stacking a second button under the expand pill.
+        state = readingViews.viewOf(state.copy(collapsedTreeFloors = setOf(1)))
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
+        composeRule.onNodeWithText("展开 1 条回复").assertIsDisplayed()
+
+        // Standalone #3 still exposes "查看对话" in its more-actions menu while unscanned pages remain.
+        val moreButtons = composeRule.onAllNodesWithContentDescription("楼层操作").fetchSemanticsNodes()
+        composeRule.onAllNodesWithContentDescription("楼层操作")[moreButtons.lastIndex].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看对话").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(3 to null, opened.last())
+
+        // Known out-of-band cross-page replies take precedence over the generic scan link.
+        state = readingViews.viewOf(
+            state.copy(
+                collapsedTreeFloors = emptySet(),
+                peekedFloors = mapOf(25 to PeekedFloor(peekedCrossPage, page = 3)),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看其余 1 条跨页回复").assertIsDisplayed()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
+
+        // Partial out-of-band scan (page 2 of 3) still leaves page 3 unscanned, so the entry stays visible.
+        state = readingViews.viewOf(
+            state.copy(
+                peekedFloors = emptyMap(),
+                scannedConversationPages = setOf(2),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(1)
+
+        // Completing the scan of pages 2 and 3 while staying on page 1 (totalPages still 3) hides both
+        // the tree scan link and standalone #3's "查看对话" menu entry.
+        state = readingViews.viewOf(
+            state.copy(
+                scannedConversationPages = setOf(2, 3),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话 · 可扫描其余页").assertCountEquals(0)
+        val afterScannedMore = composeRule.onAllNodesWithContentDescription("楼层操作").fetchSemanticsNodes()
+        composeRule.onAllNodesWithContentDescription("楼层操作")[afterScannedMore.lastIndex].performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("查看对话").assertCountEquals(0)
     }
 
     /** One page of a long thread, loaded on its own — what a jump or a notification produces. */

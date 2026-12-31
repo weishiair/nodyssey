@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,6 +79,7 @@ import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.SignedOutState
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabScaffold
+import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.common.rememberTabPagerState
@@ -155,9 +157,10 @@ fun NotificationsRoute(
     // Coming back into view is the refresh trigger this screen was missing: the view model outlives
     // every tab switch, so nothing recreates it, and ON_RESUME is the one signal that covers all the
     // ways back — the tab bar, Back from a thread, the app returning to the foreground.
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(viewModel) {
+        viewModel.notificationsVisible = true
         viewModel.refreshIfStale()
-        onPauseOrDispose {}
+        onPauseOrDispose { viewModel.notificationsVisible = false }
     }
     NotificationsScreen(
         state = state,
@@ -560,6 +563,7 @@ private fun BoxScope.NotificationGroup(
         error != null && isEmpty -> {
             val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
+                reloadsOnSessionChange = true,
                 error = error,
                 onRetry = onRetry,
                 onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },
@@ -759,12 +763,22 @@ private fun NotificationRow(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-                timestampLabel(item.createdAtMillis, item.createdAtText, nowMillis)?.let { stamp ->
-                    Text(
-                        stamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val stamp = timestampLabel(item.createdAtMillis, item.createdAtText, nowMillis)
+                val actorUid = item.actorUid
+                if (stamp != null || actorUid != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (stamp != null) {
+                            Text(
+                                stamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        UserNoteTag(actorUid, Modifier.weight(1f, fill = false))
+                    }
                 }
             }
         },

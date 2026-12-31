@@ -19,6 +19,21 @@ data class UserNoteEntity(
     @PrimaryKey val uid: Long,
     val note: String,
     val updatedAtMillis: Long,
+    /** Member name captured when the note was saved, or null on pre-v22 rows until backfilled. */
+    val userName: String? = null,
+    /** Group id from [UserNoteGroupEntity], or null when ungrouped (未分组). */
+    val groupId: Long? = null,
+)
+
+/** A user-defined group for organising noted members, carrying a semantic colour role. */
+@Entity(tableName = "user_note_groups")
+data class UserNoteGroupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Stored [io.github.nodyssey.data.UserNoteGroupTone.name]; unknown values fall back to neutral. */
+    val tone: String,
+    val sortOrder: Int,
+    val createdAtMillis: Long,
 )
 
 /**

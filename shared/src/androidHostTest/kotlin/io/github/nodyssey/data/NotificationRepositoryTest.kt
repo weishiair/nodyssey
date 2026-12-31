@@ -1,6 +1,11 @@
 package io.github.nodyssey.data
 
 import io.github.nodyssey.core.net.JsonApi
+import io.github.nodyssey.data.settings.SettingsRepository
+import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.notifications.pollSiteNotifications
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -10,9 +15,69 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.test.assertFailsWith
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NotificationRepositoryTest {
+    @Test
+    fun `quiet and disabled channels advance the baseline without announcing old arrivals`() =
+        runTest {
+            val responses = mutableMapOf(UNREAD_COUNT to """{"message":3,"reply":1}""")
+            val repository = NotificationRepository(FakeJsonSource(responses))
+            val store = SettingsRepository(testPreferenceStore(backgroundScope))
+            val enabled = UserSettings(notificationsEnabled = true)
+            assertTrue(repository.pollSiteNotifications(store, enabled, quiet = true).isEmpty())
+
+            responses[UNREAD_COUNT] = """{"message":4,"reply":2,"atMe":1}"""
+            responses[REPLY_LIST] = """{"replyList":[{"id":7,"comment_id":42,"post_id":1,"floor_id":3,"viewed":0}]}"""
+            responses[AT_LIST] = """{"atList":[{"id":1,"comment_id":42,"post_id":1,"viewed":0}]}"""
+            assertEquals(
+                mapOf(NotificationTab.INTERACTIONS to 1),
+                repository.pollSiteNotifications(store, enabled.copy(notifyMessages = false), quiet = false),
+            )
+
+            responses[UNREAD_COUNT] = """{"message":5,"reply":2,"atMe":1}"""
+            assertEquals(
+                mapOf(NotificationTab.MESSAGES to 1),
+                repository.pollSiteNotifications(store, enabled, quiet = false),
+            )
+        }
+
+    @Test
+    fun `a network failure loading overlap leaves the previous counts for retry`() =
+        runTest {
+            val store = SettingsRepository(testPreferenceStore(backgroundScope))
+            val previous = NotificationCounts(replies = 2, mentions = 1, messages = 3, overlap = 1)
+            store.setNotificationSeenCounts(previous)
+            val repository = NotificationRepository(failingOverlapSource(SiteError.Network))
+
+            val failure = assertFailsWith<SiteException> {
+                repository.pollSiteNotifications(store, UserSettings(notificationsEnabled = true), quiet = false)
+            }
+
+            assertEquals(SiteError.Network, failure.error)
+            assertEquals(previous, store.notificationSeenCounts())
+        }
+
+    @Test
+    fun `a challenge loading overlap keeps known pairs and records the new totals`() =
+        runTest {
+            val store = SettingsRepository(testPreferenceStore(backgroundScope))
+            store.setNotificationSeenCounts(NotificationCounts(replies = 2, mentions = 1, messages = 3, overlap = 1))
+            val repository = NotificationRepository(failingOverlapSource(SiteError.Cloudflare(REPLY_LIST)))
+
+            val arrivals = repository.pollSiteNotifications(store, UserSettings(notificationsEnabled = true), quiet = false)
+
+            assertEquals(mapOf(NotificationTab.INTERACTIONS to 3, NotificationTab.MESSAGES to 1), arrivals)
+            assertEquals(NotificationCounts(replies = 4, mentions = 2, messages = 4, overlap = 1), store.notificationSeenCounts())
+        }
+
+    private fun failingOverlapSource(error: SiteError) =
+        FakeJsonSource(
+            mapOf(UNREAD_COUNT to """{"reply":4,"atMe":2,"message":4}""", AT_LIST to """{"atList":[]}"""),
+            replyError = error,
+        )
+
     @Test
     fun `parses unread counts`() =
         runTest {
@@ -712,6 +777,29 @@ class NotificationRepositoryTest {
         }
 
     @Test
+    fun `a count refresh keeps a known pair only while both groups still have unread items`() =
+        runTest {
+            val responses =
+                mutableMapOf(
+                    UNREAD_COUNT to """{"reply":1,"atMe":1}""",
+                    REPLY_LIST to """{"replyList":[{"id":7,"comment_id":42,"post_id":1,"viewed":0}]}""",
+                    AT_LIST to """{"atList":[{"id":1,"comment_id":42,"post_id":1,"viewed":0}]}""",
+                )
+            val repository = NotificationRepository(FakeJsonSource(responses))
+            repository.refreshCounts()
+            repository.interactions()
+            assertEquals(1, repository.refreshCounts().interactions)
+
+            // The paired comment was read elsewhere, and a different reply arrived.
+            responses[UNREAD_COUNT] = """{"reply":1,"atMe":0}"""
+            assertEquals(1, repository.refreshCounts().interactions)
+            assertEquals(0, repository.counts.value.overlap)
+
+            responses[UNREAD_COUNT] = """{"reply":1,"atMe":1}"""
+            assertEquals(2, repository.refreshCounts().interactions)
+        }
+
+    @Test
     fun `reconciling conversations suppresses stale reads while still surfacing newer messages`() {
         val repository = NotificationRepository(FakeJsonSource(emptyMap()))
         val row =
@@ -752,12 +840,15 @@ private const val AT_LIST = "/api/notification/at-me/list?page=1"
 
 private class FakeJsonSource(
     private val responses: Map<String, String>,
+    private val replyError: SiteError? = null,
 ) : JsonApi {
     val postedPaths = mutableListOf<String>()
     val postedBodies = mutableListOf<String>()
 
-    override suspend fun getJson(path: String, referer: String): String =
-        requireNotNull(responses[path]) { "No response for $path" }
+    override suspend fun getJson(path: String, referer: String): String {
+        if (path == REPLY_LIST && replyError != null) throw SiteException(replyError)
+        return requireNotNull(responses[path]) { "No response for $path" }
+    }
 
     override suspend fun postJson(path: String, body: String, referer: String): String {
         postedPaths += path

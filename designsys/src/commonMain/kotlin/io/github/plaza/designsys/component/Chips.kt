@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
 import io.github.plaza.designsys.theme.LocalPlazaFontScale
+import io.github.plaza.designsys.theme.LocalPlazaLayers
 
 /**
  * A small tonal label — a board name, a category, a tag.
@@ -50,11 +51,19 @@ fun TonalTag(
 ) {
     if (text.isNullOrBlank()) return
 
+    val outlined =
+        if (LocalPlazaLayers.current.cardBorder != null) {
+            Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, TonalTagShape)
+        } else {
+            Modifier
+        }
+
     Row(
         modifier =
         modifier
             .clip(TonalTagShape)
             .background(containerColor)
+            .then(outlined)
             .padding(horizontal = 7.dp, vertical = TonalTagVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -174,8 +183,15 @@ fun BadgeChip(
             BadgeTone.Neutral -> scheme.secondaryContainer to scheme.onSecondaryContainer
         }
     val shape = MaterialTheme.shapes.extraSmall
+    val needsOutline =
+        tone == BadgeTone.Muted ||
+            (
+                LocalPlazaLayers.current.cardBorder != null &&
+                    tone != BadgeTone.Primary &&
+                    tone != BadgeTone.Critical
+                )
     val outlined =
-        if (tone == BadgeTone.Muted) {
+        if (needsOutline) {
             Modifier.border(1.dp, scheme.outlineVariant, shape)
         } else {
             Modifier

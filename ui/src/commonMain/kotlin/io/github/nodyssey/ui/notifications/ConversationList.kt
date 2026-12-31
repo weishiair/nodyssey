@@ -47,7 +47,9 @@ import io.github.nodyssey.data.MessageConversation
 import io.github.nodyssey.data.MessageDraft
 import io.github.nodyssey.data.UserSearchResult
 import io.github.nodyssey.data.contentPreview
+import io.github.nodyssey.ui.common.LocalUserNotes
 import io.github.nodyssey.ui.common.PlazaSheet
+import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
@@ -59,11 +61,14 @@ import io.github.nodyssey.ui.resources.messages_new_conversation
 import io.github.nodyssey.ui.resources.messages_new_conversation_empty
 import io.github.nodyssey.ui.resources.messages_new_conversation_hint
 import io.github.nodyssey.ui.resources.messages_new_conversation_intro
+import io.github.nodyssey.ui.resources.messages_new_conversation_noted_section
+import io.github.nodyssey.ui.resources.messages_new_conversation_remote_section
 import io.github.nodyssey.ui.resources.messages_pending_preview
 import io.github.nodyssey.ui.resources.messages_pinned
 import io.github.nodyssey.ui.resources.messages_section_all
 import io.github.nodyssey.ui.resources.messages_snippet_mine_prefix
 import io.github.nodyssey.ui.resources.unread_count_capped
+import io.github.nodyssey.ui.resources.user_notes_uid_fallback
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.AvatarShape
 import io.github.plaza.designsys.component.GroupedListItem
@@ -256,6 +261,9 @@ private fun ConversationRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (!conversation.isSystem) {
+                        UserNoteTag(conversation.uid, Modifier.weight(1f, fill = false))
+                    }
                     if (conversation.isSystem) {
                         PlazaIcon(
                             PlazaIcons.PushPin,
@@ -353,6 +361,23 @@ private fun NewConversationSheet(
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
 ) {
+    val userNotes = LocalUserNotes.current
+    val trimmedQuery = state.query.trim()
+    val notedMatches =
+        userNotes.allEntries.filter { entry ->
+            if (trimmedQuery.isEmpty()) {
+                true
+            } else {
+                val groupName = userNotes.groupFor(entry.uid)?.name
+                entry.note.contains(trimmedQuery, ignoreCase = true) ||
+                    entry.displayName?.contains(trimmedQuery, ignoreCase = true) == true ||
+                    entry.uid.toString().contains(trimmedQuery) ||
+                    groupName?.contains(trimmedQuery, ignoreCase = true) == true
+            }
+        }
+    val notedUids = notedMatches.mapTo(mutableSetOf()) { it.uid }
+    val remoteResults = state.results.filterNot { it.uid in notedUids }
+
     PlazaSheet(
         onDismiss = onDismiss,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden),
@@ -381,48 +406,129 @@ private fun NewConversationSheet(
                 colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth(),
             )
-            when {
-                state.isSearching -> PlazaSpinner(Modifier.align(Alignment.CenterHorizontally).describedAsLoading())
-
-                // Before the empty case: a search that never reached the server has not found
-                // "no such user", and telling the user it did sends them off renaming their query.
-                //
-                // The sentence carries its own way out. 用户搜索 goes through the site like anything
-                // else, so it meets the same Cloudflare wall — and a bare red line left the reader
-                // retyping a name that was never the problem.
-                state.error != null -> {
-                    val recovery =
-                        siteErrorRecovery(
-                            error = state.error,
-                            onVerify = onVerify,
-                            onSignIn = onSignIn,
-                            onRetry = onSearch,
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                if (notedMatches.isNotEmpty()) {
+                    item(key = "noted-section") {
+                        SectionLabel(
+                            text = stringResource(Res.string.messages_new_conversation_noted_section),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.xs),
                         )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            state.error.shortMessage(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f),
-                        )
-                        recovery?.let {
-                            TextButton(onClick = it.onClick) {
-                                Text(it.label, style = MaterialTheme.typography.labelLarge)
+                    }
+                    items(notedMatches, key = { "note-${it.uid}" }) { entry ->
+                        val fallbackName = stringResource(Res.string.user_notes_uid_fallback, entry.uid)
+                        val displayName = entry.displayName ?: fallbackName
+                        Row(
+                            modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onRecipientClick(
+                                        UserSearchResult(
+                                            uid = entry.uid,
+                                            name = entry.displayName.orEmpty(),
+                                            avatarUrl = NodeSeekSite.avatarUrl(entry.uid),
+                                            level = null,
+                                            bio = null,
+                                            joinedText = null,
+                                            topicCount = null,
+                                            commentCount = null,
+                                        ),
+                                    )
+                                }.padding(vertical = Spacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            UserAvatar(
+                                url = NodeSeekSite.avatarUrl(entry.uid),
+                                name = displayName,
+                                size = listAvatarSize(),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    UserNoteTag(entry.uid, Modifier.weight(1f, fill = false))
+                                }
+                                userNotes.groupFor(entry.uid)?.let { group ->
+                                    Text(
+                                        text = group.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                when {
+                    state.isSearching ->
+                        item(key = "remote-loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PlazaSpinner(Modifier.describedAsLoading())
+                            }
+                        }
 
-                state.results.isEmpty() && state.query.isNotBlank() ->
-                    Text(
-                        stringResource(Res.string.messages_new_conversation_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // Before the empty case: a search that never reached the server has not found
+                    // "no such user", and telling the user it did sends them off renaming their query.
+                    //
+                    // The sentence carries its own way out. 用户搜索 goes through the site like anything
+                    // else, so it meets the same Cloudflare wall — kept below local noted contacts so a
+                    // remote error never hides offline matches.
+                    state.error != null ->
+                        item(key = "remote-error") {
+                            val recovery =
+                                siteErrorRecovery(
+                                    error = state.error,
+                                    onVerify = onVerify,
+                                    onSignIn = onSignIn,
+                                    onRetry = onSearch,
+                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    state.error.shortMessage(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                recovery?.let {
+                                    TextButton(onClick = it.onClick) {
+                                        Text(it.label, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
 
-                else ->
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        items(state.results, key = UserSearchResult::uid) { user ->
+                    remoteResults.isNotEmpty() -> {
+                        if (notedMatches.isNotEmpty()) {
+                            item(key = "remote-section") {
+                                SectionLabel(
+                                    text = stringResource(Res.string.messages_new_conversation_remote_section),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    contentPadding = PaddingValues(top = Spacing.sm, bottom = Spacing.xs),
+                                )
+                            }
+                        }
+                        items(remoteResults, key = { "remote-${it.uid}" }) { user ->
                             Row(
                                 modifier =
                                 Modifier
@@ -433,10 +539,33 @@ private fun NewConversationSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 UserAvatar(url = user.avatarUrl, name = user.name, size = listAvatarSize())
-                                Text(user.name, style = MaterialTheme.typography.bodyLarge)
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = user.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    UserNoteTag(user.uid, Modifier.weight(1f, fill = false))
+                                }
                             }
                         }
                     }
+
+                    state.results.isEmpty() && notedMatches.isEmpty() && state.query.isNotBlank() ->
+                        item(key = "remote-empty") {
+                            Text(
+                                stringResource(Res.string.messages_new_conversation_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                }
             }
         }
     }

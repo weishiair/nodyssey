@@ -194,6 +194,7 @@ class MessageThreadViewModel(
                     }
                 }
                 if (!account.isSignedIn || drafts == null) return@collectLatest
+                runCatchingExceptCancellation { drafts.reconcileSession(account) }
                 val accountUid = runCatchingExceptCancellation {
                     profiles?.observeProfile(account.fingerprint)?.first()?.uid ?: profiles?.profile()?.uid
                 }.getOrNull()?.takeIf { it > 0 }

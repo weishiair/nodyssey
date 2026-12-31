@@ -129,7 +129,7 @@ fun LiquidGlassBottomTabs(
     selectedIndex: Int,
     tabsCount: Int,
     onTabSelected: (Int) -> Unit,
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     containerColor: Color,
     accentColor: Color,
     darkTheme: Boolean,
@@ -140,6 +140,10 @@ fun LiquidGlassBottomTabs(
         LocalEinkMode.current || MaterialTheme.motionScheme.defaultSpatialSpec<Float>() is SnapSpec<*>
     val hasSelection = selectedIndex in 0 until tabsCount
     val selectTab by rememberUpdatedState(onTabSelected)
+    val panelBackdrop = backdrop ?: emptyBackdrop()
+    // The layer can be attached before the pager has coordinates. Keep an opaque base under
+    // both the empty and live backdrops so unblurred text never shows through the capsule.
+    val panelBase = LocalPlazaLayers.current.raised.copy(alpha = 1f)
 
     BoxWithConstraints(
         modifier = modifier,
@@ -231,9 +235,10 @@ fun LiquidGlassBottomTabs(
                     translationX = panelOffset
                 }
                 .drawBackdrop(
-                    backdrop = backdrop,
+                    backdrop = panelBackdrop,
                     shape = { FloatingCapsuleShape },
                     effects = {
+                        if (backdrop == null) return@drawBackdrop
                         vibrancy()
                         blur(8.dp.toPx())
                         if (isRuntimeShaderSupported()) {
@@ -251,6 +256,7 @@ fun LiquidGlassBottomTabs(
                         scaleX = scale
                         scaleY = scale
                     },
+                    onDrawBehind = { drawRect(panelBase) },
                     onDrawSurface = { drawRect(containerColor) },
                 )
                 .then(interactiveHighlight.modifier)
@@ -286,9 +292,10 @@ fun LiquidGlassBottomTabs(
                             translationX = panelOffset
                         }
                         .drawBackdrop(
-                            backdrop = backdrop,
+                            backdrop = panelBackdrop,
                             shape = { FloatingCapsuleShape },
                             effects = {
+                                if (backdrop == null) return@drawBackdrop
                                 val progress = drag.pressProgress
                                 vibrancy()
                                 blur(8.dp.toPx())
@@ -307,6 +314,7 @@ fun LiquidGlassBottomTabs(
                                 )
                             },
                             shadow = null,
+                            onDrawBehind = { drawRect(panelBase) },
                             onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(interactiveHighlight.modifier)
@@ -321,7 +329,7 @@ fun LiquidGlassBottomTabs(
 
         // Layer 3: Draggable liquid-glass indicator lens.
         if (hasSelection) {
-            val dropletBackdrop = tabsBackdrop?.let { rememberCombinedBackdrop(backdrop, it) } ?: emptyBackdrop()
+            val dropletBackdrop = tabsBackdrop?.let { rememberCombinedBackdrop(panelBackdrop, it) } ?: emptyBackdrop()
             Box(
                 modifier = Modifier
                     .padding(BarInnerPadding)

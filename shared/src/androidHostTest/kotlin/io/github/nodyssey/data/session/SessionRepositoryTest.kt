@@ -69,21 +69,44 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `renewing cf_clearance keeps accountFingerprint stable while switching session changes it`() {
+    fun `renewing cf_clearance keeps fingerprint and accountFingerprint stable while advancing clearanceGeneration`() {
         setCookie("session=account-a")
         setCookie("cf_clearance=first")
         val before = repository.sync()
+        assertEquals(before.generation, before.clearanceGeneration)
 
         setCookie("cf_clearance=second")
         val renewed = repository.sync()
         assertEquals(before.generation + 1, renewed.generation)
-        assertTrue(renewed.fingerprint != before.fingerprint)
+        assertEquals(renewed.generation, renewed.clearanceGeneration)
+        assertTrue(renewed.hasNewClearanceSince(before))
+        assertEquals(before.fingerprint, renewed.fingerprint)
         assertEquals(before.accountFingerprint, renewed.accountFingerprint)
 
         setCookie("session=account-b")
         val switched = repository.sync()
         assertEquals(renewed.generation + 1, switched.generation)
+        assertEquals(renewed.clearanceGeneration, switched.clearanceGeneration)
+        assertFalse(switched.hasNewClearanceSince(renewed))
+        assertTrue(switched.fingerprint != before.fingerprint)
         assertTrue(switched.accountFingerprint != before.accountFingerprint)
+    }
+
+    @Test
+    fun `peek preserves clearanceGeneration while observing a newly issued clearance`() {
+        setCookie("session=account-a")
+        val baseline = repository.sync()
+        assertEquals(0, baseline.clearanceGeneration)
+
+        setCookie("cf_clearance=fresh")
+        val peeked = repository.peek()
+        assertTrue(peeked.hasNewClearanceSince(baseline))
+        assertEquals(baseline.generation, peeked.generation)
+        assertEquals(baseline.clearanceGeneration, peeked.clearanceGeneration)
+
+        val synced = repository.sync()
+        assertEquals(synced.generation, synced.clearanceGeneration)
+        assertFalse(repository.peek().hasNewClearanceSince(synced))
     }
 
     /** `contains("session=")` also matched this, and reported a signed-in user who was not one. */
@@ -180,21 +203,24 @@ class SessionRepositoryTest {
         assertTrue(repository.sync().isSignedIn)
     }
 
-    /**
-     * The fingerprint is deliberately read at one origin only, so this session arrives without
-     * moving it — which is precisely the case the old `if (fingerprint != …)` published nothing for.
-     */
     @Test
-    fun `a session that does not move the fingerprint is still published`() {
-        val before = repository.state.value
-        cookies.setCookie("https://nodeseek.com", "session=abc123")
-
+    fun `switching accounts on the bare domain changes cache ownership without signing out`() {
+        cookies.setCookie("https://nodeseek.com", "session=first")
+        val before = repository.sync()
+        cookies.setCookie("https://nodeseek.com", "session=second")
         val after = repository.sync()
 
-        assertEquals(before.fingerprint, after.fingerprint)
-        assertTrue(after.isSignedIn)
+        assertTrue(before.isSignedIn && after.isSignedIn)
+        assertTrue(before.fingerprint != after.fingerprint)
         assertEquals(before.generation + 1, after.generation)
-        assertTrue("the published state is what screens read", repository.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `a bare domain cookie cannot displace a signed in primary origin`() {
+        setCookie("session=primary")
+        val before = repository.sync()
+        cookies.setCookie("https://nodeseek.com", "session=secondary")
+        assertEquals(before, repository.sync())
     }
 
     @Test

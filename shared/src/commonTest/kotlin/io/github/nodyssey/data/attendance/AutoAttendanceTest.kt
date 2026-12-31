@@ -191,6 +191,44 @@ class AutoAttendanceTest {
     }
 
     @Test
+    fun `renewing a stale clearance unblocks verification while leaving sign-in failures blocked`() = runTest {
+        val fixture = Fixture(backgroundScope)
+        fixture.cookies.byUrl[NodeSeekSite.BASE_URL] = "session=valid; cf_clearance=stale-a"
+        fixture.cookies.byUrl["https://nodeseek.com"] = "cf_clearance=stale-b"
+        fixture.session.sync()
+        fixture.store.setEnabled(true)
+        fixture.assets.failure = SiteException(SiteError.Cloudflare("https://www.nodeseek.com/board"))
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        fixture.assets.failure = null
+        fixture.now += 24 * 60 * 60 * 1000L
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        // Expiring one host's clearance while the other stale clearance remains must keep it blocked.
+        fixture.cookies.byUrl.remove("https://nodeseek.com")
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        // Letting all clearances expire without passing a challenge must keep it blocked.
+        fixture.cookies.byUrl[NodeSeekSite.BASE_URL] = "session=valid"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+
+        fixture.cookies.byUrl[NodeSeekSite.BASE_URL] = "session=valid; cf_clearance=fresh"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.COMPLETED, fixture.runner().run())
+
+        // A SIGN_IN failure still requires a session change, not merely a new cf_clearance.
+        fixture.now += 24 * 60 * 60 * 1000L
+        fixture.assets.failure = SiteException(SiteError.LoginRequired)
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+        fixture.assets.failure = null
+        fixture.cookies.byUrl[NodeSeekSite.BASE_URL] = "session=valid; cf_clearance=fresher"
+        fixture.session.sync()
+        assertEquals(AutoAttendanceOutcome.BLOCKED, fixture.runner().run())
+    }
+
+    @Test
     fun `a lost response is reconciled with server attendance before retrying the write`() = runTest {
         val fixture = Fixture(backgroundScope)
         fixture.store.setEnabled(true)
@@ -278,10 +316,12 @@ class AutoAttendanceTest {
 
     private class Cookies : SessionCookieStore {
         var header = "session=first"
-        override fun cookieHeader(url: String) = header
+        val byUrl = mutableMapOf<String, String>()
+        override fun cookieHeader(url: String) = if (byUrl.isEmpty()) header else byUrl[url].orEmpty()
         override fun setCookie(url: String, cookie: String) = Unit
         override suspend fun removeAll() {
             header = ""
+            byUrl.clear()
         }
         override fun flush() = Unit
     }
@@ -309,6 +349,8 @@ class AutoAttendanceTest {
         var beforeSign: suspend () -> Unit = {}
         override fun observeAttendanceStatus() = MutableStateFlow<AttendanceStatus?>(null)
         override suspend fun growth(): GrowthSnapshot = error("unused")
+
+        override suspend fun commentQuota(): Nothing = error("unused")
         override suspend fun attendanceBoard(page: Int): List<AttendanceBoardEntry> = error("unused")
         override suspend fun refreshAttendanceStatus(uid: Long): AttendanceStatus {
             checks++

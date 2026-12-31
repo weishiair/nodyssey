@@ -24,7 +24,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -61,6 +63,26 @@ class NotificationsViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun `opening a system notification refreshes the current group inside the return throttle`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            advanceUntilIdle()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+
+            viewModel.openFromNotification(NotificationTab.INTERACTIONS)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(2, api.countRequests)
+
+            viewModel.openFromNotification(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            assertEquals(NotificationTab.MESSAGES, viewModel.uiState.value.selectedTab)
+            assertEquals(3, api.countRequests)
+        }
 
     @Test
     fun `opening a notification tells the server and drops the badge`() =
@@ -169,6 +191,319 @@ class NotificationsViewModelTest {
             viewModel.refreshIfStale()
             advanceUntilIdle()
             assertEquals(5, viewModel.uiState.value.counts.mentions)
+        }
+
+    @Test
+    fun `foreground polling updates only the badge and leaves the list due on return`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false, clock = { 1_785_000_000_000L + testScheduler.currentTime })
+            val polling = backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+
+            advanceTimeBy(60_000)
+            assertEquals(1, api.countRequests)
+            runCurrent()
+            assertEquals(2, api.countRequests)
+            assertEquals(1, viewModel.uiState.value.counts.all)
+            assertEquals(1, api.replyRequests)
+
+            viewModel.refreshIfStale()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            polling.cancel()
+            advanceTimeBy(61_000)
+            assertEquals(3, api.countRequests)
+        }
+
+    @Test
+    fun `visible notifications reload on a group increase even when the total is unchanged`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val viewModel = viewModel(api, unread = false)
+            viewModel.notificationsVisible = true
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+            advanceTimeBy(61_000)
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(2, api.countRequests)
+            assertEquals(2, api.replyRequests)
+
+            advanceTimeBy(60_000)
+            assertEquals(3, api.countRequests)
+            assertEquals(2, api.replyRequests)
+            viewModel.notificationsVisible = false
+            api.counts = """{"atMe":2}"""
+            advanceTimeBy(60_000)
+            assertEquals(2, viewModel.uiState.value.counts.mentions)
+            assertEquals(2, api.replyRequests)
+        }
+
+    @Test
+    fun `a challenge pauses polling through resume until a new clearance arrives`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            val polling = backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            api.countsError = SiteException(SiteError.Cloudflare(NodeSeekSite.BASE_URL))
+            advanceTimeBy(121_000)
+            assertEquals(2, api.countRequests)
+            polling.cancel()
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            // A transient failure on the first request after verification must not keep polling blocked.
+            api.countsError = SiteException(SiteError.Network)
+            cookies.setCookie(NodeSeekSite.BASE_URL, "cf_clearance=renewed")
+            session.sync()
+            runCurrent()
+            api.countsError = null
+            api.counts = """{"message":3}"""
+            advanceTimeBy(61_000)
+            assertEquals(3, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `expired login stops automatic checks until signing in again`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}").apply { countsError = SiteException(SiteError.LoginRequired) }
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            advanceTimeBy(121_000)
+            assertEquals(1, api.countRequests)
+
+            api.countsError = null
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=renewed")
+            session.sync()
+            runCurrent()
+            api.counts = """{"message":2}"""
+            advanceTimeBy(61_000)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `switching directly to another account cancels the old poll and starts a new timer`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            api.countsGate = null
+            api.counts = """{"message":1}"""
+            cookies.setCookie(NodeSeekSite.BASE_URL, "session=account-b")
+            session.sync()
+            runCurrent()
+            assertEquals(1, api.cancelledCounts)
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+            api.counts = """{"message":2}"""
+            advanceTimeBy(61_000)
+            assertEquals(4, api.countRequests)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `foreground polling skips a pending home refresh and recovers after a failed check`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            viewModel.refreshFromHome()
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+            pending.complete(Unit)
+            runCurrent()
+
+            api.countsError = SiteException(SiteError.Network)
+            advanceTimeBy(60_000)
+            assertEquals(3, api.countRequests)
+            api.countsError = null
+            api.counts = """{"message":2}"""
+            advanceTimeBy(60_000)
+            assertEquals(2, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `signing out cancels an in-flight badge check and stops further polls`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies))
+            val viewModel = viewModel(api, session = session)
+            backgroundScope.launch { viewModel.pollUnreadCounts() }
+            runCurrent()
+            val pending = CompletableDeferred<Unit>()
+            api.countsGate = pending
+            advanceTimeBy(61_000)
+            assertEquals(2, api.countRequests)
+
+            cookies.removeAll()
+            session.sync()
+            runCurrent()
+            api.counts = """{"message":2}"""
+            pending.complete(Unit)
+            advanceTimeBy(61_000)
+            assertEquals(0, viewModel.uiState.value.counts.all)
+            assertEquals(2, api.countRequests)
+        }
+
+    @Test
+    fun `home refresh updates both the badge and rows inside the return throttle`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false)
+            advanceUntilIdle()
+
+            api.counts = """{"atMe":1}"""
+            api.mentionUnread = true
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.all)
+            assertTrue(viewModel.uiState.value.items.single().isUnread)
+        }
+
+    @Test
+    fun `home refresh picks up a newer message even when the unread total stays at one`() =
+        runTest(dispatcher) {
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(FakeApi(counts = """{"message":1}"""), unread = false, messages = messages)
+            advanceUntilIdle()
+
+            messages.latestMessageId = 101L
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+
+            assertEquals(101L, viewModel.uiState.value.conversations.single().latestMessageId)
+        }
+
+    @Test
+    fun `home refresh with no unread items leaves the list due for its normal refresh`() =
+        runTest(dispatcher) {
+            var now = 1_785_000_000_000L
+            val api = FakeApi(counts = "{}")
+            val viewModel = viewModel(api, unread = false, clock = { now })
+            advanceUntilIdle()
+
+            now += 30_000L
+            viewModel.refreshFromHome()
+            advanceUntilIdle()
+            api.counts = """{"message":1}"""
+            viewModel.refreshIfStale()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.counts.messages)
+        }
+
+    @Test
+    fun `home refresh does not restart either an initial load or a pending home list load`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val initialList = CompletableDeferred<Unit>()
+            api.interactionsGate = initialList
+            val viewModel = viewModel(api)
+            runCurrent()
+            viewModel.refreshFromHome()
+            runCurrent()
+            initialList.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, api.countRequests)
+            assertEquals(1, api.replyRequests)
+
+            val homeList = CompletableDeferred<Unit>()
+            api.interactionsGate = homeList
+            viewModel.refreshFromHome()
+            runCurrent()
+            viewModel.refreshFromHome()
+            runCurrent()
+            homeList.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, api.countRequests)
+            assertEquals(2, api.replyRequests)
+        }
+
+    @Test
+    fun `home refresh cannot reload stale rows while marking all messages read`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, unread = false, messages = messages)
+            viewModel.selectTab(NotificationTab.MESSAGES)
+            advanceUntilIdle()
+            val priorLoads = api.replyRequests
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            val write = CompletableDeferred<Unit>()
+            messages.markAllGate = write
+            viewModel.markAllRead()
+            runCurrent()
+            counts.complete(Unit)
+            runCurrent()
+            assertEquals(priorLoads, api.replyRequests)
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+
+            api.counts = "{}"
+            write.complete(Unit)
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `home refresh cannot restore an interaction opened while counts were pending`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"atMe":1}""")
+            val viewModel = viewModel(api)
+            advanceUntilIdle()
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            viewModel.markOpened("42")
+            runCurrent()
+            api.counts = "{}"
+            counts.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.items.single().isUnread)
+            assertEquals(1, api.replyRequests)
+        }
+
+    @Test
+    fun `home refresh does not reload after a conversation is opened`() =
+        runTest(dispatcher) {
+            val api = FakeApi(counts = """{"message":1}""")
+            val messages = FakeMessages(unreadCount = 1, latestMessageId = 100L)
+            val viewModel = viewModel(api, unread = false, messages = messages)
+            advanceUntilIdle()
+            val counts = CompletableDeferred<Unit>()
+            api.countsGate = counts
+            viewModel.refreshFromHome()
+            runCurrent()
+
+            viewModel.markConversationOpened(7L)
+            counts.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(0, viewModel.uiState.value.counts.messages)
+            assertEquals(1, api.replyRequests)
         }
 
     /** One endpoint behind a wall must not put an error screen over the group that loaded fine. */
@@ -816,19 +1151,79 @@ class NotificationsViewModelTest {
             assertEquals(1, viewModel.uiState.value.conversations.single { it.uid == 10L }.unreadCount)
         }
 
+    @Test
+    fun `changing or clearing new conversation query clears stale error and drops in-flight search`() =
+        runTest(dispatcher) {
+            val bobGate = CompletableDeferred<List<UserSearchResult>>()
+            val search =
+                object : SearchRepository {
+                    override suspend fun searchUsers(query: String): List<UserSearchResult> =
+                        when (query) {
+                            "fail" -> throw SiteException(SiteError.Network)
+                            "bob" -> bobGate.await()
+                            else -> emptyList()
+                        }
+
+                    override suspend fun resolveMemberUid(name: String): Long? = null
+                }
+            val viewModel = viewModel(FakeApi("""{}"""), search = search)
+            advanceUntilIdle()
+
+            viewModel.showNewConversation()
+            viewModel.updateNewConversationQuery("fail")
+            viewModel.searchRecipients()
+            advanceUntilIdle()
+            assertEquals(SiteError.Network, viewModel.uiState.value.newConversation.error)
+
+            // Clearing the input clears the remote error instead of leaving it stuck over local contacts.
+            viewModel.updateNewConversationQuery("")
+            assertEquals(null, viewModel.uiState.value.newConversation.error)
+            assertEquals(emptyList<UserSearchResult>(), viewModel.uiState.value.newConversation.results)
+
+            // An in-flight search whose query is later cleared must not overwrite the empty state.
+            viewModel.updateNewConversationQuery("bob")
+            viewModel.searchRecipients()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.newConversation.isSearching)
+
+            viewModel.updateNewConversationQuery("")
+            assertFalse(viewModel.uiState.value.newConversation.isSearching)
+
+            bobGate.complete(
+                listOf(
+                    UserSearchResult(
+                        uid = 20L,
+                        name = "bob",
+                        avatarUrl = null,
+                        level = null,
+                        bio = null,
+                        joinedText = null,
+                        topicCount = null,
+                        commentCount = null,
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(emptyList<UserSearchResult>(), viewModel.uiState.value.newConversation.results)
+            assertEquals(null, viewModel.uiState.value.newConversation.error)
+            assertFalse(viewModel.uiState.value.newConversation.isSearching)
+        }
+
     private fun viewModel(
         api: FakeApi,
         unread: Boolean = true,
         clock: AppClock = AppClock { 1_785_000_000_000L },
         messages: MessageRepository = NoMessages,
+        search: SearchRepository = NoSearch,
+        session: SessionRepository = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
     ): NotificationsViewModel {
         val notifications = NotificationRepository(api)
         api.mentionUnread = unread
         return NotificationsViewModel(
             repository = notifications,
             messages = messages,
-            search = NoSearch,
-            session = SessionRepository(SessionCookies(NodeSeekSite.CONFIG, cookies)),
+            search = search,
+            session = session,
             clock = clock,
         )
     }
@@ -905,6 +1300,9 @@ private class FakeApi(
     /** Empty by default: most cases here are about one group, and an empty list is a valid answer. */
     private val replies: String = """{"replyList":[]}""",
 ) : JsonApi {
+    var countRequests = 0
+    var cancelledCounts = 0
+    var replyRequests = 0
     var mentionUnread = true
     var countsGate: CompletableDeferred<Unit>? = null
     var countsError: Throwable? = null
@@ -915,12 +1313,19 @@ private class FakeApi(
     override suspend fun getJson(path: String, referer: String): String =
         when {
             path.startsWith("/api/notification/unread-count") -> {
-                countsGate?.await()
+                countRequests++
+                try {
+                    countsGate?.await()
+                } catch (cancelled: CancellationException) {
+                    cancelledCounts++
+                    throw cancelled
+                }
                 countsError?.let { throw it }
                 counts
             }
 
             path.startsWith("/api/notification/reply-to-me") -> {
+                replyRequests++
                 interactionsGate?.await()
                 replies
             }

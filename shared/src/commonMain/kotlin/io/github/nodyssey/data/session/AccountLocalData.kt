@@ -18,6 +18,8 @@ internal data class AccountLocalSnapshot(
     val repliesSeen: Int = 0,
     val mentionsSeen: Int = 0,
     val messagesSeen: Int = 0,
+    val holidayTheme: Boolean = false,
+    val skippedHolidays: Set<String> = emptySet(),
 )
 
 /** Archives the existing draft files without changing their format or losing their timestamps. */
@@ -32,12 +34,15 @@ class AccountLocalData(
 ) {
     internal suspend fun capture(): AccountLocalSnapshot {
         val seen = settings.notificationSeenCounts()
+        val (holidayTheme, skippedHolidays) = settings.holidayPreferencesSnapshot()
         return AccountLocalSnapshot(
             postDrafts = snapshot(postDrafts),
             commentDrafts = snapshot(commentDrafts),
             repliesSeen = seen.replies,
             mentionsSeen = seen.mentions,
             messagesSeen = seen.messages,
+            holidayTheme = holidayTheme,
+            skippedHolidays = skippedHolidays,
         )
     }
 
@@ -65,6 +70,7 @@ class AccountLocalData(
         restore(postDrafts, snapshot.postDrafts)
         restore(commentDrafts, snapshot.commentDrafts)
         settings.setNotificationSeenCounts(NotificationCounts(snapshot.repliesSeen, snapshot.mentionsSeen, snapshot.messagesSeen))
+        settings.restoreHolidayPreferences(snapshot.holidayTheme, snapshot.skippedHolidays)
     }
 
     internal suspend fun forgetMessages(fingerprint: Int, uid: Long?) {

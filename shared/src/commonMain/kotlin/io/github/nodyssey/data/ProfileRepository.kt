@@ -65,6 +65,15 @@ interface ProfileRepository {
     suspend fun clearCachedProfile() = Unit
 
     /**
+     * Fetches the signed-in profile directly from the network without updating cached rows,
+     * [selfUid], [selfIsAdmin], or account history ownership.
+     *
+     * Used when verifying candidate cookies before committing them as the active session, so a
+     * rejected or mismatched credential cannot pollute the active account's local state.
+     */
+    suspend fun verifySignedInProfile(): UserProfile = profile(refresh = true)
+
+    /**
      * The signed-in account.
      *
      * May answer from a short-lived cache: every profile-area screen asks for this on entry, and the
@@ -167,6 +176,8 @@ class NetworkProfileRepository(
         }
     }
 
+    override suspend fun verifySignedInProfile(): UserProfile = fetchProfile(commitState = false)
+
     override suspend fun profile(refresh: Boolean): UserProfile =
         // The lock also serializes concurrent callers, so two screens opening at once cost one
         // fetch, not two racing ones.
@@ -193,7 +204,7 @@ class NetworkProfileRepository(
             onAccountIdentified(sessionFingerprint, profile.uid)
         }
 
-    private suspend fun fetchProfile(): UserProfile {
+    private suspend fun fetchProfile(commitState: Boolean = true): UserProfile {
         // Two shapes of the same answer, and both used to end at the sign-in wall. `decode` reports
         // a page carrying no bootstrap element at all — the signed-out front page — and the line
         // below catches a blob that parsed and named nobody. Reporting either as Unparsable sent
@@ -203,11 +214,18 @@ class NetworkProfileRepository(
         //
         // A signed-out page can also carry a perfectly valid bootstrap that simply has no user
         // object in it. That one arrives as Unparsable from the profile parser, not as
-        // LoginRequired, and is the shape a stale cookie produces: the app thinks it is signed in,
-        // the site serves the guest page, and the profile tab used to end on 这个页面读不出来.
-        // Treat that as the site's explicit "no session" answer so the tab can go back to the
-        // login prompt instead of a retry that will never succeed.
-        val html = htmlSource.getHtml("/")
+        // LoginRequired, and is the shape either a stale cookie or a transient anonymous answer
+        // produces: treat it through [anonymousAnswer] so a held session still offers retry before
+        // asking the reader to sign in again instead of ending on 这个页面读不出来.
+        val html =
+            try {
+                htmlSource.getHtml("/")
+            } catch (exception: SiteException) {
+                if (exception.error == SiteError.LoginRequired) {
+                    throw SiteException(anonymousAnswer(), exception)
+                }
+                throw exception
+            }
         val bootstrap =
             try {
                 parseProfilePage(html)
@@ -216,13 +234,13 @@ class NetworkProfileRepository(
                     exception.error == SiteError.LoginRequired -> throw SiteException(anonymousAnswer(), exception)
 
                     exception.error == SiteError.Unparsable && bootstrapNamesNobody(html) ->
-                        throw SiteException(SiteError.LoginRequired, exception)
+                        throw SiteException(anonymousAnswer(), exception)
 
                     else -> throw exception
                 }
             }
         val uid = bootstrap.uid ?: throw SiteException(anonymousAnswer())
-        selfUidState.value = uid
+        if (commitState) selfUidState.value = uid
         val account =
             runCatchingExceptCancellation {
                 parseProfileJson(
@@ -235,7 +253,9 @@ class NetworkProfileRepository(
 
         // Neither source is guaranteed to carry it, and neither contradicts the other: the page blob
         // has `roles` for the session, the account endpoint repeats it. Either saying yes is enough.
-        selfIsAdmin = (account?.isAdmin ?: false) || (bootstrap.isAdmin ?: false)
+        if (commitState) {
+            selfIsAdmin = (account?.isAdmin ?: false) || (bootstrap.isAdmin ?: false)
+        }
 
         return bootstrap.merge(account).toProfile()
     }

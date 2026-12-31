@@ -7,14 +7,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,7 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,11 +72,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.compose.asPainter
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Size
@@ -94,10 +109,12 @@ import io.github.nodyssey.ui.resources.viewer_zoom_hint
 import io.github.nodyssey.ui.sticker.ImageActionRequest
 import io.github.nodyssey.ui.sticker.ImageActionsSheet
 import io.github.nodyssey.ui.sticker.rememberImageActionsState
+import io.github.plaza.core.runCatchingExceptCancellation
 import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.imageLoadFailureText
+import io.github.plaza.designsys.image.AnimatedSvgImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
@@ -107,11 +124,16 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import androidx.compose.ui.geometry.Size as DrawSize
 
 /**
  * Full-screen image viewer with pinch and double-tap zoom. Tall screenshots open at reading width,
@@ -138,6 +160,9 @@ fun ImageViewerScreen(
     val haptics = LocalHapticFeedback.current
     val imageActions = rememberImageActionsState()
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, urls.lastIndex)) { urls.size }
+    // Pager disposes off-screen pages. Keep the last few stills across a reversal, but never
+    // keep the SVG sources or the players alive on behalf of the cache.
+    val pagingPreviews = remember(urls) { SvgPagingPreviews() }
     var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
     val currentUrl = urls[pagerState.currentPage]
 
@@ -227,12 +252,16 @@ fun ImageViewerScreen(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
                 pageSpacing = Spacing.lg,
             ) { page ->
                 key(urls[page]) {
                     ZoomableImage(
                         url = urls[page],
                         isCurrentPage = page == pagerState.currentPage,
+                        isSettledPage = page == pagerState.settledPage,
+                        paging = pagerState.isScrollInProgress,
+                        pagingPreviews = pagingPreviews,
                         zoomState = rememberViewerZoomState(),
                         onDismiss = onClose,
                         onLongPress = {
@@ -488,6 +517,26 @@ private data object SampledImagesOnly : CoilComposeSubsamplingImageGenerator {
         if (result.isSampled) null else SubsamplingImageGenerateResult.Error("Preview uses original pixels")
 }
 
+internal class SvgPagingPreviews {
+    private val images = linkedMapOf<String, ImageBitmap>()
+
+    operator fun get(url: String): ImageBitmap? = images[url]
+
+    fun put(url: String, image: ImageBitmap) {
+        images.remove(url)
+        images[url] = image
+        if (images.size > 3) images.remove(images.keys.first())
+    }
+}
+
+private const val MAX_SVG_EDGE_PX = 8192
+
+// At most 12.2 MiB per ARGB preview, with the same edge limit as the playback surface.
+internal fun svgPagingSize(width: Int, height: Int): IntSize {
+    val scale = minOf(1.0, sqrt(3_200_000.0 / width / height), MAX_SVG_EDGE_PX.toDouble() / maxOf(width, height))
+    return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+}
+
 @Composable
 internal fun ZoomableImage(
     url: String,
@@ -495,6 +544,9 @@ internal fun ZoomableImage(
     zoomState: CoilZoomState,
     onDismiss: () -> Unit,
     onCanDismissByDragChanged: (Boolean) -> Unit,
+    isSettledPage: Boolean = isCurrentPage,
+    paging: Boolean = false,
+    pagingPreviews: SvgPagingPreviews? = null,
     onLongPress: () -> Unit = {},
 ) {
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -521,11 +573,45 @@ internal fun ZoomableImage(
     }
 
     var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
+    var animation by remember(request) { mutableStateOf<AnimatedSvgImage?>(null) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val svg = animation?.takeIf { it.width > 0 && it.height > 0 }
+    // currentPage changes halfway through a swipe. Keep the old player until the pager
+    // settles so reversing a drag never creates a second browser or restarts the first.
+    val player = svg?.takeIf { isSettledPage && lifecycle == Lifecycle.State.RESUMED }
+    var playing by remember(player) { mutableStateOf(false) }
+    // A memory-cache hit can display Coil's vector placeholder before onState reports success.
+    // Use the previous visit's bitmap from the very first draw of an incoming page.
+    var still by remember(request, pagingPreviews) { mutableStateOf(pagingPreviews?.get(url)) }
+    if (svg != null && still == null) {
+        val density = LocalDensity.current
+        LaunchedEffect(url, svg, pagingPreviews) {
+            val painter = svg.asPainter(context)
+            still = withContext(Dispatchers.Default) {
+                // A failed software draw leaves Coil's original painter in charge.
+                runCatchingExceptCancellation {
+                    val (width, height) = svgPagingSize(svg.width, svg.height)
+                    val target = ImageBitmap(width, height)
+                    val bounds = DrawSize(width.toFloat(), height.toFloat())
+                    CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(target), bounds) {
+                        with(painter) { draw(size) }
+                    }
+                    target
+                }.getOrNull()
+            }
+        }
+    }
+    val cached = still
+    if (isSettledPage && cached != null && pagingPreviews != null) {
+        LaunchedEffect(url, cached, pagingPreviews) { pagingPreviews.put(url, cached) }
+    }
+    val preview = cached?.takeIf { paging || (svg != null && !playing) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
     val moreLabel = stringResource(Res.string.action_more)
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .pointerInput(canDismissByDrag, dismissDragThresholdPx, onDismiss) {
                 if (!canDismissByDrag) return@pointerInput
                 detectVerticalDragGestures(
@@ -540,12 +626,56 @@ internal fun ZoomableImage(
         contentAlignment = Alignment.Center,
     ) {
         key(retryToken, allowMetered) {
+            // ZoomImage stays on top for gestures. Match its displayed bounds without resizing
+            // the browser viewport on every pinch or pan.
+            if (player != null) {
+                player.Playback(
+                    // Keep the native view visible until its first visual-state callback.
+                    paused = paging && playing,
+                    modifier = Modifier
+                        // VerticalReadMode starts at full width, even for multi-screen reports.
+                        .wrapContentHeight(unbounded = true)
+                        .heightIn(max = with(LocalDensity.current) { MAX_SVG_EDGE_PX.toDp() })
+                        .aspectRatio(player.width.toFloat() / player.height)
+                        .graphicsLayer {
+                            val rect = zoom.contentDisplayRectF
+                            if (!playing || paging || size.isEmpty() || rect.width <= 0f || rect.height <= 0f) {
+                                alpha = 0f
+                                return@graphicsLayer
+                            }
+                            scaleX = rect.width / size.width
+                            scaleY = scaleX
+                            translationX = rect.center.x - zoom.containerSize.width / 2f
+                            translationY = rect.center.y - zoom.containerSize.height / 2f + dragY
+                        },
+                    onReady = { playing = true },
+                    onFailed = { animation = null },
+                )
+            }
             CoilZoomAsyncImage(
                 model = request,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = dragY }
+                    .graphicsLayer {
+                        translationY = dragY
+                        if (playing && !paging &&
+                            zoom.contentDisplayRectF.width > 0f && zoom.contentDisplayRectF.height > 0f
+                        ) {
+                            alpha = 0f
+                        }
+                    }
+                    .drawWithContent {
+                        if (preview == null) return@drawWithContent drawContent()
+                        val rect = zoom.contentDisplayRectF
+                        if (rect.width <= 0f || rect.height <= 0f) return@drawWithContent drawContent()
+                        translate(rect.left, rect.top) {
+                            drawImage(
+                                preview,
+                                dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1)),
+                            )
+                        }
+                    }
                     .semantics {
                         onLongClick(label = moreLabel) {
                             onLongPress()
@@ -555,6 +685,7 @@ internal fun ZoomableImage(
                 zoomState = zoomState,
                 onLongPress = { onLongPress() },
                 onState = { state ->
+                    animation = (state as? AsyncImagePainter.State.Success)?.result?.image as? AnimatedSvgImage
                     loadError = (state as? AsyncImagePainter.State.Error)?.result?.throwable
                 },
             )

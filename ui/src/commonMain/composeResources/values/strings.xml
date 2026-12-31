@@ -200,6 +200,11 @@
     <string name="post_select_title_hint">长按选词，拖动调整范围</string>
     <string name="post_copy_title_all">复制全部</string>
     <string name="post_copy_body">复制正文</string>
+    <!-- 超长主帖分片渲染时，替代单分片「全选」的悬浮菜单与楼层面板全文自由选择入口 -->
+    <string name="post_select_full_body">选择全文</string>
+    <string name="post_copy_full_body">复制全文</string>
+    <string name="post_select_body">选择正文</string>
+    <string name="post_select_and_copy_body">选择并复制正文</string>
     <!-- 楼层面板里的「分享为图片」：把这一楼画成一张图交给系统分享；生成中、失败时的提示，以及正文太长被截断时图里的那行说明 -->
     <string name="post_share_image">分享为图片</string>
     <string name="post_share_image_generating">正在生成图片…</string>
@@ -425,6 +430,8 @@
     <string name="settings_read_mark_color_theme">跟随主题</string>
     <string name="settings_read_mark_color_more">自定义…</string>
     <string name="settings_read_mark_color_apply">用这个颜色</string>
+    <!-- 墨水屏模式开启时，「标记颜色」行置灰并显示这句提示。 -->
+    <string name="settings_read_mark_color_eink_hint">墨水屏模式固定使用浅灰底色</string>
 
     <!--
       语言. Each entry is written in the language it selects, which is how a reader who has landed on
@@ -449,6 +456,7 @@
     <!-- 主题 · 预设与我的主题 -->
     <string name="settings_preset_graphite">石墨青</string>
     <string name="settings_preset_pure_white">纯白</string>
+    <string name="settings_preset_ink_paper">纸墨</string>
     <string name="settings_preset_miku">青×灰×粉</string>
     <string name="settings_preset_twins">黄×橙×黑灰</string>
     <string name="settings_preset_tianyi">蓝×白×粉</string>
@@ -467,6 +475,55 @@
     <string name="settings_palette_style_expressive">表现力</string>
     <string name="settings_palette_style_neutral">中性</string>
     <string name="settings_palette_style_monochrome">单色</string>
+
+    <!-- 主题 · 节日主题与年度图鉴 -->
+    <string name="holiday_themes">节日主题</string>
+    <string name="holiday_off">已关闭，轻触预览年度图鉴</string>
+    <string name="holiday_next">下一站：%2$s · %1$s开启</string>
+    <string name="holiday_active">%1$s主题生效中 · 至%2$s</string>
+    <string name="holiday_active_short">生效至%1$s</string>
+    <string name="holiday_paused">已提前结束本次%1$s主题</string>
+    <string name="holiday_skip">提前结束</string>
+    <string name="holiday_resume">恢复主题</string>
+    <string name="holiday_live_badge">生效中</string>
+    <string name="holiday_next_badge">下一站</string>
+    <string name="holiday_tap_emblem_hint">轻触徽章放一次小彩蛋</string>
+    <string name="holiday_override_note">当前由%1$s主题接管；点选下方任意配色将提前结束本次节日主题</string>
+    <string name="holiday_toggle_title">启用节日主题</string>
+    <string name="holiday_toggle_hint">节日期间自动换上对应配色与顶栏氛围，登录时跟随账号同步</string>
+    <string name="holiday_toggle_hint_guest">节日期间自动换上对应配色与顶栏氛围，未登录时仅保存在本机</string>
+    <string name="holiday_sync_failed">已在本机生效，但同步到账号失败：%1$s</string>
+    <string name="holiday_manage">账号偏好设置</string>
+    <string name="holiday_new_year">元旦</string>
+    <string name="holiday_spring_festival">春节</string>
+    <string name="holiday_lantern">元宵节</string>
+    <string name="holiday_valentine">情人节</string>
+    <string name="holiday_dragon_boat">端午节</string>
+    <string name="holiday_qixi">七夕</string>
+    <string name="holiday_mid_autumn">中秋节</string>
+    <string name="holiday_national_day">国庆节</string>
+    <string name="holiday_halloween">万圣节</string>
+    <string name="holiday_christmas">圣诞节</string>
+    <string name="holiday_palette_new_year">晨蓝 · 晓金 · 霜白</string>
+    <string name="holiday_palette_spring_festival">朱砂 · 鎏金 · 宣纸</string>
+    <string name="holiday_palette_lantern">灯橘 · 暖玉 · 胭脂</string>
+    <string name="holiday_palette_valentine">蔷薇 · 蜜桃 · 奶油</string>
+    <string name="holiday_palette_dragon_boat">竹青 · 艾草 · 糯白</string>
+    <string name="holiday_palette_qixi">星紫 · 鹊蓝 · 银霞</string>
+    <string name="holiday_palette_mid_autumn">靛夜 · 桂金 · 月白</string>
+    <string name="holiday_palette_national_day">丹绯 · 华金 · 玉白</string>
+    <string name="holiday_palette_halloween">南瓜 · 魅紫 · 煤黑</string>
+    <string name="holiday_palette_christmas">松针 · 浆果 · 霜雪</string>
+    <string name="holiday_greeting_new_year">新岁启封，万象更新</string>
+    <string name="holiday_greeting_spring_festival">岁序更替，新禧安康</string>
+    <string name="holiday_greeting_lantern">灯火团圆，良宵如愿</string>
+    <string name="holiday_greeting_valentine">微风拂面，愿有温柔相伴</string>
+    <string name="holiday_greeting_dragon_boat">粽叶飘香，夏日安康</string>
+    <string name="holiday_greeting_qixi">星河耿耿，今夕何夕</string>
+    <string name="holiday_greeting_mid_autumn">清辉万里，人间共此时</string>
+    <string name="holiday_greeting_national_day">秋高气爽，山河锦绣</string>
+    <string name="holiday_greeting_halloween">夜色渐浓，今晚来点小趣味</string>
+    <string name="holiday_greeting_christmas">岁寒松青，冬夜微暖</string>
 
     <!-- 主题 · 预览卡。预览里的字只说自己是什么，不编帖子、作者、数字 -->
     <string name="settings_theme_preview">预览</string>
@@ -894,6 +951,10 @@
     <!-- 设置主页「新消息通知」的第二行；%1$s 是 notify_frequency_15/30/60 之一 -->
     <string name="settings_notify_summary_every">每 %1$s检查</string>
     <string name="settings_notify_summary_quiet">免打扰 23:00–07:00</string>
+    <string name="settings_notify_summary_system">由系统安排检查</string>
+    <string name="notify_forum_refresh_hint">登录后，iOS 最早会在 15 分钟后检查新回复、@我和私信。实际时间由系统决定。</string>
+    <string name="notify_new_interactions">%1$d 条新互动</string>
+    <string name="notify_new_messages">%1$d 条新私信</string>
     <string name="notify_master_hint">后台定期检查未读并发系统通知；站点无推送服务，无法做到即时</string>
     <string name="notify_frequency">检查频率</string>
     <!-- 通知提醒页上半的分组标题：检查频率、仅 Wi-Fi、免打扰三行 -->
@@ -1177,6 +1238,13 @@
     <string name="assets_daily_title">今日额度</string>
     <string name="assets_quota_post">今日发帖可得鸡腿</string>
     <string name="assets_quota_comment">今日评论可得鸡腿</string>
+    <string name="comment_rewards_title">今日评论奖励</string>
+    <string name="comment_rewards_remaining">还可获得 %1$d 个鸡腿</string>
+    <string name="comment_rewards_complete">今日评论奖励已领满</string>
+    <string name="comment_rewards_pending">待更新</string>
+    <!-- 回复成功后的单行提示。参数依次为已领数量、每日上限和剩余数量。 -->
+    <string name="comment_rewards_toast_remaining">今日评论奖励 %1$d/%2$d · 还可领 %3$d 个</string>
+    <string name="comment_rewards_toast_complete">今日评论奖励 %1$d/%2$d · 今日已领满</string>
     <string name="assets_quota_attendance">今日签到获得鸡腿</string>
     <string name="assets_quota_feeding">今日免费投喂额度</string>
     <string name="assets_quota_value">%1$d / %2$d</string>
@@ -1757,7 +1825,7 @@
     <string name="imagehost_api_token_label">API Token</string>
     <string name="imagehost_token_label">令牌</string>
     <string name="imagehost_token_placeholder">粘贴图床给的密钥</string>
-    <string name="imagehost_token_placeholder_saved">留空则沿用已保存的</string>
+    <string name="imagehost_token_placeholder_saved">同站留空沿用，换站请重新填写</string>
     <string name="imagehost_token_helper">只保存在本机，不会同步到任何地方</string>
     <string name="imagehost_token_required">这一栏不能为空</string>
     <string name="imagehost_key_invalid">这不像一个 API Key，请检查是否复制完整</string>
@@ -2299,6 +2367,13 @@
     <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
     <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
     <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
+    <string name="settings_comment_rewards">每日鸡腿进度</string>
+    <string name="settings_comment_rewards_hint">回复成功后在顶部提示 3 秒，或在左下角常驻显示</string>
+    <string name="settings_comment_rewards_off">关闭</string>
+    <string name="settings_comment_rewards_after_reply">回复后提示</string>
+    <string name="settings_comment_rewards_pill">悬浮胶囊</string>
+    <string name="settings_keep_comment_rewards_after_limit">领满后继续显示</string>
+    <string name="settings_keep_comment_rewards_after_limit_hint">当天鸡腿领满后，保留进度胶囊</string>
     <string name="settings_hide_user_signatures">隐藏用户签名</string>
     <string name="settings_hide_user_signatures_hint">隐藏主帖和回复下方的签名</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>
@@ -2450,7 +2525,7 @@
     <string name="post_unpin_action">取消置顶</string>
     <string name="post_unpin_body">这条评论将恢复按楼层排序。</string>
     <string name="post_unpin_success">已取消置顶</string>
-    <!-- 平台能力提示；iOS 的后台消息轮询与应用内安装器尚未接入 -->
+    <!-- 平台能力提示 -->
     <string name="notify_background_unavailable_title">后台消息提醒暂未接入</string>
     <string name="notify_rules_local_only">规则只保存在本机。此版本不会在后台发送关键词或跟帖提醒。</string>
     <string name="notify_background_unavailable_body">此版本暂不支持互动、私信、邮箱、关键词和追踪帖的后台提醒。站内消息仍可在应用内查看。</string>
@@ -2613,14 +2688,24 @@
     <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
     <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
     <string name="action_view_latest_in_web">网页查看最新</string>
-    <!-- 设置 › 帖子阅读：客户端基于引用关系构建的两层楼中楼视图。 -->
+    <!-- 设置 › 帖子阅读：客户端基于引用关系构建的楼中楼视图（归组、树状、内嵌）。 -->
     <string name="settings_nested_replies">楼中楼</string>
-    <string name="settings_nested_replies_hint">按引用关系聚合对话，点按引用先原地预览</string>
+    <string name="settings_nested_replies_hint">归组折叠至主楼，树状按层级连线展开，内嵌保留原楼层；点按引用均先原地预览</string>
     <string name="settings_nested_replies_off">关闭</string>
     <string name="settings_nested_replies_grouped">归组</string>
-    <string name="settings_nested_replies_inline">无损内嵌</string>
-    <!-- 帖子详情评论区楼中楼：内嵌舱、全链路对话抽屉、原位引用溯源与返回原位胶囊。 -->
+    <string name="settings_nested_replies_tree">树状</string>
+    <string name="settings_nested_replies_inline">内嵌</string>
+    <!-- 帖子详情评论区楼中楼：内嵌舱、树状展开、全链路对话抽屉、原位引用溯源与返回原位胶囊。 -->
     <string name="post_nested_replies_toggle">楼中楼</string>
+    <string name="post_nested_mode_off_desc">按楼层平铺显示</string>
+    <string name="post_nested_mode_grouped_desc">折叠进主楼预览舱</string>
+    <string name="post_nested_mode_tree_desc">按层级连线展开</string>
+    <string name="post_nested_mode_inline_desc">主楼内嵌并保留原楼层</string>
+    <string name="post_nested_tree_collapse">收起回复</string>
+    <string name="post_nested_tree_expand">展开 %1$d 条回复</string>
+    <string name="post_nested_tree_more_cross_page">查看其余 %1$d 条跨页回复</string>
+    <!-- 多页帖存在未加载或未扫描页时，在已展开的树状对话底部提供直接打开抽屉并扫其余页的轻量入口。 -->
+    <string name="post_nested_tree_scan_conversation">查看对话 · 可扫描其余页</string>
     <string name="post_nested_reply_count">查看全部 %1$d 条对话</string>
     <string name="post_nested_reply_count_cross_page">查看全部 %1$d 条对话（含跨页）</string>
     <string name="post_nested_view_conversation">查看对话</string>
@@ -2628,6 +2713,11 @@
     <string name="post_nested_grouped_under">已归入 %1$d楼</string>
     <string name="post_nested_page_badge">第 %1$d 页</string>
     <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <!-- 多目标回复在楼中楼内嵌预览下方显示的关联提示：单一目标可点击原地预览，多目标收敛并打开完整对话。 -->
+    <string name="post_nested_also_replied_floor">同时回复 %1$s</string>
+    <string name="post_nested_also_replied_op">同时回复%1$s</string>
+    <string name="post_nested_target_op">主楼</string>
+    <string name="post_nested_also_replied_more">同时回复另外 %1$d 层</string>
     <string name="post_nested_summary_image">[图片]</string>
     <string name="post_nested_summary_code">[代码块]</string>
     <string name="post_nested_summary_media">[媒体]</string>
@@ -2653,4 +2743,97 @@
     <string name="post_quote_peek_jump_op">跳转至主楼</string>
     <string name="post_return_to_floor">返回 %1$d楼</string>
     <string name="post_return_to_op">返回主楼</string>
+    <!-- 用户备注管理、分组配色与本地导出备份 -->
+    <string name="profile_tile_user_notes">用户备注</string>
+    <string name="user_notes_title">用户备注</string>
+    <string name="user_notes_search_hint">搜索备注、用户名、分组或 UID</string>
+    <string name="user_notes_filter_all">全部 %1$d</string>
+    <string name="user_notes_filter_group">%1$s %2$d</string>
+    <string name="user_notes_ungrouped">未分组</string>
+    <string name="user_notes_view_grouped">折叠分组</string>
+    <string name="user_notes_view_filter">筛选标签</string>
+    <string name="user_notes_manage_groups">管理分组</string>
+    <string name="user_notes_backup_action">导出与恢复</string>
+    <string name="user_notes_add">添加备注</string>
+    <string name="user_notes_empty_title">还没有备注过任何人</string>
+    <string name="user_notes_empty_body">在帖子楼层、个人主页或私信里给用户写备注后，都会集中显示在这里，也支持在这里按分组管理与导出备份。</string>
+    <string name="user_notes_search_empty">没有找到匹配的备注</string>
+    <string name="user_notes_group_empty">这个分组里还没有成员</string>
+    <string name="user_notes_message_action">给 %1$s 发私信</string>
+    <string name="user_notes_edit_action">编辑 %1$s 的备注</string>
+    <string name="user_notes_uid_fallback">UID %1$d</string>
+    <string name="user_notes_clear_action">清除备注</string>
+    <string name="user_notes_group_label">归属分组</string>
+    <string name="user_notes_group_create_inline">新建分组</string>
+    <string name="user_notes_group_manage_title">管理分组</string>
+    <string name="user_notes_group_manage_subtitle">删除分组时成员自动归入「未分组」，不会删除备注</string>
+    <string name="user_notes_group_name_hint">分组名称（最多 16 字）</string>
+    <string name="user_notes_group_tone_label">标签配色</string>
+    <string name="user_notes_group_add">添加</string>
+    <string name="user_notes_group_edit_title">编辑分组</string>
+    <string name="user_notes_group_delete">删除分组</string>
+    <string name="user_notes_group_delete_confirm">删除分组「%1$s」？</string>
+    <string name="user_notes_group_delete_body">组内 %1$d 位成员的备注会保留，并自动移回「未分组」。</string>
+    <string name="user_notes_group_member_count">%1$d 人</string>
+    <string name="user_notes_group_error_blank">请输入分组名称</string>
+    <string name="user_notes_group_error_duplicate">已有同名分组</string>
+    <string name="user_notes_group_empty_list">还没有自定义分组，可以在上方创建一个。</string>
+    <string name="user_notes_tone_neutral">默认</string>
+    <string name="user_notes_tone_primary">青蓝</string>
+    <string name="user_notes_tone_success">绿色</string>
+    <string name="user_notes_tone_warning">琥珀</string>
+    <string name="user_notes_tone_error">警示红</string>
+    <string name="user_notes_tone_tertiary">柔紫</string>
+    <string name="user_notes_add_title">添加备注用户</string>
+    <string name="user_notes_add_subtitle">搜索站内用户名，或直接输入纯数字 UID</string>
+    <string name="user_notes_add_hint">用户名或 UID</string>
+    <string name="user_notes_add_by_uid">直接给 UID %1$d 写备注</string>
+    <string name="user_notes_add_empty">没有找到这个用户</string>
+    <string name="user_notes_backup_title">导出与恢复</string>
+    <string name="user_notes_backup_subtitle">备注与分组仅存在本机，导出保存后可随时在其他设备恢复</string>
+    <string name="user_notes_backup_export_section">导出备份</string>
+    <string name="user_notes_backup_save_file">保存为 JSON 文件</string>
+    <string name="user_notes_backup_copy">复制备份文本</string>
+    <string name="user_notes_backup_saved">备注备份已保存</string>
+    <string name="user_notes_backup_save_failed">没能保存备份文件</string>
+    <string name="user_notes_backup_copied">已复制备注备份，可粘贴保存或导入到另一台设备</string>
+    <string name="user_notes_backup_empty_export">当前没有可导出的备注或分组</string>
+    <string name="user_notes_backup_import_section">导入恢复</string>
+    <string name="user_notes_backup_pick_file">从 JSON 文件导入</string>
+    <string name="user_notes_backup_paste_hint">或把备份 JSON 文本粘贴在这里</string>
+    <string name="user_notes_backup_import_action">导入并合并</string>
+    <string name="user_notes_backup_import_note">按 UID 与分组名合并：已有但不在备份里的备注会保留，相同 UID 的备注会更新为备份内容。</string>
+    <string name="user_notes_backup_file_unreadable">读不了这个文件</string>
+    <string name="user_notes_backup_invalid">这不是有效的备注备份</string>
+    <string name="user_notes_backup_site_mismatch">这份备份来自 %1$s，不能导入到当前站点</string>
+    <string name="user_notes_backup_imported">已导入 %1$d 条备注，新建 %2$d 个分组</string>
+    <string name="messages_new_conversation_noted_section">已备注联系人</string>
+    <string name="messages_new_conversation_remote_section">站内用户搜索</string>
+    <string name="message_thread_note_section">个人备注</string>
+    <string name="message_thread_note_empty">还没有写备注，记一句方便下次一眼认出</string>
+    <string name="message_thread_note_add">写备注</string>
+    <string name="message_thread_note_edit">编辑</string>
+
+    <!-- 2027 New Year easter egg: 关于页彩蛋、纪念配色与个人页首签引子 -->
+    <string name="settings_preset_starlight_2027">岁首星辉 2027</string>
+    <string name="settings_new_year_2027_badge">2027 纪念</string>
+    <string name="settings_new_year_2027_hint">彩蛋解锁 · 暖宣鎏金与午夜星辉</string>
+    <string name="settings_new_year_2027_applied">使用中</string>
+    <string name="about_new_year_2027_taps_left">再点 %1$d 下，开启 2027 航程…</string>
+    <string name="about_new_year_2027_logo_cd">应用徽标</string>
+    <string name="new_year_2027_card_kicker">NODYSSEY AIR · 2027 航程纪念卡</string>
+    <string name="new_year_2027_card_title">2027 新年快乐</string>
+    <string name="new_year_2027_card_body">2026 的帖子与节点都已归档。愿新的一年鸡腿常满、线路直连、小鸡稳稳在线，下一程继续同行。</string>
+    <string name="new_year_2027_card_reward_title">已解锁隐藏配色：岁首星辉 2027</string>
+    <string name="new_year_2027_card_reward_hint">浅色暖宣鎏金，深色午夜星辉，随时可在「设置 › 主题」切换。</string>
+    <string name="new_year_2027_card_apply_theme">换上 2027 配色</string>
+    <string name="new_year_2027_card_theme_applied">已使用 2027 配色</string>
+    <string name="new_year_2027_card_share">分享祝福</string>
+    <string name="new_year_2027_card_close">收下祝福</string>
+    <string name="new_year_2027_share_text">🎉 我在 Nodyssey Air %1$s 解锁了 2027 跨年彩蛋与「岁首星辉 2027」纪念配色！祝 2027 鸡腿常满、节点不失联。</string>
+    <string name="profile_new_year_2027_title_signed">2027 新年快乐 · 首签大吉</string>
+    <string name="profile_new_year_2027_title_guest">2027 新年快乐</string>
+    <string name="profile_new_year_2027_body">愿新年鸡腿满满、节点低延迟！去「关于 Nodyssey Air」连点几下 N 徽标，藏着一份 2027 纪念小礼物。</string>
+    <string name="profile_new_year_2027_explore">去「关于」看看</string>
+    <string name="profile_new_year_2027_dismiss">知道了</string>
 </resources>

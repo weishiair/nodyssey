@@ -306,6 +306,10 @@ data class UserSpaceKey(
 @Serializable
 data class FollowKey(val showFollowers: Boolean = false) : NavKey
 
+/** 用户备注 — local grouped directory of noted members, with search and JSON backup/restore. */
+@Serializable
+data object UserNotesKey : NavKey
+
 /**
  * 我的收藏, as its own screen (board i1).
  *

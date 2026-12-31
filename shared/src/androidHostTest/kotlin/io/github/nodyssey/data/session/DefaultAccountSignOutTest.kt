@@ -26,6 +26,7 @@ import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SessionCookies
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -64,6 +65,8 @@ class DefaultAccountSignOutTest {
         mail.initialize()
         assertTrue(mail.connection.value.connected)
         settings.setNotificationSeenCounts(NotificationCounts(replies = 40, mentions = 3, messages = 7))
+        settings.setHolidayTheme(true)
+        settings.setHolidaySkipped("2026:CHRISTMAS", true)
         val messagePage = settings.messageDrafts.open(session.state.value.fingerprint, 42)
         settings.messageDrafts.save(messagePage, MessageDraft(text = "private message"))
 
@@ -88,6 +91,10 @@ class DefaultAccountSignOutTest {
         assertFalse(settings.messageDrafts.open(messagePage.fingerprint, 42).initial.hasContent)
         // The poll baseline: account A's 40-reply watermark would swallow account B's first unread.
         assertEquals(NotificationCounts(), settings.notificationSeenCounts())
+        // Account-owned holiday state must not leak onto the next account or a guest session.
+        val afterSignOut = settings.settings.first()
+        assertFalse(afterSignOut.holidayTheme)
+        assertEquals(emptySet<String>(), afterSignOut.skippedHolidays)
         // Content cleared, and the session itself published as signed out — cookies actually gone.
         assertTrue(posts.sessionDataCleared)
         assertTrue(profiles.cacheCleared)
@@ -95,6 +102,42 @@ class DefaultAccountSignOutTest {
         assertNull(cookies.cookieHeader(NodeSeekSite.BASE_URL))
         assertFalse(mail.connection.value.connected)
         assertEquals("", mailCredentials.key)
+    }
+
+    @Test
+    fun `switching accounts archives and isolates holiday preferences per account`() = runTest {
+        val settings = SettingsRepository(testPreferenceStore(backgroundScope, name = "switch-holiday"))
+        val local = AccountLocalData(
+            postDrafts = testPreferenceStore(backgroundScope, name = "post-drafts"),
+            commentDrafts = testPreferenceStore(backgroundScope, name = "comment-drafts"),
+            posts = RecordingPostRepository(),
+            profiles = RecordingProfileRepository(),
+            offline = RecordingOfflineLibrary(),
+            settings = settings,
+        )
+
+        // Account A enables holiday theme and skips Christmas 2026 locally.
+        settings.setHolidayTheme(true)
+        settings.setHolidaySkipped("2026:CHRISTMAS", true)
+        val accountASnapshot = local.capture()
+
+        // Switching to Account B clears A's state and loads B's clean snapshot.
+        local.clear()
+        val cleared = settings.settings.first()
+        assertFalse(cleared.holidayTheme)
+        assertEquals(emptySet<String>(), cleared.skippedHolidays)
+
+        local.restore(AccountLocalSnapshot(holidayTheme = false))
+        val accountBState = settings.settings.first()
+        assertFalse(accountBState.holidayTheme)
+        assertEquals(emptySet<String>(), accountBState.skippedHolidays)
+
+        // Switching back to Account A restores both its holiday preference and local skip.
+        local.clear()
+        local.restore(accountASnapshot)
+        val restoredA = settings.settings.first()
+        assertTrue(restoredA.holidayTheme)
+        assertEquals(setOf("2026:CHRISTMAS"), restoredA.skippedHolidays)
     }
 }
 

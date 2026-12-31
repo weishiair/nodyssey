@@ -238,4 +238,34 @@ class NodeSeekJsonClientTest {
 
         assertTrue(error.error is SiteError.Cloudflare)
     }
+
+    /** A JSON payload quoting challenge markup is data, not an HTML interstitial. */
+    @Test
+    fun `json quoting cloudflare challenge markup is not misclassified as a challenge`() = runTest {
+        val json = """{"success":true,"text":"/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"}"""
+        val result = client(httpResponse(body = json, code = 200)).getJson(PATH)
+
+        assertEquals(json, result)
+    }
+
+    /** Leading UTF-8 BOM on an HTML challenge page still classifies as Cloudflare. */
+    @Test
+    fun `bom prefixed challenge html and padded cf-mitigated header still classify as cloudflare`() = runTest {
+        val bomError = errorFrom(
+            httpResponse(
+                body = "\uFEFF<html><body>/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1</body></html>",
+                code = 403,
+            ),
+        )
+        assertTrue(bomError.error is SiteError.Cloudflare)
+
+        val headerError = errorFrom(
+            httpResponse(
+                body = """{"error":"blocked"}""",
+                code = 403,
+                headers = mapOf("cf-mitigated" to " challenge "),
+            ),
+        )
+        assertTrue(headerError.error is SiteError.Cloudflare)
+    }
 }

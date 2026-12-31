@@ -41,14 +41,14 @@ import io.github.nodyssey.ui.sticker.StickerSourcesRoute
 internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = with(nav) {
     entry<AccountsKey> {
         val viewModel: AccountsViewModel = viewModel(factory = AccountsViewModel.factory(container))
-        AccountsRoute(viewModel, onBack = { backStack.removeLastOrNull() })
+        AccountsRoute(viewModel, onBack = backStack.rememberEntryBack(AccountsKey))
     }
     entry<AccountSettingsKey> {
         val viewModel: AccountSettingsViewModel =
             viewModel(factory = AccountSettingsViewModel.factory(container))
         AccountSettingsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AccountSettingsKey),
             onOpenProfileFields = { backStack.add(AccountProfileFieldsKey) },
             onOpenSecurity = { backStack.add(AccountSecurityKey) },
             onOpenContact = { backStack.add(AccountContactKey) },
@@ -64,7 +64,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel(factory = ImageHostViewModel.factory(container))
         ImageHostRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(ImageHostKey),
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url -> backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE)) },
             onOpenBrowser = openWebUrl,
@@ -80,7 +80,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
         val viewModel: StickerManageViewModel = viewModel { StickerManageViewModel(library, NodeSeekEmojiGroups) }
         StickerManageRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(StickerManageKey),
             onOpenGroup = { key -> backStack.add(StickerGroupKey(key)) },
             onOpenSources = { backStack.add(StickerSourcesKey) },
             onOpenImageHost = { backStack.add(ImageHostKey) },
@@ -92,7 +92,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
         val viewModel: StickerGroupViewModel = viewModel { StickerGroupViewModel(library, key.key, NodeSeekEmojiGroups) }
         StickerGroupRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } },
         )
     }
@@ -102,7 +102,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
         val viewModel: StickerManageViewModel = viewModel { StickerManageViewModel(library, NodeSeekEmojiGroups) }
         StickerSourcesRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(StickerSourcesKey),
         )
     }
 
@@ -116,10 +116,9 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
         }
         StickerAddRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onDone = { notice ->
-                notices?.post(notice)
-                backStack.removeLastOrNull()
+                if (backStack.popIfTop(key)) notices?.post(notice)
             },
         )
     }
@@ -129,7 +128,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel(factory = ProfileFieldsViewModel.factory(container))
         ProfileFieldsRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AccountProfileFieldsKey),
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
@@ -142,7 +141,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel(factory = SecurityViewModel.factory(container))
         SecurityRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AccountSecurityKey),
             // `otpauth://` belongs to whichever authenticator app registered for it, so it
             // leaves the app rather than being rendered here — the app never holds the
             // secret. Returns false when nothing claims the scheme, so the screen can say so
@@ -162,7 +161,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel(factory = ContactViewModel.factory(container))
         ContactRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AccountContactKey),
             // 修改邮箱 and 绑定 Telegram are errands on nodeseek.com's own settings page, so
             // they go to the web view that shares the app's session. A Custom Tab would hand
             // them to the browser's cookie jar, where the account is not signed in.
@@ -191,7 +190,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel = viewModel,
             titleViewModel = titleViewModel,
             initialTab = if (key.titles) BlockTab.TITLES else BlockTab.USERS,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(key),
             onSignIn = { backStack.add(SignInKey) },
             onOpenUser = openSpace,
             onVerify = { url ->
@@ -205,7 +204,7 @@ internal fun EntryProviderScope<NavKey>.accountEntries(nav: StackEntryScope) = w
             viewModel(factory = PreferencesViewModel.factory(container))
         PreferencesRoute(
             viewModel = viewModel,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = backStack.rememberEntryBack(AccountPreferencesKey),
             onSignIn = { backStack.add(SignInKey) },
             onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))

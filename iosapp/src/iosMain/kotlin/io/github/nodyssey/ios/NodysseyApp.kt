@@ -3,7 +3,7 @@ package io.github.nodyssey.ios
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import io.github.nodyssey.IosLotteryNavigation
+import io.github.nodyssey.IosNotificationNavigation
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.nativeShellViewController
 import io.github.nodyssey.ui.settings.IosActiveSite
@@ -14,8 +14,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
@@ -78,8 +76,7 @@ object NodysseyApp {
      * container) and drains it (through its handlers).
      */
     private val offlineScheduler = BgTaskOfflineScheduler(scope) { ensureContainer() }
-    private val attendanceScheduler = BgTaskAttendanceScheduler(scope) { ensureContainer() }
-    private val lotteryScheduler = BgTaskLotteryScheduler(scope) { ensureContainer().lotteryRepository }
+    private val refreshScheduler = BgTaskRefreshScheduler(scope) { ensureContainer() }
 
     /** Called first in `didFinishLaunchingWithOptions`, before anything reads the locale; see [narrowLaunchLanguage]. */
     fun applyLaunchLanguage() = narrowLaunchLanguage()
@@ -90,12 +87,15 @@ object NodysseyApp {
      */
     fun registerBackgroundTasks() {
         offlineScheduler.register()
-        lotteryScheduler.register()
-        attendanceScheduler.register()
+        refreshScheduler.register()
     }
 
     fun openLottery(postId: Long, origin: String) {
-        IosLotteryNavigation.open(postId, origin)
+        IosNotificationNavigation.openLottery(postId, origin)
+    }
+
+    fun openNotifications(tab: String, origin: String) {
+        IosNotificationNavigation.openNotifications(tab, origin)
     }
 
     fun start(onReady: (UIViewController) -> Unit) {
@@ -136,18 +136,13 @@ object NodysseyApp {
             IosAppContainer(
                 userAgent = resolveWebKitUserAgent(NodeSeekSite.CONFIG),
                 offlineScheduler = offlineScheduler,
-                lotteryScheduler = lotteryScheduler,
             )
         // Set before the first composition asks for an image, and once: `setSafe` is a no-op if
         // something already installed a loader, which is what makes a second call harmless.
         SingletonImageLoader.setSafe { context -> imageLoader(context, graph) }
         container = graph
-        scope.launch { runCatchingExceptCancellation { graph.lotteryRepository?.synchronize() } }
-        scope.launch {
-            graph.automaticAttendance.enabled
-                .distinctUntilChanged()
-                .collect { attendanceScheduler.sync(it) }
-        }
+        scope.launch { runCatchingExceptCancellation { graph.lotteryRepository.synchronize() } }
+        refreshScheduler.observe(graph)
         containerBuild = null
         return graph
     }
@@ -158,10 +153,6 @@ object NodysseyApp {
         // see `nativeShellViewController`. It reads the settings store before drawing anything, for
         // the reason `NodysseyRoot` takes `initialSettings`; this is already a suspending function
         // called while the launch screen is up, so that costs nothing on screen.
-        //
-        // No notification extra and no deep link to hand it yet: both arrive through
-        // `UIApplicationDelegate`, and neither has an iOS half — the poll worker has no iOS
-        // counterpart and Universal Links have no association file. See `AppLinkHandling.ios.kt`.
         val controller = nativeShellViewController(graph)
         root = controller
         // Nothing left to await; the fast path above answers from here on.

@@ -25,6 +25,10 @@ enum class PlazaSoftPalette(
         SoftPaletteTokens(0xFFF0EBF7, 0xFFFEFCFF, 0xFF382F49, 0xFF4A4258, 0xFF736582, 0xFF79539F, 0xFFECE2F5, 0xFFF3EDF8, 0xFF925B72, 0xFFF3E4E9),
         SoftPaletteTokens(0xFF211D2C, 0xFF302A3C, 0xFFF0E9F8, 0xFFDDD3E9, 0xFFB6A9C6, 0xFFD5B8F4, 0xFF483655, 0xFF393044, 0xFFE3B5C4, 0xFF503844),
     ),
+    STARLIGHT_2027(
+        SoftPaletteTokens(0xFFF4F1EB, 0xFFFFFDF9, 0xFF1F2739, 0xFF343E52, 0xFF636D80, 0xFF9F6412, 0xFFFAF0DA, 0xFFF3EFE6, 0xFF2F4F8A, 0xFFE7EEF9),
+        SoftPaletteTokens(0xFF121723, 0xFF1C2334, 0xFFEDF1F8, 0xFFD5DDEA, 0xFF9BA7BC, 0xFFF2C66D, 0xFF42341A, 0xFF232C40, 0xFF9EBEF5, 0xFF263552),
+    ),
     ;
 
     private val lightScheme by lazy { light.scheme(darkTheme = false, seed = light.accent, inverseAccent = dark.accent) }

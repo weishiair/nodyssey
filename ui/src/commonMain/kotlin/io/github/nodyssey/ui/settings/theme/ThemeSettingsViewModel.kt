@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.nodyssey.data.account.AccountSettingsRepository
+import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.data.settings.BottomBarPosition
 import io.github.nodyssey.data.settings.BottomBarStyle
 import io.github.nodyssey.data.settings.ColorSource
@@ -14,10 +16,16 @@ import io.github.nodyssey.data.settings.PaletteStyle
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.di.AppContainer
+import io.github.nodyssey.ui.account.AccountMessage
+import io.github.plaza.core.AppClock
 import io.github.plaza.designsys.theme.PlazaCharacterPalette
 import io.github.plaza.designsys.theme.PlazaPaletteStyle
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,18 +39,94 @@ import kotlinx.coroutines.launch
  */
 class ThemeSettingsViewModel(
     private val settings: SettingsRepository,
+    private val clock: AppClock = AppClock.System,
+    private val account: AccountSettingsRepository? = null,
+    private val session: SessionRepository? = null,
 ) : ViewModel() {
+    private val holidaySyncError = MutableStateFlow<AccountMessage?>(null)
+    private val signedInFlow = session?.state?.map { it.isSignedIn } ?: flowOf(account != null)
+
     val uiState: StateFlow<ThemeSettingsUiState> =
-        settings.settings
-            .map(::ThemeSettingsUiState)
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue = ThemeSettingsUiState(),
+        combine(settings.settings, signedInFlow, holidaySyncError) { values, signedIn, syncError ->
+            ThemeSettingsUiState(
+                settings = values,
+                isSignedIn = signedIn,
+                holidaySyncError = syncError,
             )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ThemeSettingsUiState(),
+        )
+
+    fun setHolidayTheme(enabled: Boolean) {
+        holidaySyncError.value = null
+        val sessionState = session?.state?.value
+        val signedIn = sessionState?.isSignedIn ?: (account != null)
+        val accountFingerprint = sessionState?.takeIf { it.isSignedIn }?.accountFingerprint
+        viewModelScope.launch {
+            when (
+                val result = saveHolidayThemePreference(
+                    enabled = enabled,
+                    signedIn = signedIn,
+                    settings = settings,
+                    account = account,
+                    accountFingerprint = accountFingerprint,
+                )
+            ) {
+                HolidaySyncResult.Synced -> holidaySyncError.value = null
+                HolidaySyncResult.Superseded -> Unit
+                is HolidaySyncResult.Failed -> holidaySyncError.value = result.message
+            }
+        }
+    }
+
+    fun retryHolidaySync() {
+        holidaySyncError.value = null
+        val sessionState = session?.state?.value
+        val signedIn = sessionState?.isSignedIn ?: (account != null)
+        val accountFingerprint = sessionState?.takeIf { it.isSignedIn }?.accountFingerprint
+        viewModelScope.launch {
+            val enabled = settings.settings.first().holidayTheme
+            when (
+                val result = saveHolidayThemePreference(
+                    enabled = enabled,
+                    signedIn = signedIn,
+                    settings = settings,
+                    account = account,
+                    accountFingerprint = accountFingerprint,
+                )
+            ) {
+                HolidaySyncResult.Synced -> holidaySyncError.value = null
+                HolidaySyncResult.Superseded -> Unit
+                is HolidaySyncResult.Failed -> holidaySyncError.value = result.message
+            }
+        }
+    }
+
+    fun consumeHolidaySyncError() {
+        holidaySyncError.value = null
+    }
+
+    fun setHolidayPaused(paused: Boolean) {
+        val period = holidayOn(clock.localDate()) ?: return
+        viewModelScope.launch { settings.setHolidaySkipped(period.occurrence, paused) }
+    }
+
+    // Choosing colours ends only the current occurrence. Layout and light/dark changes keep it.
+    private fun changePalette(change: suspend () -> Unit) {
+        val date = clock.localDate()
+        viewModelScope.launch {
+            change()
+            val period = holidayOn(date) ?: return@launch
+            if (settings.settings.first().activeHoliday(date) != null) {
+                settings.setHolidaySkipped(period.occurrence, true)
+            }
+        }
+    }
 
     fun setColorSource(value: ColorSource) {
-        viewModelScope.launch { settings.setColorSource(value) }
+        changePalette { settings.setColorSource(value) }
     }
 
     /**
@@ -54,7 +138,7 @@ class ThemeSettingsViewModel(
      * later must not be able to write a preset nothing is reading.
      */
     fun selectPreset(id: String) {
-        viewModelScope.launch {
+        changePalette {
             settings.setPresetId(id)
             settings.setColorSource(ColorSource.PRESET)
         }
@@ -62,14 +146,14 @@ class ThemeSettingsViewModel(
 
     /** Same for a saved theme and 自定义: a chip nobody could select would be decoration. */
     fun selectCustomSeed(argb: Int) {
-        viewModelScope.launch {
+        changePalette {
             settings.setSeedColor(argb)
             settings.setColorSource(ColorSource.CUSTOM)
         }
     }
 
     fun selectWallpaperSeed(argb: Int) {
-        viewModelScope.launch {
+        changePalette {
             settings.setWallpaperSeed(argb)
             // Picking a candidate by hand is the answer to 使用系统调色板 as well: the system's own
             // palette is built from a seed this phone chose, and a reader who just chose a different
@@ -80,15 +164,15 @@ class ThemeSettingsViewModel(
     }
 
     fun setWallpaperSystemPalette(value: Boolean) {
-        viewModelScope.launch { settings.setWallpaperSystemPalette(value) }
+        changePalette { settings.setWallpaperSystemPalette(value) }
     }
 
     fun setWallpaperAutoUpdate(value: Boolean) {
-        viewModelScope.launch { settings.setWallpaperAutoUpdate(value) }
+        changePalette { settings.setWallpaperAutoUpdate(value) }
     }
 
     fun setPaletteStyle(value: PaletteStyle) {
-        viewModelScope.launch { settings.setPaletteStyle(value) }
+        changePalette { settings.setPaletteStyle(value) }
     }
 
     fun setFrostedGlass(value: Boolean) {
@@ -115,12 +199,23 @@ class ThemeSettingsViewModel(
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { ThemeSettingsViewModel(settings = container.settingsRepository) }
+                initializer {
+                    ThemeSettingsViewModel(
+                        settings = container.settingsRepository,
+                        clock = container.clock,
+                        account = container.accountSettingsRepository,
+                        session = container.sessionRepository,
+                    )
+                }
             }
     }
 }
 
-data class ThemeSettingsUiState(val settings: UserSettings = UserSettings())
+data class ThemeSettingsUiState(
+    val settings: UserSettings = UserSettings(),
+    val isSignedIn: Boolean = false,
+    val holidaySyncError: AccountMessage? = null,
+)
 
 /**
  * The seed in force, whichever source is selected — the one input `PlazaTheme` needs.

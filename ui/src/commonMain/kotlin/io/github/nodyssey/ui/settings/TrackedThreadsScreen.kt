@@ -120,7 +120,7 @@ fun TrackedThreadsRoute(
                 ) {
                     val empty = stringResource(Res.string.tracked_threads_empty)
                     Text(
-                        if (platformHasBackgroundNotificationPolling) empty else "$empty\n\n${stringResource(Res.string.notify_rules_local_only)}",
+                        if (platformNotificationPolling == NotificationPolling.FULL) empty else "$empty\n\n${stringResource(Res.string.notify_rules_local_only)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -137,7 +137,7 @@ fun TrackedThreadsRoute(
                     .padding(horizontal = LayerPageGutter, vertical = Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
-                if (!platformHasBackgroundNotificationPolling) {
+                if (platformNotificationPolling != NotificationPolling.FULL) {
                     Text(
                         stringResource(Res.string.notify_rules_local_only),
                         style = MaterialTheme.typography.bodyMedium,

@@ -331,9 +331,11 @@ data class CacheSessionEntity(
     val authenticated: Boolean,
     /** Opaque cookie fingerprint; used only to prevent one account inheriting another's cache. */
     val fingerprint: Int,
+    @ColumnInfo(defaultValue = "0") val fingerprintVersion: Int = CURRENT_VERSION,
 ) {
     companion object {
         const val SINGLETON_ID = 0
+        const val CURRENT_VERSION = 1
     }
 }
 

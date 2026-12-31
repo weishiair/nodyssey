@@ -1,6 +1,8 @@
 package io.github.nodyssey.ui.space
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
@@ -24,6 +27,7 @@ import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FollowUser
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabPager
+import io.github.nodyssey.ui.common.UserNoteTag
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
@@ -278,7 +282,20 @@ private fun FollowRow(
         onClick = onClick,
         modifier = Modifier.padding(horizontal = LayerPageGutter),
         leadingContent = { UserAvatar(url = user.avatarUrl, name = user.name, size = 40.dp) },
-        headlineContent = { Text(user.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = user.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                UserNoteTag(user.uid, Modifier.weight(1f, fill = false))
+            }
+        },
         supportingContent = {
             Text(
                 stringResource(Res.string.space_uid, user.uid),

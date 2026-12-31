@@ -19,7 +19,6 @@ import io.github.nodyssey.R
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.BackgroundAlertChecker
 import io.github.nodyssey.data.KeywordHit
-import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationRepository
 import io.github.nodyssey.data.NotificationTab
 import io.github.nodyssey.data.TrackedThreadUpdate
@@ -34,8 +33,6 @@ import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.flow.first
-import java.time.Instant
-import java.time.ZoneId
 
 /**
  * The background check behind board f4: the site has no push, so this polls the unread-count
@@ -62,15 +59,7 @@ class NotificationPollWorker(
         val settings = settingsRepository.settings.first()
         if (!settings.notificationsEnabled) return Result.success()
 
-        val minuteOfDay =
-            Instant
-                .ofEpochMilli(clock.nowMillis())
-                .atZone(ZoneId.systemDefault())
-                .toLocalTime()
-                .let { it.hour * 60 + it.minute }
-        // Every check below still runs and records inside the quiet window — it "collects silently",
-        // so arrivals there never turn into a burst of stale notifications at 07:00.
-        val quiet = settings.notificationQuietHours && isInQuietHours(minuteOfDay)
+        val quiet = settings.isInQuietHours(clock)
 
         // The site's own notifications need an account; 提醒关键词 and 追踪新回复 read public lists
         // and do not, so a signed-out reader still gets those.
@@ -149,20 +138,13 @@ class NotificationPollWorker(
         settings: UserSettings,
         quiet: Boolean,
     ): Boolean {
-        val fetched =
-            try {
-                notificationRepository.refreshCounts()
-            } catch (e: SiteException) {
-                return e.error !is SiteError.Network
+        try {
+            for ((tab, count) in notificationRepository.pollSiteNotifications(settingsRepository, settings, quiet)) {
+                notify(tab, count)
             }
-
-        val previous = settingsRepository.notificationSeenCounts()
-        val counts = withOverlap(previous, fetched) ?: return false
-        settingsRepository.setNotificationSeenCounts(counts)
-        if (quiet) return true
-
-        if (settings.notifyInteractions) notify(NotificationTab.INTERACTIONS, previous, counts)
-        if (settings.notifyMessages) notify(NotificationTab.MESSAGES, previous, counts)
+        } catch (error: SiteException) {
+            return error.error !is SiteError.Network
+        }
         return true
     }
 
@@ -225,42 +207,11 @@ class NotificationPollWorker(
         }
     }
 
-    /**
-     * The counts with the one number `unread-count` cannot answer: how many of them are one comment.
-     *
-     * The site files a reply that opens with `@name #7` under both 回复主题 and @我, so two of its
-     * unread are one thing to read — and only the lists say which. They are loaded on the runs that
-     * could have gained such a pair, which is the runs where both numbers went up; every other run
-     * carries the count it already had.
-     *
-     * Null asks the caller to retry: a merged load that failed on the network is the same transport
-     * failure `refreshCounts` retries for. Anything else — a challenge page, a shape we cannot read
-     * — falls back to the carried count and notifies with it, because an over-count is a smaller
-     * failure than a silent one.
-     */
-    private suspend fun withOverlap(
-        previous: NotificationCounts,
-        fetched: NotificationCounts,
-    ): NotificationCounts? {
-        if (!needsMergedLoad(previous, fetched)) {
-            return fetched.copy(overlap = carriedOverlap(previous, fetched))
-        }
-        return try {
-            notificationRepository.interactions()
-            fetched.copy(overlap = notificationRepository.counts.value.overlap)
-        } catch (e: SiteException) {
-            if (e.error is SiteError.Network) null else fetched.copy(overlap = carriedOverlap(previous, fetched))
-        }
-    }
-
     @SuppressLint("MissingPermission")
     private fun notify(
         tab: NotificationTab,
-        previous: NotificationCounts,
-        counts: NotificationCounts,
+        count: Int,
     ) {
-        val count = newlyUnreadCount(previous, counts, tab)
-        if (count <= 0) return
         if (!canPostNotifications()) return
 
         val context = applicationContext

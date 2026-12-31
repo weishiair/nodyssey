@@ -113,14 +113,42 @@ class ThemeSettingsScreenTest {
         assertNull(glassToggled)
     }
 
+    @Test
+    fun `纸墨 preset disables 色彩风格 while keeping 毛玻璃质感 toggleable`() {
+        var selectedPreset: String? = null
+        var style: PaletteStyle? = null
+        var glassToggled: Boolean? = null
+        setScreen(
+            settings = UserSettings(colorSource = ColorSource.PRESET, presetId = "ink_paper", frostedGlass = true),
+            onPresetSelected = { selectedPreset = it },
+            onPaletteStyleChange = { style = it },
+            onFrostedGlassChange = { glassToggled = it },
+        )
+
+        assertEquals(12, ThemePresets.size)
+        composeRule.onNodeWithText("纸墨").performScrollTo().performClick()
+        assertEquals("ink_paper", selectedPreset)
+
+        composeRule.onNodeWithText("色彩风格").performScrollTo().performClick()
+        composeRule.onNodeWithText("单色").assertDoesNotExist()
+        assertNull(style)
+
+        composeRule.onNodeWithText("毛玻璃质感").performScrollTo().performClick()
+        assertEquals(false, glassToggled)
+    }
+
     private fun setScreen(
         settings: UserSettings = UserSettings(seedColor = SettingsRepository.DEFAULT_SEED_COLOR),
+        onPresetSelected: (String) -> Unit = {},
         onPaletteStyleChange: (PaletteStyle) -> Unit = {},
         onFrostedGlassChange: (Boolean) -> Unit = {},
         onBottomBarStyleChange: (BottomBarStyle) -> Unit = {},
     ) {
+        val preset = activePreset(settings)
         composeRule.setContent {
             PlazaTheme(
+                pureWhite = preset?.pureWhite == true,
+                inkPaper = preset?.inkPaper == true,
                 einkMode = settings.einkMode,
                 frostedGlass = settings.effectiveFrostedGlass,
             ) {
@@ -128,7 +156,7 @@ class ThemeSettingsScreenTest {
                     settings = settings,
                     onBack = {},
                     onColorSourceChange = {},
-                    onPresetSelected = {},
+                    onPresetSelected = onPresetSelected,
                     onCustomSeedSelected = {},
                     onPaletteStyleChange = onPaletteStyleChange,
                     onSaveTheme = { _, _ -> },

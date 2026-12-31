@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.Site
 import io.github.nodyssey.data.MessageDraftStore
@@ -19,6 +20,8 @@ import io.github.nodyssey.model.SearchHistoryEntry
 import io.github.nodyssey.model.SearchTarget
 import io.github.plaza.core.update.AppRelease
 import io.github.plaza.core.update.UpdateCheckRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +29,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -56,6 +62,15 @@ class SettingsRepository(
     private val homeBoardOrderKey = stringPreferencesKey("home_board_order${site.storageSuffix}")
     private val disabledHomeBoardsKey = stringPreferencesKey("disabled_home_boards${site.storageSuffix}")
     private val alertLastPostIdKey = longPreferencesKey("keyword_alert_last_post_id${site.storageSuffix}")
+    private val holidayThemeKey = booleanPreferencesKey("holiday_theme${site.storageSuffix}")
+    private val skippedHolidaysKey = stringSetPreferencesKey("skipped_holidays${site.storageSuffix}")
+    private val holidayStateMutex = Mutex()
+    private val holidayFetchMutex = Mutex()
+    private val holidayWriteMutex = Mutex()
+    private var holidayEpoch: Long = 0L
+    private var syncedHolidayFingerprint: Int? = null
+    private var desiredHolidayTheme: Boolean? = null
+    private var pendingHolidayWrite: Boolean = false
 
     val automaticAttendance = AutoAttendanceStore(dataStore, site)
 
@@ -75,6 +90,9 @@ class SettingsRepository(
 
     /** Coil checks each request, including cache hits. Avoid decoding themes and search history. */
     val imagesOnWifiOnly: Flow<Boolean> = preferenceData.map(::readImagesOnWifiOnly)
+
+    /** 备注管理 list view: false = filter chips (default), true = collapsible friend-style groups. */
+    val userNotesGroupedView: Flow<Boolean> = preferenceData.map { it[KEY_USER_NOTES_GROUPED_VIEW] ?: false }
 
     val settings: Flow<UserSettings> = preferenceData
         .map { preferences ->
@@ -120,6 +138,14 @@ class SettingsRepository(
                     ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
                     ?: NestedReplyMode.GROUPED,
                 replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
+                commentRewardsDisplayMode = preferences[KEY_COMMENT_REWARDS_DISPLAY_MODE]
+                    ?.let { name -> CommentRewardsDisplayMode.entries.find { it.name == name } }
+                    ?: when (preferences[KEY_SHOW_COMMENT_REWARDS]) {
+                        true -> CommentRewardsDisplayMode.PILL
+                        false -> CommentRewardsDisplayMode.OFF
+                        null -> CommentRewardsDisplayMode.AFTER_REPLY
+                    },
+                keepCommentRewardsAfterLimit = preferences[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] ?: false,
                 hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
                 accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
@@ -154,7 +180,8 @@ class SettingsRepository(
                 homePageBar = preferences[KEY_HOME_PAGE_BAR] ?: true,
                 showHomePinnedPosts = preferences[KEY_SHOW_HOME_PINNED_POSTS] ?: true,
                 clipboardPostPrompt = preferences[KEY_CLIPBOARD_POST_PROMPT] ?: true,
-                holidayTheme = preferences[KEY_HOLIDAY_THEME] ?: false,
+                holidayTheme = preferences[holidayThemeKey] ?: false,
+                skippedHolidays = preferences[skippedHolidaysKey].orEmpty(),
                 searchHistory = decodeSearchHistory(preferences),
                 searchHistoryLimit = searchHistoryLimit(preferences),
                 recentBoards = decodeValues(preferences[KEY_RECENT_BOARDS]),
@@ -190,6 +217,8 @@ class SettingsRepository(
                 updateDevChannel = preferences[KEY_UPDATE_DEV_CHANNEL] ?: devChannelDefault,
                 onboardingSeen = preferences[KEY_ONBOARDING_SEEN] ?: false,
                 oneHandTipDismissed = preferences[KEY_ONE_HAND_TIP_DISMISSED] ?: false,
+                newYear2027ThemeUnlocked = preferences[KEY_NEW_YEAR_2027_THEME_UNLOCKED] ?: false,
+                newYear2027GreetingSeen = preferences[KEY_NEW_YEAR_2027_GREETING_SEEN] ?: false,
             )
         }
 
@@ -397,6 +426,12 @@ class SettingsRepository(
     /** The note in 通知's blank saying it is 单手模式 — closed once, closed for good. */
     suspend fun dismissOneHandTip() = edit { it[KEY_ONE_HAND_TIP_DISMISSED] = true }
 
+    /** Records that the 2027 New Year easter egg theme has been unlocked on this device. */
+    suspend fun unlockNewYear2027Theme() = edit { it[KEY_NEW_YEAR_2027_THEME_UNLOCKED] = true }
+
+    /** Records that the seasonal 2027 New Year greeting banner on 我的 has been shown or dismissed. */
+    suspend fun markNewYear2027GreetingSeen() = edit { it[KEY_NEW_YEAR_2027_GREETING_SEEN] = true }
+
     suspend fun setUpdateCheckOnLaunch(enabled: Boolean) =
         edit { it[KEY_UPDATE_CHECK_ON_LAUNCH] = enabled }
 
@@ -482,6 +517,10 @@ class SettingsRepository(
 
     /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
     suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
+
+    suspend fun setCommentRewardsDisplayMode(mode: CommentRewardsDisplayMode) = edit { it[KEY_COMMENT_REWARDS_DISPLAY_MODE] = mode.name }
+
+    suspend fun setKeepCommentRewardsAfterLimit(enabled: Boolean) = edit { it[KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT] = enabled }
 
     suspend fun setHideUserSignatures(enabled: Boolean) = edit { it[KEY_HIDE_USER_SIGNATURES] = enabled }
 
@@ -601,7 +640,201 @@ class SettingsRepository(
     }
 
     /** Local mirror of the site's Remote 启用节日主题 switch; the sync authority is the account. */
-    suspend fun setHolidayTheme(enabled: Boolean) = edit { it[KEY_HOLIDAY_THEME] = enabled }
+    suspend fun setHolidayTheme(enabled: Boolean) {
+        holidayStateMutex.withLock {
+            holidayEpoch += 1
+            desiredHolidayTheme = null
+            pendingHolidayWrite = false
+            writeHolidayThemeLocal(enabled)
+        }
+    }
+
+    private suspend fun writeHolidayThemeLocal(enabled: Boolean) = edit { preferences ->
+        preferences[holidayThemeKey] = enabled
+        if (!enabled) preferences.remove(skippedHolidaysKey)
+    }
+
+    /** Two festivals can overlap. Keep each local exception until the end of its year. */
+    suspend fun setHolidaySkipped(occurrence: String, skipped: Boolean) = edit { preferences ->
+        val year = occurrence.substringBefore(':')
+        val current = preferences[skippedHolidaysKey].orEmpty().filterTo(mutableSetOf()) { it.startsWith("$year:") }
+        preferences[skippedHolidaysKey] = if (skipped) current + occurrence else current - occurrence
+    }
+
+    /** Captures this account's holiday mirror and local skips before switching accounts. */
+    internal suspend fun holidayPreferencesSnapshot(): Pair<Boolean, Set<String>> {
+        val preferences = preferences()
+        return (preferences[holidayThemeKey] ?: false) to preferences[skippedHolidaysKey].orEmpty()
+    }
+
+    /** Restores a returning account's holiday mirror and local skips without bleeding across users. */
+    internal suspend fun restoreHolidayPreferences(enabled: Boolean, skipped: Set<String>) {
+        holidayStateMutex.withLock {
+            holidayEpoch += 1
+            syncedHolidayFingerprint = null
+            desiredHolidayTheme = null
+            pendingHolidayWrite = false
+            edit { preferences ->
+                preferences[holidayThemeKey] = enabled
+                if (skipped.isEmpty()) preferences.remove(skippedHolidaysKey) else preferences[skippedHolidaysKey] = skipped
+            }
+        }
+    }
+
+    /** Clears account-owned holiday state on sign-out or before loading another account. */
+    internal suspend fun resetHolidayPreferences() {
+        holidayStateMutex.withLock {
+            holidayEpoch += 1
+            syncedHolidayFingerprint = null
+            desiredHolidayTheme = null
+            pendingHolidayWrite = false
+            edit { preferences ->
+                preferences.remove(holidayThemeKey)
+                preferences.remove(skippedHolidaysKey)
+            }
+        }
+    }
+
+    /**
+     * Captures a monotonic token before starting a remote holiday read so [applyRemoteHolidayTheme]
+     * can discard stale answers if the user toggles the switch or changes accounts meanwhile.
+     */
+    suspend fun captureHolidaySyncToken(): Long = holidayStateMutex.withLock {
+        if (pendingHolidayWrite) INVALID_HOLIDAY_SYNC_TOKEN else holidayEpoch
+    }
+
+    /**
+     * Applies a fetched remote holiday preference only if no local toggle, in-flight write, or
+     * account transition has superseded [token]. Returns `true` when the mirror was updated.
+     */
+    suspend fun applyRemoteHolidayTheme(
+        enabled: Boolean,
+        token: Long,
+        accountFingerprint: Int? = null,
+    ): Boolean = holidayStateMutex.withLock {
+        if (token == INVALID_HOLIDAY_SYNC_TOKEN || holidayEpoch != token || pendingHolidayWrite) {
+            return@withLock false
+        }
+        writeHolidayThemeLocal(enabled)
+        if (accountFingerprint != null) syncedHolidayFingerprint = accountFingerprint
+        true
+    }
+
+    /**
+     * Writes the user's holiday choice to the local mirror immediately — superseding any older
+     * in-flight remote fetch — and serializes/coalesces remote pushes so rapid toggles converge on
+     * the latest choice without out-of-order writes or stale error reports.
+     */
+    suspend fun updateHolidayTheme(
+        enabled: Boolean,
+        accountFingerprint: Int? = null,
+        pushRemote: (suspend (Boolean) -> Unit)? = null,
+    ): HolidayWriteResult {
+        val myEpoch = holidayStateMutex.withLock {
+            writeHolidayThemeLocal(enabled)
+            val nextEpoch = holidayEpoch + 1
+            holidayEpoch = nextEpoch
+            if (pushRemote != null) {
+                desiredHolidayTheme = enabled
+                pendingHolidayWrite = true
+            } else {
+                desiredHolidayTheme = null
+                pendingHolidayWrite = false
+            }
+            nextEpoch
+        }
+        if (pushRemote == null) return HolidayWriteResult.Applied
+
+        var completed = false
+        try {
+            return holidayWriteMutex.withLock {
+                val snapshot = holidayStateMutex.withLock {
+                    if (holidayEpoch != myEpoch || !pendingHolidayWrite) {
+                        null
+                    } else {
+                        desiredHolidayTheme
+                    }
+                } ?: run {
+                    completed = true
+                    return@withLock HolidayWriteResult.Superseded
+                }
+
+                val failure = try {
+                    pushRemote(snapshot)
+                    null
+                } catch (throwable: Throwable) {
+                    if (throwable is CancellationException) throw throwable
+                    throwable
+                }
+                val result = holidayStateMutex.withLock {
+                    if (holidayEpoch != myEpoch) {
+                        HolidayWriteResult.Superseded
+                    } else {
+                        // Advance the epoch on completion as well so a remote read that raced with
+                        // this write cannot overwrite the mirror with pre-write server state.
+                        holidayEpoch += 1
+                        pendingHolidayWrite = false
+                        if (failure == null) {
+                            desiredHolidayTheme = null
+                            if (accountFingerprint != null) syncedHolidayFingerprint = accountFingerprint
+                            HolidayWriteResult.Applied
+                        } else {
+                            HolidayWriteResult.Failed(failure)
+                        }
+                    }
+                }
+                completed = true
+                result
+            }
+        } finally {
+            if (!completed) {
+                withContext(NonCancellable) {
+                    holidayStateMutex.withLock {
+                        if (holidayEpoch == myEpoch) {
+                            holidayEpoch += 1
+                            pendingHolidayWrite = false
+                            desiredHolidayTheme = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Pulls the signed-in account's remote holiday preference once per [accountFingerprint].
+     *
+     * Deduplicated on this repository so iOS — where every `UIViewController` mounts its own
+     * `NodysseyChrome` — fetches once per sign-in or account switch rather than once per screen.
+     * Coordinated via [holidayEpoch] so a slow startup fetch can never overwrite a newer user edit.
+     */
+    suspend fun syncHolidayThemeForAccount(
+        accountFingerprint: Int,
+        fetchRemoteHolidayTheme: suspend () -> Boolean,
+    ) {
+        holidayFetchMutex.withLock {
+            val token = holidayStateMutex.withLock {
+                if (syncedHolidayFingerprint == accountFingerprint || pendingHolidayWrite) return
+                holidayEpoch
+            }
+            val remoteEnabled = fetchRemoteHolidayTheme()
+            applyRemoteHolidayTheme(
+                enabled = remoteEnabled,
+                token = token,
+                accountFingerprint = accountFingerprint,
+            )
+        }
+    }
+
+    /** Resets the once-per-account sync gate when the session signs out. */
+    suspend fun clearHolidayAccountSync() {
+        holidayStateMutex.withLock {
+            holidayEpoch += 1
+            syncedHolidayFingerprint = null
+            desiredHolidayTheme = null
+            pendingHolidayWrite = false
+        }
+    }
 
     /** Most-recently-scoped board, kept at the top of the range sheet. Null — the whole site — is not a board. */
     suspend fun recordRecentBoard(slug: String?) {
@@ -691,6 +924,8 @@ class SettingsRepository(
     private suspend fun preferences(): Preferences = preferenceData.first()
 
     private fun readImagesOnWifiOnly(preferences: Preferences): Boolean = preferences[KEY_IMAGES_WIFI_ONLY] ?: false
+
+    suspend fun setUserNotesGroupedView(grouped: Boolean) = edit { it[KEY_USER_NOTES_GROUPED_VIEW] = grouped }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit(block)
@@ -798,6 +1033,9 @@ class SettingsRepository(
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
         private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
         private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
+        private val KEY_COMMENT_REWARDS_DISPLAY_MODE = stringPreferencesKey("comment_rewards_display_mode")
+        private val KEY_SHOW_COMMENT_REWARDS = booleanPreferencesKey("show_comment_rewards")
+        private val KEY_KEEP_COMMENT_REWARDS_AFTER_LIMIT = booleanPreferencesKey("keep_comment_rewards_after_limit")
         private val KEY_HIDE_USER_SIGNATURES = booleanPreferencesKey("hide_user_signatures")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
         private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
@@ -843,7 +1081,8 @@ class SettingsRepository(
         private val KEY_LAST_CLIPBOARD_POST_LINK = stringPreferencesKey("last_clipboard_post_link")
         private val KEY_ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
         private val KEY_ONE_HAND_TIP_DISMISSED = booleanPreferencesKey("one_hand_tip_dismissed")
-        private val KEY_HOLIDAY_THEME = booleanPreferencesKey("holiday_theme")
+        private val KEY_NEW_YEAR_2027_THEME_UNLOCKED = booleanPreferencesKey("new_year_2027_theme_unlocked")
+        private val KEY_NEW_YEAR_2027_GREETING_SEEN = booleanPreferencesKey("new_year_2027_greeting_seen")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         private val KEY_NOTIFICATION_POLL_MINUTES = intPreferencesKey("notification_poll_minutes")
         private val KEY_NOTIFICATIONS_WIFI_ONLY = booleanPreferencesKey("notifications_wifi_only")
@@ -869,6 +1108,7 @@ class SettingsRepository(
         private val KEY_UPDATE_DEV_CHANNEL = booleanPreferencesKey("update_dev_channel")
         private val KEY_UPDATE_RECORD_DEV_CHANNEL = booleanPreferencesKey("update_checked_dev_channel")
         private val KEY_UPDATE_SOURCE = stringPreferencesKey("update_source")
+        private val KEY_USER_NOTES_GROUPED_VIEW = booleanPreferencesKey("user_notes_grouped_view")
 
         private const val RECENT_SEARCH_SEPARATOR = '\u001F'
         const val DEFAULT_SEARCH_HISTORY_LIMIT = 100
@@ -893,6 +1133,8 @@ class SettingsRepository(
 
         /** Comfortably above `EditorAction.entries.size`; a stored strip can never need more. */
         private const val MAX_TOOLBAR_ACTIONS = 32
+
+        private const val INVALID_HOLIDAY_SYNC_TOKEN = -1L
 
         /**
          * How many threads 浏览历史 keeps, which is also how many reading places are kept.
@@ -944,6 +1186,18 @@ class SettingsRepository(
             .map { query -> SearchHistoryEntry(query = query, target = SearchTarget.POSTS) }
             .distinctBy(SearchHistoryEntry::key)
     }
+}
+
+/** Outcome of a user-initiated holiday preference update coordinated through [SettingsRepository]. */
+sealed interface HolidayWriteResult {
+    /** Local mirror and remote account (when requested) reflect this change. */
+    data object Applied : HolidayWriteResult
+
+    /** A newer local toggle or account transition took over before this write finished. */
+    data object Superseded : HolidayWriteResult
+
+    /** Local mirror updated, but pushing this latest state to the remote account failed. */
+    data class Failed(val cause: Throwable) : HolidayWriteResult
 }
 
 /** Which composer's formatting strip a stored arrangement belongs to. */
@@ -1047,6 +1301,9 @@ data class UserSettings(
      * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
      */
     val replyActionsSpread: Boolean = false,
+    val commentRewardsDisplayMode: CommentRewardsDisplayMode = CommentRewardsDisplayMode.AFTER_REPLY,
+    /** Keep the collapsed pill after today's comment rewards have been exhausted. */
+    val keepCommentRewardsAfterLimit: Boolean = false,
     /** Hide signatures on opening posts and replies without removing them from offline copies. */
     val hideUserSignatures: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
@@ -1133,6 +1390,7 @@ data class UserSettings(
     val clipboardPostPrompt: Boolean = true,
     /** Local mirror of the account's Remote 启用节日主题 switch. */
     val holidayTheme: Boolean = false,
+    val skippedHolidays: Set<String> = emptySet(),
     val searchHistory: List<SearchHistoryEntry> = emptyList(),
     val searchHistoryLimit: Int = SettingsRepository.DEFAULT_SEARCH_HISTORY_LIMIT,
     val recentBoards: List<String> = emptyList(),
@@ -1219,6 +1477,10 @@ data class UserSettings(
      * 通知 is where the blank is most often taken for a layout bug, so it is where the note sits.
      */
     val oneHandTipDismissed: Boolean = false,
+    /** Whether the 2027 New Year easter egg memorial palette has been unlocked. */
+    val newYear2027ThemeUnlocked: Boolean = false,
+    /** Whether the seasonal 2027 New Year greeting card on 我的 has been seen or dismissed. */
+    val newYear2027GreetingSeen: Boolean = false,
 ) {
     /**
      * Whether 毛玻璃质感 is active for the chosen bottom-bar style. Switching to the classic docked
@@ -1276,11 +1538,15 @@ enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
  * How replies quoting an earlier floor are organised in the thread view.
  *
  * Stored by name on disk, so constants may be added but never renamed. [GROUPED] embeds replies
- * under their root floor and hides the duplicate top-level rows in the loaded window; [INLINE]
- * embeds the same preview pod while keeping every floor in its original linear position; [OFF]
- * restores the site's flat numbered floor stream.
+ * under their root floor and hides the duplicate top-level rows in the loaded window; [TREE]
+ * expands replies inline under their direct parent as a collapsible multi-level thread tree;
+ * [INLINE] embeds the same preview pod while keeping every floor in its original linear position;
+ * [OFF] restores the site's flat numbered floor stream.
  */
-enum class NestedReplyMode { OFF, GROUPED, INLINE }
+enum class NestedReplyMode { OFF, GROUPED, TREE, INLINE }
+
+/** Stored by name. Only [PILL] requests the daily quota while browsing. */
+enum class CommentRewardsDisplayMode { OFF, AFTER_REPLY, PILL }
 
 /**
  * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]

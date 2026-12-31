@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.notifications
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -22,7 +23,14 @@ import io.github.nodyssey.data.NotificationCategory
 import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationSource
 import io.github.nodyssey.data.NotificationTab
+import io.github.nodyssey.data.UserNoteEntry
+import io.github.nodyssey.data.UserNoteGroup
+import io.github.nodyssey.data.UserNoteGroupTone
+import io.github.nodyssey.data.UserSearchResult
 import io.github.nodyssey.data.contentPreview
+import io.github.nodyssey.ui.common.LocalUserNotes
+import io.github.nodyssey.ui.common.UserNotes
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -213,6 +221,75 @@ class NotificationsScreenTest {
         composeRule.waitForIdle()
 
         assertTrue("the title should fold away on the way up", tabsTop() < expanded)
+    }
+
+    @Test
+    fun `new conversation sheet keeps local noted contacts visible and clickable after remote search failure`() {
+        var picked: UserSearchResult? = null
+        val notes =
+            UserNotes(
+                allEntries =
+                listOf(
+                    UserNoteEntry(
+                        uid = 41892L,
+                        note = "东京软银车主",
+                        userName = "v2car_host",
+                        groupId = 1L,
+                        updatedAtMillis = NOW,
+                    ),
+                ),
+                allGroups =
+                listOf(
+                    UserNoteGroup(
+                        id = 1L,
+                        name = "拼车",
+                        tone = UserNoteGroupTone.PRIMARY,
+                        sortOrder = 0,
+                        createdAtMillis = NOW,
+                    ),
+                ),
+                onEdit = { _, _ -> },
+            )
+
+        composeRule.setContent {
+            PlazaTheme {
+                CompositionLocalProvider(LocalUserNotes provides notes) {
+                    NotificationsScreen(
+                        state =
+                        state(tab = NotificationTab.MESSAGES).copy(
+                            newConversation =
+                            NewConversationState(
+                                isVisible = true,
+                                query = "软银",
+                                error = SiteError.Network,
+                            ),
+                        ),
+                        onSignIn = {},
+                        onVerify = {},
+                        onOpenBrowser = {},
+                        onTabChange = {},
+                        onRetry = {},
+                        onMarkAllRead = {},
+                        onNotificationClick = {},
+                        onConversationClick = {},
+                        onNewConversation = {},
+                        onNewConversationQueryChange = {},
+                        onNewConversationSearch = {},
+                        onNewConversationDismiss = {},
+                        onRecipientClick = { picked = it },
+                        showOneHandTip = false,
+                        onDismissOneHandTip = {},
+                        onOpenSettings = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("已备注联系人").assertIsDisplayed()
+        composeRule.onNodeWithText("东京软银车主").assertIsDisplayed()
+        composeRule.onNodeWithText("v2car_host").assertIsDisplayed().performClick()
+        assertEquals(41892L, picked?.uid)
+        assertEquals("v2car_host", picked?.name)
     }
 
     private fun sentence(threadTitle: String) = "nssk 在帖子 $threadTitle 中@了我"

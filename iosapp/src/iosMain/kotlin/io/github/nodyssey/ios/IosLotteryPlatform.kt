@@ -26,10 +26,7 @@ import platform.UserNotifications.UNTimeIntervalNotificationTrigger
 import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
 
-class IosLotteryPlatform(
-    private val site: Site,
-    private val scheduler: BgTaskLotteryScheduler,
-) : LotteryPlatform {
+class IosLotteryPlatform(private val site: Site) : LotteryPlatform {
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
     private val prefix get() = "lottery-${site.name}-"
 
@@ -51,7 +48,6 @@ class IosLotteryPlatform(
             )
             center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(prefix + entry.key, content, trigger), null)
         }
-        scheduler.sync(entries)
     }
 
     override suspend fun notifyResult(entry: LotteryEntry): Boolean {

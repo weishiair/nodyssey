@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -51,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -96,6 +98,8 @@ import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.accounts_switch
 import io.github.nodyssey.ui.resources.accounts_title
+import io.github.nodyssey.ui.resources.action_retry
+import io.github.nodyssey.ui.resources.action_sign_in
 import io.github.nodyssey.ui.resources.assets_signed_in
 import io.github.nodyssey.ui.resources.assets_signing_in
 import io.github.nodyssey.ui.resources.imagehost_title
@@ -148,10 +152,17 @@ import io.github.nodyssey.ui.resources.profile_tile_providers
 import io.github.nodyssey.ui.resources.profile_tile_ruling
 import io.github.nodyssey.ui.resources.profile_tile_theme
 import io.github.nodyssey.ui.resources.profile_tile_topics
+import io.github.nodyssey.ui.resources.profile_tile_user_notes
 import io.github.nodyssey.ui.resources.profile_tile_vps_calculator
 import io.github.nodyssey.ui.resources.profile_tools
 import io.github.nodyssey.ui.resources.settings_title
+import io.github.nodyssey.ui.resources.status_session_stale_body
+import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.tab_profile
+import io.github.nodyssey.ui.settings.NewYear2027FireworksOverlay
+import io.github.nodyssey.ui.settings.NewYear2027ProfileBanner
+import io.github.nodyssey.ui.settings.theme.LocalHolidayDate
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.LayerCard
@@ -197,6 +208,14 @@ fun ProfileRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val hasUnreadLotteryResults by viewModel.hasUnreadLotteryResults.collectAsStateWithLifecycle()
     val hasUnreadMail by viewModel.hasUnreadMail.collectAsStateWithLifecycle()
+    val today = LocalHolidayDate.current
+    val siteToday by remember(viewModel) { viewModel.siteDates() }
+        .collectAsStateWithLifecycle(
+            initialValue = remember(viewModel) { viewModel.currentSiteDate() },
+            minActiveState = Lifecycle.State.RESUMED,
+        )
+    LaunchedEffect(viewModel, today) { viewModel.onDateChanged(today) }
+    LaunchedEffect(viewModel, siteToday) { viewModel.onSiteDateChanged(siteToday) }
     RefreshOnReturnToForeground(viewModel::refreshAttendance)
     ProfileScreen(
         state = state,
@@ -215,6 +234,8 @@ fun ProfileRoute(
         onAttendanceBoard = viewModel::openAttendanceBoard,
         onDismissAttendanceBoard = viewModel::dismissAttendanceBoard,
         onRetryAttendanceBoard = viewModel::loadAttendanceBoard,
+        onDismissNewYear2027Banner = viewModel::dismissNewYear2027Banner,
+        onConsumeNewYear2027Celebration = viewModel::consumeNewYear2027Celebration,
         modifier = modifier,
     )
 }
@@ -282,6 +303,8 @@ fun ProfileScreen(
     onAttendanceFailureShown: () -> Unit = {},
     onDismissAttendanceBoard: () -> Unit = {},
     onRetryAttendanceBoard: () -> Unit = {},
+    onDismissNewYear2027Banner: () -> Unit = {},
+    onConsumeNewYear2027Celebration: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val isIosPad = LocalIosPad.current
@@ -301,139 +324,191 @@ fun ProfileScreen(
         // only honest retry is the one that asks again.
         onRetry = onAttendance,
     )
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            BoxWithConstraints {
-                val showTitle = isIosPad && maxWidth >= WideTabMinWidth
-                ReadableTopBar(
-                    maxContentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns),
-                ) { barInsets ->
-                    TopAppBar(
-                        windowInsets = barInsets,
-                        title = { if (showTitle) Text(stringResource(Res.string.tab_profile)) },
-                        actions = { SettingsAction(hasAppUpdate = hasAppUpdate, onClick = destinations.settings) },
-                        colors =
-                        TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            scrolledContainerColor = MaterialTheme.colorScheme.background,
-                        ),
-                    )
-                }
-            }
-        },
-        snackbarHost = {
-            PlazaSnackbarHost(
-                snackbarHostState,
-                modifier = Modifier.padding(bottom = LocalFloatingBottomBarHeight.current),
-            )
-        },
-    ) { padding ->
-        if (!state.isSignedIn) {
-            SignedOutProfile(
-                onSignIn = onSignIn,
-                destinations = destinations,
-                hasUnreadLotteryResults = hasUnreadLotteryResults,
-                hasUnreadMail = hasUnreadMail,
-                allowTwoColumns = allowTwoColumns,
-                modifier = Modifier.padding(padding),
-            )
-            return@Scaffold
-        }
-
-        if (!state.hasProfile && (state.isLoading || state.error != null)) {
-            Column(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (state.isLoading) {
-                    LoadingState(modifier = Modifier.weight(1f))
-                } else {
-                    SiteErrorState(
-                        error = checkNotNull(state.error),
-                        onRetry = onRetry,
-                        onOpenBrowser = onOpenWebsite,
-                        onVerify = onVerify,
-                        onSignIn = onSignIn,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                destinations.accounts?.let { open ->
-                    TextButton(onClick = open, modifier = Modifier.padding(bottom = Spacing.md)) {
-                        Text(stringResource(Res.string.accounts_title))
+    val openNewYear2027About = {
+        onDismissNewYear2027Banner()
+        destinations.about()
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                BoxWithConstraints {
+                    val showTitle = isIosPad && maxWidth >= WideTabMinWidth
+                    ReadableTopBar(
+                        maxContentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns),
+                    ) { barInsets ->
+                        TopAppBar(
+                            windowInsets = barInsets,
+                            title = { if (showTitle) Text(stringResource(Res.string.tab_profile)) },
+                            actions = { SettingsAction(hasAppUpdate = hasAppUpdate, onClick = destinations.settings) },
+                            colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                scrolledContainerColor = MaterialTheme.colorScheme.background,
+                            ),
+                        )
                     }
                 }
+            },
+            snackbarHost = {
+                PlazaSnackbarHost(
+                    snackbarHostState,
+                    modifier = Modifier.padding(bottom = LocalFloatingBottomBarHeight.current),
+                )
+            },
+        ) { padding ->
+            if (!state.isSignedIn) {
+                SignedOutProfile(
+                    onSignIn = onSignIn,
+                    destinations = destinations,
+                    hasUnreadLotteryResults = hasUnreadLotteryResults,
+                    hasUnreadMail = hasUnreadMail,
+                    allowTwoColumns = allowTwoColumns,
+                    showNewYear2027Banner = state.showNewYear2027Banner,
+                    onExploreNewYear2027 = openNewYear2027About,
+                    onDismissNewYear2027Banner = onDismissNewYear2027Banner,
+                    modifier = Modifier.padding(padding),
+                )
+                return@Scaffold
             }
-            return@Scaffold
-        }
 
-        val account: @Composable () -> Unit = {
-            AccountCard(
-                state,
-                onOpenSpace = destinations.space,
-                onCredit = destinations.credit,
-                onStardust = destinations.stardust,
-                onAssets = destinations.assets,
-                onSwitchAccount = destinations.accounts,
-            )
-        }
-        val attendance: @Composable () -> Unit = { AttendanceBanner(state, onAttendance, onAttendanceBoard) }
-        val sections = profileSections(destinations, hasUnreadLotteryResults, hasUnreadMail)
-        val bottom = Spacing.lg + padding.bottomWithFloatingBar()
-        // Under the bottom bar rather than stopping at it — see [withoutBottom].
-        BoxWithConstraints(Modifier.padding(padding.withoutBottom()).fillMaxSize()) {
-            val contentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns)
-            if (allowTwoColumns && maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
+            if (!state.hasProfile && (state.isLoading || state.error != null)) {
+                Column(
+                    modifier = Modifier.padding(padding).fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (state.isLoading) {
+                        LoadingState(modifier = Modifier.weight(1f))
+                    } else {
+                        SiteErrorState(
+                            reloadsOnSessionChange = true,
+                            error = checkNotNull(state.error),
+                            onRetry = onRetry,
+                            onOpenBrowser = onOpenWebsite,
+                            onVerify = onVerify,
+                            onSignIn = onSignIn,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    destinations.accounts?.let { open ->
+                        TextButton(onClick = open, modifier = Modifier.padding(bottom = Spacing.md)) {
+                            Text(stringResource(Res.string.accounts_title))
+                        }
+                    }
+                }
+                return@Scaffold
+            }
+
+            val account: @Composable () -> Unit = {
+                AccountCard(
+                    state,
+                    onOpenSpace = destinations.space,
+                    onCredit = destinations.credit,
+                    onStardust = destinations.stardust,
+                    onAssets = destinations.assets,
+                    onSwitchAccount = destinations.accounts,
+                )
+            }
+            val sessionStaleBanner: (@Composable () -> Unit)? =
+                if (state.error == SiteError.SessionUnrecognised || state.error == SiteError.LoginRequired) {
+                    {
+                        SessionStaleBanner(
+                            onSignIn = onSignIn,
+                            onRetry = onRetry,
+                        )
+                    }
+                } else {
+                    null
+                }
+            val attendance: @Composable () -> Unit = { AttendanceBanner(state, onAttendance, onAttendanceBoard) }
+            val newYear2027Banner: (@Composable () -> Unit)? =
+                if (state.showNewYear2027Banner) {
+                    {
+                        NewYear2027ProfileBanner(
+                            signedIn = true,
+                            onExploreAbout = openNewYear2027About,
+                            onDismiss = onDismissNewYear2027Banner,
+                        )
+                    }
+                } else {
+                    null
+                }
+            val sections = profileSections(destinations, hasUnreadLotteryResults, hasUnreadMail)
+            val bottom = Spacing.lg + padding.bottomWithFloatingBar()
+            // Under the bottom bar rather than stopping at it — see [withoutBottom].
+            BoxWithConstraints(Modifier.padding(padding.withoutBottom()).fillMaxSize()) {
+                val contentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns)
+                if (allowTwoColumns && maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
                 /*
                  * A tablet's width. One 640dp column down the middle of it left two empty margins
                  * as wide as the column itself, so the page splits instead: who you are on the left,
                  * where you can go on the right — the left one short enough to stay put while the
                  * grid beside it scrolls.
                  */
-                Row(
-                    modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .wrapContentWidth(Alignment.CenterHorizontally)
-                        .widthIn(max = contentWidth)
-                        .padding(horizontal = LayerPageGutter),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
-                ) {
-                    Column(
+                    Row(
                         modifier =
                         Modifier
-                            .weight(PROFILE_ACCOUNT_COLUMN_WEIGHT)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = bottom),
-                        verticalArrangement = Arrangement.spacedBy(LayerCardGap),
+                            .fillMaxSize()
+                            .wrapContentWidth(Alignment.CenterHorizontally)
+                            .widthIn(max = contentWidth)
+                            .padding(horizontal = LayerPageGutter),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
                     ) {
-                        account()
-                        attendance()
+                        Column(
+                            modifier =
+                            Modifier
+                                .weight(PROFILE_ACCOUNT_COLUMN_WEIGHT)
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = bottom),
+                            verticalArrangement = Arrangement.spacedBy(LayerCardGap),
+                        ) {
+                            newYear2027Banner?.invoke()
+                            account()
+                            sessionStaleBanner?.invoke()
+                            attendance()
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f - PROFILE_ACCOUNT_COLUMN_WEIGHT).fillMaxHeight(),
+                            contentPadding = PaddingValues(bottom = bottom),
+                            verticalArrangement = Arrangement.spacedBy(LayerCardGap),
+                        ) {
+                            sections.forEach { section ->
+                                item(key = section.title.key) { ProfileGridCard(section.tiles) }
+                            }
+                        }
                     }
+                } else {
                     LazyColumn(
-                        modifier = Modifier.weight(1f - PROFILE_ACCOUNT_COLUMN_WEIGHT).fillMaxHeight(),
-                        contentPadding = PaddingValues(bottom = bottom),
+                        modifier = Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = contentWidth),
+                        contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = bottom),
                         verticalArrangement = Arrangement.spacedBy(LayerCardGap),
                     ) {
+                        // Keep the seasonal banner inside the "account" slot so dynamic insertion after
+                        // check-in stays pinned to the top viewport instead of scrolling above the anchor.
+                        item(key = "account") {
+                            if (newYear2027Banner != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(LayerCardGap)) {
+                                    newYear2027Banner()
+                                    account()
+                                }
+                            } else {
+                                account()
+                            }
+                        }
+                        if (sessionStaleBanner != null) {
+                            item(key = "session-stale") { sessionStaleBanner() }
+                        }
+                        item(key = "attendance") { attendance() }
                         sections.forEach { section ->
                             item(key = section.title.key) { ProfileGridCard(section.tiles) }
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = contentWidth),
-                    contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = bottom),
-                    verticalArrangement = Arrangement.spacedBy(LayerCardGap),
-                ) {
-                    item(key = "account") { account() }
-                    item(key = "attendance") { attendance() }
-                    sections.forEach { section ->
-                        item(key = section.title.key) { ProfileGridCard(section.tiles) }
-                    }
-                }
             }
         }
+        NewYear2027FireworksOverlay(
+            burstKey = state.newYear2027CelebrationKey,
+            onFinished = onConsumeNewYear2027Celebration,
+        )
     }
 
     if (state.choosingAttendanceMode) {
@@ -672,6 +747,61 @@ private fun AccountSwitchButton(onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun SessionStaleBanner(
+    onSignIn: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        shape = ControlShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                PlazaIcon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                    text = stringResource(Res.string.status_session_stale_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                )
+            }
+            Text(
+                text = stringResource(Res.string.status_session_stale_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = onSignIn,
+                    colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(Res.string.action_sign_in))
+                }
+                TextButton(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(stringResource(Res.string.action_retry))
+                }
+            }
+        }
+    }
+}
+
 /**
  * Sign-in, drawn as the one filled block on the page — the daily action, one thumb's reach below the
  * balances it adds to — with 签到榜 at its trailing edge.
@@ -798,6 +928,7 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
                 ProfileTile(Res.string.profile_tile_history, PlazaIcons.History, destinations.history),
                 ProfileTile(Res.string.profile_tile_following, Icons.Default.Person, destinations.following),
                 ProfileTile(Res.string.profile_tile_followers, PlazaIcons.Group, destinations.followers),
+                ProfileTile(Res.string.profile_tile_user_notes, PlazaIcons.Label, destinations.userNotes),
             ),
         ),
         ProfileSection(
@@ -937,8 +1068,23 @@ private fun SignedOutProfile(
     hasUnreadLotteryResults: Boolean,
     hasUnreadMail: Boolean,
     allowTwoColumns: Boolean,
+    showNewYear2027Banner: Boolean,
+    onExploreNewYear2027: () -> Unit,
+    onDismissNewYear2027Banner: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val newYear2027Banner: (@Composable () -> Unit)? =
+        if (showNewYear2027Banner) {
+            {
+                NewYear2027ProfileBanner(
+                    signedIn = false,
+                    onExploreAbout = onExploreNewYear2027,
+                    onDismiss = onDismissNewYear2027Banner,
+                )
+            }
+        } else {
+            null
+        }
     val welcome: @Composable () -> Unit = {
         LayerCard(
             shape = MaterialTheme.shapes.extraLarge,
@@ -1043,6 +1189,7 @@ private fun SignedOutProfile(
                         .padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    newYear2027Banner?.invoke()
                     welcome()
                     benefits()
                     signIn()
@@ -1063,7 +1210,16 @@ private fun SignedOutProfile(
                 contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "welcome") { welcome() }
+                item(key = "welcome") {
+                    if (newYear2027Banner != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            newYear2027Banner()
+                            welcome()
+                        }
+                    } else {
+                        welcome()
+                    }
+                }
                 item(key = "benefits") { benefits() }
                 item(key = "sign-in") { signIn() }
                 item(key = "guest-tools") { guestTools() }

@@ -388,27 +388,36 @@ class RoomOfflineLibrary(
         urls: Set<String>,
     ): Boolean {
         if (urls.isEmpty()) return true
-        val rows = mutableListOf<OfflineImageEntity>()
         urls.forEachIndexed { index, url ->
             val name = files.nameOf(url)
             val known = dao.imageByFile(name)
             if (known != null && files.hasStored(url)) {
-                rows += OfflineImageEntity(postId = postId, url = url, fileName = name, bytes = known.bytes)
+                if (!stillWanted(postId)) return true
+                dao.upsertImages(listOf(OfflineImageEntity(postId = postId, url = url, fileName = name, bytes = known.bytes)))
             } else {
                 delayBetweenRequests()
+                if (!stillWanted(postId)) return true
                 val bytes = runCatchingExceptCancellation { images.fetch(url, maxImageBytes) }.getOrNull()
+                // Cancel and clearAll can sweep the directory while the request is in flight.
+                if (!stillWanted(postId)) return true
                 if (bytes != null) {
                     if (!files.hasRoomFor(bytes.size.toLong())) return false
                     // The write is the second half of the same question. Free space cannot be
                     // reserved between the check above and here, and app-private storage has no
                     // other way to refuse a write, so a failure here is the disk being full.
                     val written = runCatchingExceptCancellation { files.write(name, bytes) }.getOrNull() ?: return false
-                    rows += OfflineImageEntity(postId, url, name, written)
+                    if (!stillWanted(postId)) {
+                        files.sweep(dao.liveFileNames().toSet())
+                        return true
+                    }
+                    // Register each file as it lands: cancelling a catch-up on a later image keeps
+                    // the thread row without sweeping, so deferring inserts until the end would
+                    // leave already-written files uncounted on disk.
+                    dao.upsertImages(listOf(OfflineImageEntity(postId, url, name, written)))
                 }
             }
             dao.setProgress(postId, 0.5f + 0.5f * (index + 1).toFloat() / urls.size)
         }
-        dao.upsertImages(rows)
         return true
     }
 

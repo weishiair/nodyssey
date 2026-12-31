@@ -59,27 +59,74 @@ fun rememberTerminalText(
 ): AnnotatedString {
     val palette = if (dark) DarkTerminalPalette else LightTerminalPalette
     return remember(text, spans, palette) {
-        if (spans.isEmpty()) {
-            AnnotatedString(text)
-        } else {
-            buildAnnotatedString {
-                append(text)
-                spans.forEach { span ->
-                    val fill = palette.background.getOrElse(span.bg ?: -1) { Color.Unspecified }
-                    addStyle(
-                        SpanStyle(
-                            color = inkFor(span.fg, fill, palette),
-                            background = fill,
-                            fontWeight = if (span.bold) FontWeight.Bold else null,
-                            textDecoration = if (span.underline) TextDecoration.Underline else null,
-                        ),
-                        start = span.start,
-                        end = span.end,
-                    )
-                }
+        buildTerminalAnnotatedString(text, spans, palette)
+    }
+}
+
+internal fun buildTerminalAnnotatedString(
+    text: String,
+    spans: List<AnsiSpan>,
+    dark: Boolean = true,
+): AnnotatedString = buildTerminalAnnotatedString(text, spans, if (dark) DarkTerminalPalette else LightTerminalPalette)
+
+private fun buildTerminalAnnotatedString(
+    text: String,
+    spans: List<AnsiSpan>,
+    palette: TerminalPalette,
+): AnnotatedString {
+    if (spans.isEmpty()) return AnnotatedString(text)
+    val runs = spans.joinBackgroundPadding(text)
+    return buildAnnotatedString {
+        append(text)
+        runs.forEach { span ->
+            val fill = palette.background.getOrElse(span.bg ?: -1) { Color.Unspecified }
+            addStyle(
+                SpanStyle(
+                    color = inkFor(span.fg, fill, palette),
+                    background = fill,
+                    fontWeight = if (span.bold) FontWeight.Bold else null,
+                    textDecoration = if (span.underline) TextDecoration.Underline else null,
+                ),
+                start = span.start,
+                end = span.end,
+            )
+        }
+    }
+}
+
+// Reports can reset SGR after the last glyph and reapply just the background for padding.
+// Keep trailing spaces (and the line's closing newline, which AnsiDecoder leaves on that run)
+// in the same Text run to avoid a seam when scaled, without extending underlines or crossing lines.
+private fun List<AnsiSpan>.joinBackgroundPadding(text: String): List<AnsiSpan> {
+    if (size < 2) return this
+    return buildList(size) {
+        for (span in this@joinBackgroundPadding) {
+            val previous = lastOrNull()
+            if (
+                previous != null &&
+                previous.end == span.start &&
+                text[previous.end - 1] != '\n' &&
+                span.bg != null &&
+                span.bg == previous.bg &&
+                !previous.underline &&
+                !span.underline &&
+                isTrailingBackgroundPadding(text, span.start, span.end)
+            ) {
+                this[lastIndex] = previous.copy(end = span.end)
+            } else {
+                add(span)
             }
         }
     }
+}
+
+private fun isTrailingBackgroundPadding(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    val contentEnd = if (end > start && text[end - 1] == '\n') end - 1 else end
+    return contentEnd > start && (start until contentEnd).all { text[it] == ' ' }
 }
 
 /**

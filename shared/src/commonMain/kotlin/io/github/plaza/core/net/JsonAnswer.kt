@@ -33,9 +33,9 @@ fun isChallengeAnswer(
     markers: PageMarkers,
 ): Boolean {
     if (markers.usablePage.any(body::contains)) return false
-    return cfMitigated?.equals("challenge", ignoreCase = true) == true ||
-        markers.challenge.any(body::contains) ||
-        isEdgeBlock(statusCode, body, markers)
+    if (cfMitigated?.trim()?.equals("challenge", ignoreCase = true) == true) return true
+    if (!isHtmlAnswer(body)) return false
+    return markers.challenge.any(body::contains) || isEdgeBlock(statusCode, body, markers)
 }
 
 /**
@@ -45,7 +45,7 @@ fun isChallengeAnswer(
  * recovery the reader needs for it is the one the status names. What is left for this to catch is
  * the case with no status to speak for it — a 200 carrying a page.
  */
-fun isHtmlAnswer(body: String): Boolean = body.trimStart().startsWith("<")
+fun isHtmlAnswer(body: String): Boolean = body.trimStart { it.isWhitespace() || it == '\uFEFF' }.startsWith("<")
 
 /**
  * The `<title>` of a page that arrived where data was expected, for the message that reports it.

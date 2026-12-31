@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
@@ -52,7 +53,7 @@ class TextSelectionDismissTest(private val frostedGlass: Boolean) {
 
     private val toolbar = RecordingToolbar()
 
-    private fun setContent() {
+    private fun setContent(fullTextSelection: FullTextSelectionActions? = null) {
         composeRule.setContent {
             PlazaTheme(frostedGlass = frostedGlass) {
                 CompositionLocalProvider(
@@ -65,6 +66,7 @@ class TextSelectionDismissTest(private val frostedGlass: Boolean) {
                                 nodes = listOf(RichNode.Paragraph(listOf(InlineNode.Text(BODY)))),
                                 onLinkClick = {},
                                 onImageClick = {},
+                                fullTextSelection = fullTextSelection,
                             )
                             Box(Modifier.fillMaxWidth().height(200.dp).testTag(ELSEWHERE))
                         }
@@ -74,8 +76,10 @@ class TextSelectionDismissTest(private val frostedGlass: Boolean) {
         }
     }
 
-    private fun keys(): List<Any> =
-        toolbar.dataProvider!!.data().components.filterIsInstance<TextContextMenuItem>().map { it.key }
+    private fun items(): List<TextContextMenuItem> =
+        toolbar.dataProvider!!.data().components.filterIsInstance<TextContextMenuItem>()
+
+    private fun keys(): List<Any> = items().map { it.key }
 
     @Test
     fun `a tap outside the body puts the selection down and the toolbar leaves with copy still on it`() {
@@ -102,6 +106,64 @@ class TextSelectionDismissTest(private val frostedGlass: Boolean) {
         composeRule.waitForIdle()
 
         assertTrue(toolbar.open)
+    }
+
+    @Test
+    fun `segmented full-text selection replaces slice-only Select all with full-post actions`() {
+        var selectFullCalls = 0
+        var copyFullCalls = 0
+        setContent(
+            fullTextSelection = FullTextSelectionActions(
+                selectFullLabel = "选择全文",
+                copyFullLabel = "复制全文",
+                onSelectFull = { selectFullCalls++ },
+                onCopyFull = { copyFullCalls++ },
+            ),
+        )
+        composeRule.onNodeWithText(BODY).performTouchInput { longClick(center) }
+        composeRule.waitForIdle()
+
+        assertTrue("long press did not open the toolbar", toolbar.open)
+        val menuItems = items()
+        val menuKeys = menuItems.map { it.key }
+        assertTrue("复制 disappeared from toolbar", TextContextMenuKeys.CopyKey in menuKeys)
+        assertFalse("slice-only 全选 should be filtered out", TextContextMenuKeys.SelectAllKey in menuKeys)
+        assertTrue("选择全文 missing from toolbar", RichSelectionMenuKeys.SelectFullKey in menuKeys)
+        assertTrue("复制全文 missing from toolbar", RichSelectionMenuKeys.CopyFullKey in menuKeys)
+
+        var sessionClosed = false
+        val session = object : TextContextMenuSession {
+            override fun close() {
+                sessionClosed = true
+            }
+        }
+        composeRule.runOnIdle {
+            menuItems.first { it.key == RichSelectionMenuKeys.SelectFullKey }.onClick(session)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("toolbar session was not closed", sessionClosed)
+        assertFalse("selection stayed open after 选择全文", toolbar.open)
+        assertTrue("onSelectFull was not invoked", selectFullCalls == 1)
+
+        // Re-select and exercise 复制全文 as well.
+        composeRule.onNodeWithText(BODY).performTouchInput { longClick(center) }
+        composeRule.waitForIdle()
+        assertTrue(toolbar.open)
+        var copyClosed = false
+        val copySession = object : TextContextMenuSession {
+            override fun close() {
+                copyClosed = true
+            }
+        }
+        composeRule.runOnIdle {
+            items().first { it.key == RichSelectionMenuKeys.CopyFullKey }.onClick(copySession)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(copyClosed)
+        assertFalse(toolbar.open)
+        assertTrue("onCopyFull was not invoked", copyFullCalls == 1)
     }
 
     private class RecordingToolbar : TextContextMenuProvider {

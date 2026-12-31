@@ -420,15 +420,15 @@ class NotificationRepository(
                 applied = current.counts
                 current
             } else {
-                // Carried, not re-read: `unread-count` answers per group and knows nothing about
-                // which of them are the same comment. Only a merged load discovers that, and
-                // dropping the number here would make the badge jump every time anything asked for
-                // the counts.
+                // Only the merged lists identify duplicates. Each known pair still needs one
+                // unread item in each group after a read on another device.
+                val overlap = current.baseCounts.overlap
                 val nextBase =
                     current.baseCounts.copy(
                         replies = if (applyInteractions) fetched.replies else current.baseCounts.replies,
                         mentions = if (applyInteractions) fetched.mentions else current.baseCounts.mentions,
                         messages = if (applyMessages) fetched.messages else current.baseCounts.messages,
+                        overlap = if (applyInteractions) minOf(overlap, fetched.replies, fetched.mentions).coerceAtLeast(0) else overlap,
                     )
                 val nextState =
                     current.copy(

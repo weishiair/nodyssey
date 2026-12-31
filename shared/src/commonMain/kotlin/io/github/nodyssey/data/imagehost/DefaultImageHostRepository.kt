@@ -92,6 +92,10 @@ class DefaultImageHostRepository(
         onSelectedHost { client, config -> client.delete(config, image) }
     }
 
+    override suspend fun delete(image: HostedImage, config: ImageHostConfig) {
+        onHost(config) { client -> client.delete(config, image) }
+    }
+
     /**
      * Resolves the selected host, refuses early if it is not usable, and runs the call on IO.
      *
@@ -106,9 +110,16 @@ class DefaultImageHostRepository(
      */
     private suspend fun <T> onSelectedHost(block: suspend (ImageHostClient, ImageHostConfig) -> T): T {
         val config = current.first()
+        return onHost(config) { client -> block(client, config) }
+    }
+
+    private suspend fun <T> onHost(
+        config: ImageHostConfig,
+        block: suspend (ImageHostClient) -> T,
+    ): T {
         if (!config.isConfigured) throw ImageHostException(ImageHostError.NotConfigured)
         val client = clients[config.provider]
             ?: throw ImageHostException(ImageHostError.NotConfigured)
-        return withContext(dispatchers.io) { block(client, config) }
+        return withContext(dispatchers.io) { block(client) }
     }
 }

@@ -1,6 +1,7 @@
 package io.github.nodyssey.data.imagehost
 
 import io.github.nodyssey.core.NodeImageSite
+import io.github.plaza.core.net.WebUrl
 
 /**
  * The image hosts the app knows how to talk to.
@@ -94,7 +95,7 @@ data class ImageHostConfig(
      * fixed, instead of as a failed attachment in the middle of writing a post.
      */
     fun problem(): ConfigProblem? = when {
-        provider.needsSiteUrl && !siteUrl.looksLikeHttpUrl() -> ConfigProblem.BAD_SITE_URL
+        provider.needsSiteUrl && !siteUrl.hasImageHostOrigin() -> ConfigProblem.BAD_SITE_URL
 
         provider == ImageHostProvider.CUSTOM && custom.fileField.isBlank() ->
             ConfigProblem.MISSING_FILE_FIELD
@@ -148,8 +149,26 @@ enum class ConfigProblem { BAD_SITE_URL, MISSING_TOKEN, IMPLAUSIBLE_TOKEN, MISSI
  */
 fun String.normalizedSiteUrl(): String = trim().trimEnd('/')
 
-private fun String.looksLikeHttpUrl(): Boolean {
-    val value = trim()
-    return (value.startsWith("https://") || value.startsWith("http://")) &&
-        value.substringAfter("://").isNotBlank()
+/** Whether [this] names a valid HTTP(S) origin with no embedded userinfo. */
+fun String.hasImageHostOrigin(): Boolean {
+    val parsed = WebUrl.parse(this) ?: return false
+    return (parsed.scheme == "http" || parsed.scheme == "https") &&
+        parsed.host != null && parsed.userInfo == null
 }
+
+/** Only an unchanged HTTP origin can inherit the previous server's credentials. */
+fun sameImageHostOrigin(previous: String, next: String): Boolean {
+    val a = WebUrl.parse(previous) ?: return false
+    val b = WebUrl.parse(next) ?: return false
+    return (a.scheme == "http" || a.scheme == "https") &&
+        a.host != null && a.userInfo == null && b.userInfo == null &&
+        a.scheme == b.scheme && a.host.equals(b.host, ignoreCase = true) &&
+        a.effectivePort == b.effectivePort
+}
+
+private val WebUrl.effectivePort: Int
+    get() = when {
+        port != -1 -> port
+        scheme == "https" -> 443
+        else -> 80
+    }

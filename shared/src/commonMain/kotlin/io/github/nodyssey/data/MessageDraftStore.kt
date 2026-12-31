@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.nodyssey.core.Site
+import io.github.nodyssey.data.session.SessionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -99,6 +100,37 @@ class MessageDraftStore internal constructor(
 
     suspend fun identify(fingerprint: Int, accountUid: Long) {
         if (accountUid > 0) bindAccount(fingerprint, accountUid)
+    }
+
+    /** Carries over pre-upgrade drafts (including unidentified ones) from the same primary-origin session. */
+    suspend fun reconcileSession(state: SessionState) {
+        if (!state.isSignedIn) return
+        val legacy = state.legacyFingerprint ?: return
+        migrateFingerprint(legacy, state.fingerprint)
+    }
+
+    internal suspend fun migrateFingerprint(
+        legacyFingerprint: Int,
+        fingerprint: Int,
+    ) {
+        if (legacyFingerprint == fingerprint) return
+        dataStore.edit { preferences ->
+            val source = key(legacyFingerprint)
+            val legacyDrafts = decode(preferences[source])
+            if (legacyDrafts.isEmpty()) return@edit
+            val destination = key(fingerprint)
+            val current = decode(preferences[destination]).toMutableMap()
+            legacyDrafts.forEach { (recipient, draft) ->
+                val existing = current[recipient]
+                if (existing == null || draft.savedAtMillis > existing.savedAtMillis) {
+                    current[recipient] = draft
+                }
+            }
+            preferences.remove(source)
+            if (current.isEmpty()) preferences.remove(destination) else preferences[destination] = json.encodeToString(current)
+            val sourceRev = sessionRevisionKey(legacyFingerprint)
+            preferences[sourceRev] = (preferences[sourceRev] ?: 0L) + 1L
+        }
     }
 
     /** Renewed cookies may resume the same person's words; a different verified UID never does. */
