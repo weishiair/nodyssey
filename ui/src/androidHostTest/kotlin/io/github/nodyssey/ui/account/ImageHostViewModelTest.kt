@@ -291,18 +291,59 @@ class ImageHostViewModelTest {
         }
 
     @Test
-    fun `new credentials typed before entering a server url are bound to it and cleared on a later host switch`() =
+    fun `stored custom credentials under a legacy userinfo url are cleared when switching servers and refused if saved as-is`() =
+        runTest(dispatcher) {
+            val legacyFields = CustomHostFields(headerValue = "legacyHeader", formFields = "token=legacyForm")
+            repository.store(
+                ImageHostConfig(
+                    provider = ImageHostProvider.CUSTOM,
+                    siteUrl = "https://user:pass@old.example.com/upload",
+                    custom = legacyFields,
+                ),
+            )
+            repository.select(ImageHostProvider.CUSTOM)
+            val viewModel = ImageHostViewModel(repository)
+            advanceUntilIdle()
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(ConfigProblem.BAD_SITE_URL, viewModel.uiState.value.problem)
+            assertTrue(repository.saved.isEmpty())
+
+            viewModel.updateSiteUrl("https://new.example.com/upload")
+            assertEquals("", viewModel.uiState.value.custom.headerValue)
+            assertEquals("", viewModel.uiState.value.custom.formFields)
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals("", repository.saved.single().custom.headerValue)
+            assertEquals("", repository.saved.single().custom.formFields)
+        }
+
+    @Test
+    fun `typing a server url character by character after entering custom credentials preserves them until saved then clears on later host switch`() =
         runTest(dispatcher) {
             repository.select(ImageHostProvider.CUSTOM)
             val viewModel = ImageHostViewModel(repository)
             advanceUntilIdle()
 
-            viewModel.updateCustom { it.copy(headerValue = "secretB") }
-            viewModel.updateSiteUrl("https://b.example.com/upload")
-            assertEquals("secretB", viewModel.uiState.value.custom.headerValue)
+            viewModel.updateCustom { it.copy(headerValue = "secretB", formFields = "token=fromB") }
 
-            viewModel.updateSiteUrl("https://c.example.com/upload")
+            val targetUrl = "https://img.example.com/upload"
+            for (length in 1..targetUrl.length) {
+                viewModel.updateSiteUrl(targetUrl.substring(0, length))
+                assertEquals("secretB", viewModel.uiState.value.custom.headerValue)
+                assertEquals("token=fromB", viewModel.uiState.value.custom.formFields)
+            }
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals("secretB", repository.saved.single().custom.headerValue)
+            assertEquals("token=fromB", repository.saved.single().custom.formFields)
+
+            viewModel.updateSiteUrl("https://other.example.com/upload")
             assertEquals("", viewModel.uiState.value.custom.headerValue)
+            assertEquals("", viewModel.uiState.value.custom.formFields)
         }
 
     @Test

@@ -95,7 +95,7 @@ data class ImageHostConfig(
      * fixed, instead of as a failed attachment in the middle of writing a post.
      */
     fun problem(): ConfigProblem? = when {
-        provider.needsSiteUrl && !siteUrl.looksLikeHttpUrl() -> ConfigProblem.BAD_SITE_URL
+        provider.needsSiteUrl && !siteUrl.hasImageHostOrigin() -> ConfigProblem.BAD_SITE_URL
 
         provider == ImageHostProvider.CUSTOM && custom.fileField.isBlank() ->
             ConfigProblem.MISSING_FILE_FIELD
@@ -172,9 +172,3 @@ private val WebUrl.effectivePort: Int
         scheme == "https" -> 443
         else -> 80
     }
-
-private fun String.looksLikeHttpUrl(): Boolean {
-    val value = trim()
-    return (value.startsWith("https://") || value.startsWith("http://")) &&
-        value.substringAfter("://").isNotBlank()
-}

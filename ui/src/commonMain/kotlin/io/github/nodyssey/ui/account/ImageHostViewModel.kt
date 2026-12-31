@@ -81,10 +81,12 @@ class ImageHostViewModel(
      * Per-field origins for the custom header and form secrets currently in the editor, so:
      * - temporarily invalid intermediate URL edits (e.g. typing `%20`) do not wipe same-origin credentials;
      * - editing or clearing one field while the URL is blank cannot strip the other field's origin;
+     * - newly typed secrets stay unbound during character-by-character URL entry until confirmed via [save];
+     * - legacy stored secrets whose URL has no verifiable HTTP(S) origin can never carry over to a new server;
      * - a failed save leaves the editor's in-progress credentials bound to their own origin for retry.
      */
-    private var customHeaderOrigin: String = ""
-    private var customFormFieldsOrigin: String = ""
+    private var customHeaderOrigin: SecretOrigin = SecretOrigin.None
+    private var customFormFieldsOrigin: SecretOrigin = SecretOrigin.None
     private var stateGeneration: Int = 0
     private var opSeq: Long = 0L
     private val deletedAtSeq = mutableMapOf<String, Long>()
@@ -111,13 +113,11 @@ class ImageHostViewModel(
             val clearHeader =
                 state.provider == ImageHostProvider.CUSTOM &&
                     validOrigin &&
-                    customHeaderOrigin.isNotBlank() &&
-                    !sameImageHostOrigin(customHeaderOrigin, value)
+                    customHeaderOrigin.mustClearFor(value)
             val clearForm =
                 state.provider == ImageHostProvider.CUSTOM &&
                     validOrigin &&
-                    customFormFieldsOrigin.isNotBlank() &&
-                    !sameImageHostOrigin(customFormFieldsOrigin, value)
+                    customFormFieldsOrigin.mustClearFor(value)
             val updatedCustom =
                 if (clearHeader || clearForm) {
                     state.custom.copy(
@@ -127,28 +127,8 @@ class ImageHostViewModel(
                 } else {
                     state.custom
                 }
-            nextHeaderOrigin =
-                when {
-                    clearHeader -> ""
-
-                    state.provider == ImageHostProvider.CUSTOM &&
-                        validOrigin &&
-                        customHeaderOrigin.isBlank() &&
-                        updatedCustom.headerValue.isNotBlank() -> value
-
-                    else -> customHeaderOrigin
-                }
-            nextFormOrigin =
-                when {
-                    clearForm -> ""
-
-                    state.provider == ImageHostProvider.CUSTOM &&
-                        validOrigin &&
-                        customFormFieldsOrigin.isBlank() &&
-                        updatedCustom.formFields.isNotBlank() -> value
-
-                    else -> customFormFieldsOrigin
-                }
+            nextHeaderOrigin = if (clearHeader) SecretOrigin.None else customHeaderOrigin
+            nextFormOrigin = if (clearForm) SecretOrigin.None else customFormFieldsOrigin
             state.copy(
                 siteUrlInput = value,
                 custom = updatedCustom,
@@ -170,21 +150,13 @@ class ImageHostViewModel(
             val validOrigin = state.siteUrlInput.hasImageHostOrigin()
             nextHeaderOrigin =
                 if (updated.headerValue != state.custom.headerValue) {
-                    when {
-                        updated.headerValue.isBlank() -> ""
-                        validOrigin -> state.siteUrlInput
-                        else -> customHeaderOrigin
-                    }
+                    nextOriginOnEdit(updated.headerValue, customHeaderOrigin, state.siteUrlInput, validOrigin)
                 } else {
                     customHeaderOrigin
                 }
             nextFormOrigin =
                 if (updated.formFields != state.custom.formFields) {
-                    when {
-                        updated.formFields.isBlank() -> ""
-                        validOrigin -> state.siteUrlInput
-                        else -> customFormFieldsOrigin
-                    }
+                    nextOriginOnEdit(updated.formFields, customFormFieldsOrigin, state.siteUrlInput, validOrigin)
                 } else {
                     customFormFieldsOrigin
                 }
@@ -256,8 +228,8 @@ class ImageHostViewModel(
                 }
                 val previousConfig = storedConfig
                 storedConfig = persisted
-                customHeaderOrigin = ""
-                customFormFieldsOrigin = ""
+                customHeaderOrigin = SecretOrigin.None
+                customFormFieldsOrigin = SecretOrigin.None
                 if (!persisted.sameHostConnection(previousConfig)) advanceGeneration()
                 _uiState.update {
                     it.copy(
@@ -302,18 +274,8 @@ class ImageHostViewModel(
         val custom =
             if (state.provider == ImageHostProvider.CUSTOM) {
                 state.custom.copy(
-                    headerValue =
-                    if (customHeaderOrigin.isNotBlank() && !sameImageHostOrigin(customHeaderOrigin, state.siteUrlInput)) {
-                        ""
-                    } else {
-                        state.custom.headerValue
-                    },
-                    formFields =
-                    if (customFormFieldsOrigin.isNotBlank() && !sameImageHostOrigin(customFormFieldsOrigin, state.siteUrlInput)) {
-                        ""
-                    } else {
-                        state.custom.formFields
-                    },
+                    headerValue = if (customHeaderOrigin.mustClearFor(state.siteUrlInput)) "" else state.custom.headerValue,
+                    formFields = if (customFormFieldsOrigin.mustClearFor(state.siteUrlInput)) "" else state.custom.formFields,
                 )
             } else {
                 state.custom
@@ -323,6 +285,17 @@ class ImageHostViewModel(
         if (problem != null) {
             _uiState.update { it.copy(problem = problem) }
             return
+        }
+        if (state.provider == ImageHostProvider.CUSTOM) {
+            // The reader just confirmed a valid complete URL via save(); bind any unbound draft
+            // secrets to it so a retry after a keystore refusal keeps them for this server while
+            // switching to another server later clears them.
+            if (customHeaderOrigin == SecretOrigin.UserDraft && config.custom.headerValue.isNotBlank()) {
+                customHeaderOrigin = SecretOrigin.Bound(config.siteUrl)
+            }
+            if (customFormFieldsOrigin == SecretOrigin.UserDraft && config.custom.formFields.isNotBlank()) {
+                customFormFieldsOrigin = SecretOrigin.Bound(config.siteUrl)
+            }
         }
         viewModelScope.launch {
             val previousConfig = storedConfig
@@ -391,8 +364,8 @@ class ImageHostViewModel(
                 } else {
                     storedConfig.copy(provider = provider, token = "")
                 }
-            customHeaderOrigin = ""
-            customFormFieldsOrigin = ""
+            customHeaderOrigin = SecretOrigin.None
+            customFormFieldsOrigin = SecretOrigin.None
             advanceGeneration()
             _uiState.update {
                 it.copy(
@@ -551,12 +524,39 @@ class ImageHostViewModel(
         provider: ImageHostProvider,
         secret: String,
         siteUrl: String,
-    ): String =
-        if (provider == ImageHostProvider.CUSTOM && secret.isNotBlank() && siteUrl.hasImageHostOrigin()) {
-            siteUrl
-        } else {
-            ""
+    ): SecretOrigin = when {
+        provider != ImageHostProvider.CUSTOM || secret.isBlank() -> SecretOrigin.None
+        siteUrl.hasImageHostOrigin() -> SecretOrigin.Bound(siteUrl)
+        else -> SecretOrigin.UnverifiableStored
+    }
+
+    private fun nextOriginOnEdit(
+        newValue: String,
+        previous: SecretOrigin,
+        siteUrlInput: String,
+        validOrigin: Boolean,
+    ): SecretOrigin = when {
+        newValue.isBlank() -> SecretOrigin.None
+        validOrigin -> SecretOrigin.Bound(siteUrlInput)
+        previous == SecretOrigin.None -> SecretOrigin.UserDraft
+        else -> previous
+    }
+
+    private sealed interface SecretOrigin {
+        data object None : SecretOrigin
+
+        data object UserDraft : SecretOrigin
+
+        data class Bound(val siteUrl: String) : SecretOrigin
+
+        data object UnverifiableStored : SecretOrigin
+
+        fun mustClearFor(nextSiteUrl: String): Boolean = when (this) {
+            None, UserDraft -> false
+            UnverifiableStored -> true
+            is Bound -> !sameImageHostOrigin(siteUrl, nextSiteUrl)
         }
+    }
 
     private class SessionChangedException : Exception()
 
