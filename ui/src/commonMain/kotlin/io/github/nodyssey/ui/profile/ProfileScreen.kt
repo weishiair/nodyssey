@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -97,6 +98,8 @@ import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.accounts_switch
 import io.github.nodyssey.ui.resources.accounts_title
+import io.github.nodyssey.ui.resources.action_retry
+import io.github.nodyssey.ui.resources.action_sign_in
 import io.github.nodyssey.ui.resources.assets_signed_in
 import io.github.nodyssey.ui.resources.assets_signing_in
 import io.github.nodyssey.ui.resources.imagehost_title
@@ -153,10 +156,13 @@ import io.github.nodyssey.ui.resources.profile_tile_user_notes
 import io.github.nodyssey.ui.resources.profile_tile_vps_calculator
 import io.github.nodyssey.ui.resources.profile_tools
 import io.github.nodyssey.ui.resources.settings_title
+import io.github.nodyssey.ui.resources.status_session_stale_body
+import io.github.nodyssey.ui.resources.status_session_stale_title
 import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.NewYear2027FireworksOverlay
 import io.github.nodyssey.ui.settings.NewYear2027ProfileBanner
 import io.github.nodyssey.ui.settings.theme.LocalHolidayDate
+import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.LayerCard
@@ -402,6 +408,17 @@ fun ProfileScreen(
                     onSwitchAccount = destinations.accounts,
                 )
             }
+            val sessionStaleBanner: (@Composable () -> Unit)? =
+                if (state.error == SiteError.SessionUnrecognised || state.error == SiteError.LoginRequired) {
+                    {
+                        SessionStaleBanner(
+                            onSignIn = onSignIn,
+                            onRetry = onRetry,
+                        )
+                    }
+                } else {
+                    null
+                }
             val attendance: @Composable () -> Unit = { AttendanceBanner(state, onAttendance, onAttendanceBoard) }
             val newYear2027Banner: (@Composable () -> Unit)? =
                 if (state.showNewYear2027Banner) {
@@ -446,6 +463,7 @@ fun ProfileScreen(
                         ) {
                             newYear2027Banner?.invoke()
                             account()
+                            sessionStaleBanner?.invoke()
                             attendance()
                         }
                         LazyColumn(
@@ -475,6 +493,9 @@ fun ProfileScreen(
                             } else {
                                 account()
                             }
+                        }
+                        if (sessionStaleBanner != null) {
+                            item(key = "session-stale") { sessionStaleBanner() }
                         }
                         item(key = "attendance") { attendance() }
                         sections.forEach { section ->
@@ -723,6 +744,61 @@ private fun AccountSwitchButton(onClick: () -> Unit) {
         PlazaIcon(PlazaIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
         Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
         Text(stringResource(Res.string.accounts_switch), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun SessionStaleBanner(
+    onSignIn: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        shape = ControlShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                PlazaIcon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                    text = stringResource(Res.string.status_session_stale_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                )
+            }
+            Text(
+                text = stringResource(Res.string.status_session_stale_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = onSignIn,
+                    colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(Res.string.action_sign_in))
+                }
+                TextButton(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(stringResource(Res.string.action_retry))
+                }
+            }
+        }
     }
 }
 

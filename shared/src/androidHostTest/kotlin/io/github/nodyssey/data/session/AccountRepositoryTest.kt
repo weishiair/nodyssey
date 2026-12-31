@@ -42,13 +42,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -917,11 +920,15 @@ class AccountRepositoryTest {
         fixture.jar.removeAll()
         fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=stale")
         fixture.session.sync()
+        val epochBefore = fixture.requests.epoch
 
         assertTrue(fixture.accounts.restoreActiveSessionCookies())
         assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
         assertTrue(fixture.session.state.value.isSignedIn)
         assertEquals(listOf(1L), fixture.accounts.state.value.accounts.map { it.uid })
+        assertEquals(0, fixture.stopPlatformCalls)
+        assertEquals(1, fixture.stopSessionCalls)
+        assertEquals(epochBefore, fixture.requests.epoch)
     }
 
     @Test
@@ -933,7 +940,87 @@ class AccountRepositoryTest {
 
         assertFalse(fixture.accounts.restoreActiveSessionCookies())
         assertEquals(0, replaceCalls)
+        assertEquals(0, fixture.stopSessionCalls)
         assertTrue(fixture.session.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back to live cookies when server rejects the saved snapshot`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        // Vault still holds an older session token that the server no longer accepts, while the
+        // live jar already carries a newer valid token.
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "session=1-old") },
+            ),
+        )
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val generationBefore = fixture.session.state.value.generation
+        fixture.beforeProfile = {
+            if (fixture.jar.cookieHeader(NodeSeekSite.BASE_URL) == "session=1-old") {
+                throw SiteException(SiteError.SessionUnrecognised)
+            }
+        }
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(generationBefore, fixture.session.state.value.generation)
+
+        // Server answering with another UID must also roll back to the live cookies.
+        fixture.beforeProfile = {}
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "session=2") },
+            ),
+        )
+        val reopenedWrongUid = fixture.repository()
+        reopenedWrongUid.awaitReady()
+
+        assertFalse(reopenedWrongUid.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies resumes requests when stopping session requests fails or is cancelled`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=stale")
+        fixture.session.sync()
+
+        // Failure while stopping session requests must not leave the request gate paused.
+        fixture.onStopSessionRequests = { error("stop failed") }
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
+
+        // Timeout while stopping session requests must resume the gate and return false without cancelling the caller.
+        fixture.onStopSessionRequests = { withTimeout(1) { delay(100) } }
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
+
+        // Cancellation while stopping session requests must also resume the gate.
+        val entered = CompletableDeferred<Unit>()
+        fixture.onStopSessionRequests = {
+            entered.complete(Unit)
+            awaitCancellation()
+        }
+        val job = launch { fixture.accounts.restoreActiveSessionCookies() }
+        entered.await()
+        job.cancel()
+        advanceUntilIdle()
+
+        assertFalse(fixture.requests.isPaused)
+        assertEquals("ok", fixture.requests.run { "ok" })
     }
 
     @Test
@@ -1012,6 +1099,10 @@ class AccountRepositoryTest {
         val attendanceWrites = AttendanceWriteGate()
         lateinit var manualAttendance: AssetsRepository
         var rejectedUid: Long? = null
+        val requests = AccountRequestGate()
+        var stopPlatformCalls = 0
+        var stopSessionCalls = 0
+        var onStopSessionRequests: suspend () -> Unit = {}
         val offline = TestOfflineLibrary()
         private val local = AccountLocalData(
             postDrafts,
@@ -1027,12 +1118,27 @@ class AccountRepositoryTest {
         )
         val accounts = repository()
 
-        fun repository() = AccountRepository(vault, cookies, session, AccountRequestGate(), local, currentProfile = { refresh ->
-            beforeProfile(refresh)
-            val uid = cookies.capture().substringAfter("session=").toLong()
-            if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
-            UserProfile(uid, "account-$uid", "")
-        }, stopPlatformRequests = {}, scope = test, legacyAttendance = { settings.automaticAttendance.config.first() })
+        fun repository() = AccountRepository(
+            vault,
+            cookies,
+            session,
+            requests,
+            local,
+            currentProfile = { refresh ->
+                beforeProfile(refresh)
+                val uid =
+                    cookies.capture().substringAfter("session=").substringBefore(';').substringBefore('-').toLong()
+                if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
+                UserProfile(uid, "account-$uid", "")
+            },
+            stopPlatformRequests = { stopPlatformCalls++ },
+            scope = test,
+            legacyAttendance = { settings.automaticAttendance.config.first() },
+            stopSessionRequests = {
+                stopSessionCalls++
+                onStopSessionRequests()
+            },
+        )
 
         suspend fun holdRefresh(): CompletableDeferred<Unit> {
             val entered = CompletableDeferred<Unit>()
