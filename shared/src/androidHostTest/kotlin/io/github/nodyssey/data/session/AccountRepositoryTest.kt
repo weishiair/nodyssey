@@ -910,6 +910,67 @@ class AccountRepositoryTest {
         assertEquals(recovery.local, fixture.vault.read().accounts.single().local)
     }
 
+    @Test
+    fun `restoreActiveSessionCookies replays differing saved cookies and syncs the session`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=stale")
+        fixture.session.sync()
+
+        assertTrue(fixture.accounts.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(listOf(1L), fixture.accounts.state.value.accounts.map { it.uid })
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies skips replacing when live cookies already match the vault`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        var replaceCalls = 0
+        fixture.afterReplace = { replaceCalls++ }
+
+        assertFalse(fixture.accounts.restoreActiveSessionCookies())
+        assertEquals(0, replaceCalls)
+        assertTrue(fixture.session.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back to live cookies if saved snapshot is expired or invalid`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        // Saved snapshot has no valid session cookie left (e.g. locally expired on replay).
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "cf_clearance=only") },
+            ),
+        )
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+        val generationBefore = fixture.session.state.value.generation
+
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(generationBefore, fixture.session.state.value.generation)
+
+        // Malformed saved snapshot must also leave the live cookies intact.
+        fixture.invalidSnapshots += "corrupt-snapshot"
+        fixture.vault.write(
+            saved.copy(
+                accounts = saved.accounts.map { it.copy(cookies = "corrupt-snapshot") },
+            ),
+        )
+        val reopenedInvalid = fixture.repository()
+        reopenedInvalid.awaitReady()
+
+        assertFalse(reopenedInvalid.restoreActiveSessionCookies())
+        assertEquals("session=1", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+    }
+
     private class Fixture(private val test: TestScope) {
         var clearMail: suspend () -> Unit = {}
         var keepLoginOnClear = false

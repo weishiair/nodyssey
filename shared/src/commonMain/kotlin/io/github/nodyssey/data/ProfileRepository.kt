@@ -203,11 +203,18 @@ class NetworkProfileRepository(
         //
         // A signed-out page can also carry a perfectly valid bootstrap that simply has no user
         // object in it. That one arrives as Unparsable from the profile parser, not as
-        // LoginRequired, and is the shape a stale cookie produces: the app thinks it is signed in,
-        // the site serves the guest page, and the profile tab used to end on 这个页面读不出来.
-        // Treat that as the site's explicit "no session" answer so the tab can go back to the
-        // login prompt instead of a retry that will never succeed.
-        val html = htmlSource.getHtml("/")
+        // LoginRequired, and is the shape either a stale cookie or a transient anonymous answer
+        // produces: treat it through [anonymousAnswer] so a held session still offers retry before
+        // asking the reader to sign in again instead of ending on 这个页面读不出来.
+        val html =
+            try {
+                htmlSource.getHtml("/")
+            } catch (exception: SiteException) {
+                if (exception.error == SiteError.LoginRequired) {
+                    throw SiteException(anonymousAnswer(), exception)
+                }
+                throw exception
+            }
         val bootstrap =
             try {
                 parseProfilePage(html)
@@ -216,7 +223,7 @@ class NetworkProfileRepository(
                     exception.error == SiteError.LoginRequired -> throw SiteException(anonymousAnswer(), exception)
 
                     exception.error == SiteError.Unparsable && bootstrapNamesNobody(html) ->
-                        throw SiteException(SiteError.LoginRequired, exception)
+                        throw SiteException(anonymousAnswer(), exception)
 
                     else -> throw exception
                 }

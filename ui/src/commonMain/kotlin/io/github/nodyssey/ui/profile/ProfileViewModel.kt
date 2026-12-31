@@ -73,6 +73,7 @@ class ProfileViewModel(
     mailRepository: MailRepository? = null,
     private val settings: SettingsRepository? = null,
     private val clock: AppClock = AppClock.System,
+    private val recoverSession: suspend () -> Boolean = { false },
 ) : ViewModel() {
     private var loadJob: Job? = null
     private var profileJob: Job? = null
@@ -85,6 +86,7 @@ class ProfileViewModel(
     private var currentDate: LocalDate = clock.localDate()
     private var lastSiteDate: LocalDate = currentSiteDate()
     private var newYear2027CelebratedThisSession = false
+    private var recoveringFromGeneration: Int? = null
     private val _uiState =
         MutableStateFlow(
             ProfileUiState(
@@ -125,8 +127,12 @@ class ProfileViewModel(
             .distinctUntilChangedBy { it.generation }
             .onEach { value ->
                 if (value.isSignedIn) {
-                    observeAndRefresh(value.fingerprint)
+                    val fromRecovery =
+                        recoveringFromGeneration != null && value.generation != recoveringFromGeneration
+                    if (fromRecovery) recoveringFromGeneration = null
+                    observeAndRefresh(value.fingerprint, allowRecovery = !fromRecovery)
                 } else {
+                    recoveringFromGeneration = null
                     loadJob?.cancel()
                     profileJob?.cancel()
                     attendanceJob?.cancel()
@@ -178,7 +184,10 @@ class ProfileViewModel(
         }
     }
 
-    private fun observeAndRefresh(sessionFingerprint: Int) {
+    private fun observeAndRefresh(
+        sessionFingerprint: Int,
+        allowRecovery: Boolean = true,
+    ) {
         loadJob?.cancel()
         profileJob?.cancel()
         attendanceJob?.cancel()
@@ -223,58 +232,89 @@ class ProfileViewModel(
                     if (attendanceCheckedUid != profile.uid) refreshAttendance(profile.uid)
                     refreshNewYear2027Banner(fromCheckIn = false)
                 }.launchIn(viewModelScope)
-        refresh(sessionFingerprint)
+        refresh(sessionFingerprint, allowRecovery = allowRecovery)
     }
 
-    private fun refresh(sessionFingerprint: Int) {
+    private fun refresh(
+        sessionFingerprint: Int,
+        allowRecovery: Boolean = true,
+    ) {
         loadJob?.cancel()
         loadJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isSignedIn = true, isLoading = true, error = null) }
-                runCatchingExceptCancellation {
-                    profileRepository.refreshProfile(sessionFingerprint)
-                    // The write above is complete, but Room delivers invalidations asynchronously.
-                    // Read the same SSOT flow before clearing loading so an empty frame cannot appear.
-                    profileRepository.observeProfile(sessionFingerprint).filterNotNull().first()
-                }.onSuccess { profile ->
-                    _uiState.update { current ->
-                        profile.toUiState().copy(
-                            isCheckingAttendance = current.isCheckingAttendance,
-                            attendanceKnown = current.attendanceKnown,
-                            hasSignedInToday = current.hasSignedInToday,
-                            attendanceGain = current.attendanceGain,
-                            attendanceMessage = current.attendanceMessage,
-                            choosingAttendanceMode = current.choosingAttendanceMode,
-                            isSigningIn = current.isSigningIn,
-                            attendanceFailure = current.attendanceFailure,
-                            boardOpen = current.boardOpen,
-                            isLoadingBoard = current.isLoadingBoard,
-                            board = current.board,
-                            boardError = current.boardError,
-                            showNewYear2027Banner = current.showNewYear2027Banner,
-                            newYear2027CelebrationKey = current.newYear2027CelebrationKey,
-                        )
-                    }
-                }
-                    .onFailure { throwable ->
-                        val error = throwable.toSiteError()
-                        val signedOut =
-                            error == SiteError.LoginRequired || error == SiteError.SessionUnrecognised
-                        if (signedOut && !_uiState.value.hasProfile) {
-                            // The site answered the profile request as a guest while the cookie jar
-                            // still said signed in — a stale session. Showing the login prompt is
-                            // the only actionable screen; a retry on the same cookie cannot succeed.
-                            // Clear the jar off this coroutine because the session collector below
-                            // cancels it on the signed-out transition.
-                            _uiState.value = ProfileUiState()
-                            viewModelScope.launch { session.signOut() }
-                        } else {
-                            _uiState.update {
-                                it.copy(isLoading = false, error = error)
-                            }
+                loadProfile(sessionFingerprint, allowRecovery)
+            }
+    }
+
+    private suspend fun loadProfile(
+        sessionFingerprint: Int,
+        allowRecovery: Boolean,
+    ) {
+        runCatchingExceptCancellation {
+            profileRepository.refreshProfile(sessionFingerprint)
+            // The write above is complete, but Room delivers invalidations asynchronously.
+            // Read the same SSOT flow before clearing loading so an empty frame cannot appear.
+            profileRepository.observeProfile(sessionFingerprint).filterNotNull().first()
+        }.onSuccess { profile ->
+            _uiState.update { current ->
+                profile.toUiState().copy(
+                    isCheckingAttendance = current.isCheckingAttendance,
+                    attendanceKnown = current.attendanceKnown,
+                    hasSignedInToday = current.hasSignedInToday,
+                    attendanceGain = current.attendanceGain,
+                    attendanceMessage = current.attendanceMessage,
+                    choosingAttendanceMode = current.choosingAttendanceMode,
+                    isSigningIn = current.isSigningIn,
+                    attendanceFailure = current.attendanceFailure,
+                    boardOpen = current.boardOpen,
+                    isLoadingBoard = current.isLoadingBoard,
+                    board = current.board,
+                    boardError = current.boardError,
+                    showNewYear2027Banner = current.showNewYear2027Banner,
+                    newYear2027CelebrationKey = current.newYear2027CelebrationKey,
+                )
+            }
+        }.onFailure { throwable ->
+            val error = throwable.toSiteError()
+            val authFailure =
+                error == SiteError.LoginRequired || error == SiteError.SessionUnrecognised
+            if (authFailure && allowRecovery && session.state.value.isSignedIn) {
+                // Keep the existing cookies instead of signing out on a single anonymous response.
+                // Try restoring the saved account snapshot and verify the profile once more first.
+                val generationBefore = session.state.value.generation
+                recoveringFromGeneration = generationBefore
+                val recovered =
+                    try {
+                        runCatchingExceptCancellation { recoverSession() }.getOrDefault(false)
+                    } finally {
+                        if (session.state.value.generation == generationBefore) {
+                            recoveringFromGeneration = null
                         }
                     }
+                val currentSession = session.state.value
+                if (currentSession.generation != generationBefore) {
+                    // The `session.state` collector owns the single post-recovery refresh for the
+                    // updated cookie fingerprint, with `allowRecovery = false`.
+                    return
+                }
+                if (!currentSession.isSignedIn) return
+                loadProfile(
+                    sessionFingerprint = if (recovered) currentSession.fingerprint else sessionFingerprint,
+                    allowRecovery = false,
+                )
+            } else {
+                val displayError =
+                    if (error == SiteError.LoginRequired && session.state.value.isSignedIn) {
+                        SiteError.SessionUnrecognised
+                    } else {
+                        error
+                    }
+                _uiState.update {
+                    it.copy(isLoading = false, error = displayError)
+                }
             }
+        }
     }
 
     private fun refreshAttendance(uid: Long) {
@@ -468,6 +508,7 @@ class ProfileViewModel(
                         mailRepository = container.mailRepository,
                         settings = container.settingsRepository,
                         clock = container.clock,
+                        recoverSession = { container.accountRepository?.restoreActiveSessionCookies() ?: false },
                     )
                 }
             }

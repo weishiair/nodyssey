@@ -159,6 +159,63 @@ class AccountRepository(
         return requests.run(block)
     }
 
+    /**
+     * Replays the active saved account's cookies when the live browser jar differs from the vault.
+     *
+     * Returns `true` only when a different saved snapshot was applied and left a readable session.
+     * If replaying fails or yields a signed-out jar while the live jar previously held a session,
+     * the prior live cookies are restored before publishing anything so a single unrecognised
+     * response never discards working credentials.
+     */
+    suspend fun restoreActiveSessionCookies(): Boolean =
+        withContext(scope.coroutineContext.minusKey(Job)) {
+            awaitReady()
+            if (!userAction.tryLock()) return@withContext false
+            try {
+                refreshJob?.cancel()
+                mutex.withLock {
+                    if (!vaultLoaded || vault.pending != null || vault.recovery != null) return@withLock false
+                    val active = vault.accounts.find { it.account.uid == vault.activeUid } ?: return@withLock false
+                    if (active.cookies.isBlank()) return@withLock false
+                    val previousSignedIn = session.peek().isSignedIn
+                    val currentCookies =
+                        runCatchingExceptCancellation { cookies.capture() }.getOrElse { return@withLock false }
+                    if (currentCookies == active.cookies) return@withLock false
+                    requests.pause()
+                    stopPlatformRequests()
+                    var restored = false
+                    try {
+                        cookies.replace(active.cookies)
+                        val candidate = session.peek()
+                        if (previousSignedIn && !candidate.isSignedIn) {
+                            withContext(NonCancellable) {
+                                runCatching { cookies.replace(currentCookies) }
+                            }
+                        } else {
+                            restored = candidate.isSignedIn
+                        }
+                    } catch (failure: Exception) {
+                        withContext(NonCancellable) {
+                            runCatching { cookies.replace(currentCookies) }
+                        }
+                        if (failure is CancellationException) throw failure
+                    } finally {
+                        withContext(NonCancellable) { requests.resume() }
+                    }
+                    // Publish only after the request gate is open so refreshes triggered by the
+                    // updated session generation are not cancelled mid-transition.
+                    if (restored) {
+                        session.sync()
+                        session.state.value.isSignedIn
+                    } else {
+                        false
+                    }
+                }
+            } finally {
+                userAction.unlock()
+            }
+        }
+
     suspend fun configureAttendance(uid: Long, change: (AutoAttendanceConfig) -> AutoAttendanceConfig) =
         withContext(scope.coroutineContext.minusKey(Job)) {
             awaitReady()
