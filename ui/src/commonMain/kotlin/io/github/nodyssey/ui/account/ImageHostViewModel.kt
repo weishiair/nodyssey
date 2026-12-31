@@ -16,7 +16,9 @@ import io.github.nodyssey.data.imagehost.ImageHostError
 import io.github.nodyssey.data.imagehost.ImageHostException
 import io.github.nodyssey.data.imagehost.ImageHostProvider
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.hasImageHostOrigin
 import io.github.nodyssey.data.imagehost.normalizedSiteUrl
+import io.github.nodyssey.data.imagehost.sameImageHostOrigin
 import io.github.nodyssey.data.session.SessionRepository
 import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.resources.Res
@@ -72,8 +74,22 @@ class ImageHostViewModel(
     private var loadJob: Job? = null
     private var connectJob: Job? = null
 
-    /** The live credential for the selected host. Deliberately not part of [ImageHostUiState]. */
-    private var storedToken: String = ""
+    /** The live configuration for the selected host. Credentials never live on [ImageHostUiState]. */
+    private var storedConfig: ImageHostConfig = ImageHostConfig(ImageHostProvider.DEFAULT)
+
+    /**
+     * Per-field origins for the custom header and form secrets currently in the editor, so:
+     * - temporarily invalid intermediate URL edits (e.g. typing `%20`) do not wipe same-origin credentials;
+     * - editing or clearing one field while the URL is blank cannot strip the other field's origin;
+     * - newly typed secrets stay unbound during character-by-character URL entry until confirmed via [save];
+     * - legacy stored secrets whose URL has no verifiable HTTP(S) origin can never carry over to a new server;
+     * - a failed save leaves the editor's in-progress credentials bound to their own origin for retry.
+     */
+    private var customHeaderOrigin: SecretOrigin = SecretOrigin.None
+    private var customFormFieldsOrigin: SecretOrigin = SecretOrigin.None
+    private var stateGeneration: Int = 0
+    private var opSeq: Long = 0L
+    private val deletedAtSeq = mutableMapOf<String, Long>()
 
     init {
         // Only the *selection* is collected. Collecting the configuration too would overwrite what
@@ -89,14 +105,66 @@ class ImageHostViewModel(
         viewModelScope.launch { repository.select(provider) }
     }
 
-    fun updateSiteUrl(value: String) =
-        _uiState.update { it.copy(siteUrlInput = value, problem = null) }
+    fun updateSiteUrl(value: String) {
+        var nextHeaderOrigin = customHeaderOrigin
+        var nextFormOrigin = customFormFieldsOrigin
+        _uiState.update { state ->
+            val validOrigin = value.hasImageHostOrigin()
+            val clearHeader =
+                state.provider == ImageHostProvider.CUSTOM &&
+                    validOrigin &&
+                    customHeaderOrigin.mustClearFor(value)
+            val clearForm =
+                state.provider == ImageHostProvider.CUSTOM &&
+                    validOrigin &&
+                    customFormFieldsOrigin.mustClearFor(value)
+            val updatedCustom =
+                if (clearHeader || clearForm) {
+                    state.custom.copy(
+                        headerValue = if (clearHeader) "" else state.custom.headerValue,
+                        formFields = if (clearForm) "" else state.custom.formFields,
+                    )
+                } else {
+                    state.custom
+                }
+            nextHeaderOrigin = if (clearHeader) SecretOrigin.None else customHeaderOrigin
+            nextFormOrigin = if (clearForm) SecretOrigin.None else customFormFieldsOrigin
+            state.copy(
+                siteUrlInput = value,
+                custom = updatedCustom,
+                problem = null,
+            )
+        }
+        customHeaderOrigin = nextHeaderOrigin
+        customFormFieldsOrigin = nextFormOrigin
+    }
 
     fun updateToken(value: String) =
         _uiState.update { it.copy(tokenInput = value, problem = null) }
 
-    fun updateCustom(transform: (CustomHostFields) -> CustomHostFields) =
-        _uiState.update { it.copy(custom = transform(it.custom), problem = null) }
+    fun updateCustom(transform: (CustomHostFields) -> CustomHostFields) {
+        var nextHeaderOrigin = customHeaderOrigin
+        var nextFormOrigin = customFormFieldsOrigin
+        _uiState.update { state ->
+            val updated = transform(state.custom)
+            val validOrigin = state.siteUrlInput.hasImageHostOrigin()
+            nextHeaderOrigin =
+                if (updated.headerValue != state.custom.headerValue) {
+                    nextOriginOnEdit(updated.headerValue, customHeaderOrigin, state.siteUrlInput, validOrigin)
+                } else {
+                    customHeaderOrigin
+                }
+            nextFormOrigin =
+                if (updated.formFields != state.custom.formFields) {
+                    nextOriginOnEdit(updated.formFields, customFormFieldsOrigin, state.siteUrlInput, validOrigin)
+                } else {
+                    customFormFieldsOrigin
+                }
+            state.copy(custom = updated, problem = null)
+        }
+        customHeaderOrigin = nextHeaderOrigin
+        customFormFieldsOrigin = nextFormOrigin
+    }
 
     fun toggleCustomFields() =
         _uiState.update { it.copy(customFieldsExpanded = !it.customFieldsExpanded) }
@@ -145,7 +213,7 @@ class ImageHostViewModel(
                 }
                 val persisted = repository.config(ImageHostProvider.NODE_IMAGE).first()
                 if (config.secret.isNotBlank() && persisted.secret != config.secret.trim()) {
-                    storedToken = persisted.token
+                    storedConfig = persisted
                     _uiState.update {
                         it.copy(
                             isConnectingNodeImage = false,
@@ -158,7 +226,11 @@ class ImageHostViewModel(
                     }
                     return@onSuccess
                 }
-                storedToken = config.token
+                val previousConfig = storedConfig
+                storedConfig = persisted
+                customHeaderOrigin = SecretOrigin.None
+                customFormFieldsOrigin = SecretOrigin.None
+                if (!persisted.sameHostConnection(previousConfig)) advanceGeneration()
                 _uiState.update {
                     it.copy(
                         isConnectingNodeImage = false,
@@ -194,15 +266,39 @@ class ImageHostViewModel(
     fun save() {
         val state = _uiState.value
         if (state.isConnectingNodeImage) return
-        // A blank field means "unchanged", not "erase" — see the class comment. Clearing a
-        // credential is what 断开 is for, and it asks first.
-        val config = state.toConfig(token = state.tokenInput.trim().ifBlank { storedToken })
+        // A blank field means "unchanged" only on the same origin: changing servers must never
+        // carry the previous server's credential along. Clearing a credential is what 断开 is for.
+        val token = state.tokenInput.trim().ifBlank {
+            if (!state.provider.needsSiteUrl || sameImageHostOrigin(storedConfig.siteUrl, state.siteUrlInput)) storedConfig.token else ""
+        }
+        val custom =
+            if (state.provider == ImageHostProvider.CUSTOM) {
+                state.custom.copy(
+                    headerValue = if (customHeaderOrigin.mustClearFor(state.siteUrlInput)) "" else state.custom.headerValue,
+                    formFields = if (customFormFieldsOrigin.mustClearFor(state.siteUrlInput)) "" else state.custom.formFields,
+                )
+            } else {
+                state.custom
+            }
+        val config = state.copy(custom = custom).toConfig(token = token)
         val problem = config.problem()
         if (problem != null) {
             _uiState.update { it.copy(problem = problem) }
             return
         }
+        if (state.provider == ImageHostProvider.CUSTOM) {
+            // The reader just confirmed a valid complete URL via save(); bind any unbound draft
+            // secrets to it so a retry after a keystore refusal keeps them for this server while
+            // switching to another server later clears them.
+            if (customHeaderOrigin == SecretOrigin.UserDraft && config.custom.headerValue.isNotBlank()) {
+                customHeaderOrigin = SecretOrigin.Bound(config.siteUrl)
+            }
+            if (customFormFieldsOrigin == SecretOrigin.UserDraft && config.custom.formFields.isNotBlank()) {
+                customFormFieldsOrigin = SecretOrigin.Bound(config.siteUrl)
+            }
+        }
         viewModelScope.launch {
+            val previousConfig = storedConfig
             repository.save(config)
             // Read the whole record back rather than assume the write took. A secret goes to disk
             // through the Android Keystore (iOS stores it as typed, out of backup), and a device
@@ -213,7 +309,10 @@ class ImageHostViewModel(
             // re-encrypted.
             val persisted = repository.config(config.provider).first()
             if (!config.matchesPersisted(persisted)) {
-                storedToken = persisted.token
+                // Keep customHeaderOrigin / customFormFieldsOrigin aligned with what stays in the
+                // editor so retrying after a transient keystore refusal does not treat newly typed
+                // credentials for a new server as stale secrets from `persisted`.
+                storedConfig = persisted
                 _uiState.update {
                     it.copy(
                         connected = persisted.isConfigured,
@@ -225,7 +324,10 @@ class ImageHostViewModel(
                 }
                 return@launch
             }
-            storedToken = persisted.token
+            val changedHost = !persisted.sameHostConnection(previousConfig)
+            storedConfig = persisted
+            syncCustomOriginsFrom(persisted)
+            if (changedHost) advanceGeneration()
             _uiState.update {
                 it.copy(
                     tokenInput = "",
@@ -236,7 +338,7 @@ class ImageHostViewModel(
                     custom = persisted.custom,
                     problem = null,
                     deleting = null,
-                    images = emptyList(),
+                    images = if (changedHost) emptyList() else it.images,
                     imagesError = null,
                 )
             }
@@ -255,8 +357,16 @@ class ImageHostViewModel(
         viewModelScope.launch {
             repository.disconnect(provider)
             loadJob?.cancel()
-            storedToken = ""
             val isCustom = provider == ImageHostProvider.CUSTOM
+            storedConfig =
+                if (isCustom) {
+                    ImageHostConfig(provider)
+                } else {
+                    storedConfig.copy(provider = provider, token = "")
+                }
+            customHeaderOrigin = SecretOrigin.None
+            customFormFieldsOrigin = SecretOrigin.None
+            advanceGeneration()
             _uiState.update {
                 it.copy(
                     confirmingDisconnect = false,
@@ -285,9 +395,11 @@ class ImageHostViewModel(
         announceMessage: StringResource? = if (announceOnSuccess) Res.string.imagehost_key_saved else null,
     ) {
         loadJob?.cancel()
+        val generation = stateGeneration
+        val refreshSeq = ++opSeq
         loadJob = viewModelScope.launch {
             val state = _uiState.value
-            val config = state.toConfig(storedToken)
+            val config = state.toConfig(storedConfig.token)
             val blocker = when {
                 !config.provider.browsable -> ImageHostError.Unsupported
                 !config.isConfigured -> ImageHostError.NotConfigured
@@ -307,15 +419,20 @@ class ImageHostViewModel(
             _uiState.update { it.copy(isLoadingImages = true, imagesError = null) }
             runCatchingExceptCancellation { repository.images() }
                 .onSuccess { images ->
+                    if (stateGeneration != generation) return@onSuccess
+                    val visible = images.filterNot { img ->
+                        deletedAtSeq[img.id]?.let { deletedSeq -> deletedSeq > refreshSeq } == true
+                    }
                     _uiState.update {
                         it.copy(
                             isLoadingImages = false,
-                            images = images,
+                            images = visible,
                             imagesError = null,
                             message = announceMessage?.let(AccountMessage::Info) ?: it.message,
                         )
                     }
                 }.onFailure { throwable ->
+                    if (stateGeneration != generation) return@onFailure
                     _uiState.update {
                         it.copy(
                             isLoadingImages = false,
@@ -340,10 +457,14 @@ class ImageHostViewModel(
     fun confirmDelete() {
         if (_uiState.value.isConnectingNodeImage) return
         val target = _uiState.value.deleting ?: return
+        val config = storedConfig
+        val generation = stateGeneration
         viewModelScope.launch {
             _uiState.update { it.copy(deleting = null) }
-            runCatchingExceptCancellation { repository.delete(target) }
+            runCatchingExceptCancellation { repository.delete(target, config) }
                 .onSuccess {
+                    if (stateGeneration != generation) return@onSuccess
+                    deletedAtSeq[target.id] = ++opSeq
                     _uiState.update { state ->
                         state.copy(
                             images = state.images.filterNot { it.id == target.id },
@@ -351,6 +472,7 @@ class ImageHostViewModel(
                         )
                     }
                 }.onFailure { throwable ->
+                    if (stateGeneration != generation) return@onFailure
                     _uiState.update {
                         it.copy(message = AccountMessage.Info(throwable.toImageHostError().messageRes()))
                     }
@@ -364,7 +486,9 @@ class ImageHostViewModel(
         connectJob?.cancel()
         connectJob = null
         val config = repository.config(provider).first()
-        storedToken = config.token
+        storedConfig = config
+        syncCustomOriginsFrom(config)
+        advanceGeneration()
         _uiState.update {
             it.copy(
                 isLoading = false,
@@ -384,6 +508,54 @@ class ImageHostViewModel(
             )
         }
         refresh()
+    }
+
+    private fun advanceGeneration() {
+        stateGeneration++
+        deletedAtSeq.clear()
+    }
+
+    private fun syncCustomOriginsFrom(config: ImageHostConfig) {
+        customHeaderOrigin = originIfSecret(config.provider, config.custom.headerValue, config.siteUrl)
+        customFormFieldsOrigin = originIfSecret(config.provider, config.custom.formFields, config.siteUrl)
+    }
+
+    private fun originIfSecret(
+        provider: ImageHostProvider,
+        secret: String,
+        siteUrl: String,
+    ): SecretOrigin = when {
+        provider != ImageHostProvider.CUSTOM || secret.isBlank() -> SecretOrigin.None
+        siteUrl.hasImageHostOrigin() -> SecretOrigin.Bound(siteUrl)
+        else -> SecretOrigin.UnverifiableStored
+    }
+
+    private fun nextOriginOnEdit(
+        newValue: String,
+        previous: SecretOrigin,
+        siteUrlInput: String,
+        validOrigin: Boolean,
+    ): SecretOrigin = when {
+        newValue.isBlank() -> SecretOrigin.None
+        validOrigin -> SecretOrigin.Bound(siteUrlInput)
+        previous == SecretOrigin.None -> SecretOrigin.UserDraft
+        else -> previous
+    }
+
+    private sealed interface SecretOrigin {
+        data object None : SecretOrigin
+
+        data object UserDraft : SecretOrigin
+
+        data class Bound(val siteUrl: String) : SecretOrigin
+
+        data object UnverifiableStored : SecretOrigin
+
+        fun mustClearFor(nextSiteUrl: String): Boolean = when (this) {
+            None, UserDraft -> false
+            UnverifiableStored -> true
+            is Bound -> !sameImageHostOrigin(siteUrl, nextSiteUrl)
+        }
     }
 
     private class SessionChangedException : Exception()
@@ -461,6 +633,16 @@ private fun ImageHostConfig.matchesPersisted(persisted: ImageHostConfig): Boolea
         persisted.custom.formFields.trim() == custom.formFields.trim() &&
         persisted.custom.urlPath.trim() == custom.urlPath.trim() &&
         persisted.custom.urlPrefix.trim() == custom.urlPrefix.trim()
+}
+
+private fun ImageHostConfig.sameHostConnection(other: ImageHostConfig): Boolean {
+    if (provider != other.provider) return false
+    if (siteUrl.normalizedSiteUrl() != other.siteUrl.normalizedSiteUrl()) return false
+    if (token.trim() != other.token.trim()) return false
+    if (provider != ImageHostProvider.CUSTOM) return true
+    return custom.headerName.trim() == other.custom.headerName.trim() &&
+        custom.headerValue.trim() == other.custom.headerValue.trim() &&
+        custom.formFields.trim() == other.custom.formFields.trim()
 }
 
 private const val MASK_EDGE = 4
