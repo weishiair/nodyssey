@@ -42,7 +42,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -986,6 +988,60 @@ class AccountRepositoryTest {
         assertFalse(reopenedWrongUid.restoreActiveSessionCookies())
         assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
         assertTrue(fixture.session.state.value.isSignedIn)
+        assertEquals(0, fixture.currentProfileCalls)
+        assertEquals(2, fixture.verifyProfileCalls)
+    }
+
+    @Test
+    fun `restoreActiveSessionCookies rolls back on cancellation or partial failure during replace and fails closed if rollback fails`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val saved = fixture.vault.read()
+        fixture.vault.write(saved.copy(accounts = saved.accounts.map { it.copy(cookies = "session=2") }))
+        fixture.jar.removeAll()
+        fixture.jar.setCookie(NodeSeekSite.BASE_URL, "session=1-fresh")
+        fixture.session.sync()
+        val reopened = fixture.repository()
+        reopened.awaitReady()
+
+        // 1. Cancellation after writing candidate cookies inside replace() (mirrors Android/iOS
+        //    replace() calling ensureActive() after writing) must still roll back.
+        var cancelJob: kotlinx.coroutines.Job? = null
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=2") {
+                cancelJob?.cancel()
+                currentCoroutineContext().ensureActive()
+            }
+        }
+        cancelJob = launch { reopened.restoreActiveSessionCookies() }
+        advanceUntilIdle()
+
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+
+        // 2. Partial write failure inside replace() after clearing previous cookies must still roll back.
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=2") {
+                fixture.jar.removeAll()
+                error("partial cookie write failed")
+            }
+        }
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertEquals("session=1-fresh", fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertTrue(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+
+        // 3. If rollback itself fails after writing another account's cookies, fail closed by
+        //    clearing the mismatched cookies and syncing session state while preserving the vault.
+        fixture.afterReplace = { snapshot ->
+            if (snapshot == "session=1-fresh") error("rollback refused by WebView")
+        }
+        assertFalse(reopened.restoreActiveSessionCookies())
+        assertNull(fixture.jar.cookieHeader(NodeSeekSite.BASE_URL))
+        assertFalse(fixture.session.state.value.isSignedIn)
+        assertFalse(fixture.requests.isPaused)
+        assertEquals(listOf(1L), reopened.state.value.accounts.map { it.uid })
     }
 
     @Test
@@ -1102,6 +1158,8 @@ class AccountRepositoryTest {
         val requests = AccountRequestGate()
         var stopPlatformCalls = 0
         var stopSessionCalls = 0
+        var currentProfileCalls = 0
+        var verifyProfileCalls = 0
         var onStopSessionRequests: suspend () -> Unit = {}
         val offline = TestOfflineLibrary()
         private val local = AccountLocalData(
@@ -1125,6 +1183,7 @@ class AccountRepositoryTest {
             requests,
             local,
             currentProfile = { refresh ->
+                currentProfileCalls++
                 beforeProfile(refresh)
                 val uid =
                     cookies.capture().substringAfter("session=").substringBefore(';').substringBefore('-').toLong()
@@ -1137,6 +1196,14 @@ class AccountRepositoryTest {
             stopSessionRequests = {
                 stopSessionCalls++
                 onStopSessionRequests()
+            },
+            verifyProfile = {
+                verifyProfileCalls++
+                beforeProfile(true)
+                val uid =
+                    cookies.capture().substringAfter("session=").substringBefore(';').substringBefore('-').toLong()
+                if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
+                UserProfile(uid, "account-$uid", "")
             },
         )
 

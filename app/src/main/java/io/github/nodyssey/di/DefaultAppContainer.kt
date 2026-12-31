@@ -1121,6 +1121,7 @@ class DefaultAppContainer(
             stopSessionRequests = {
                 stopClients(synchronized(clients) { sessionClients.toList() })
             },
+            verifyProfile = { profileRepository.verifySignedInProfile() },
         )
     }
 

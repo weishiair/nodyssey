@@ -796,6 +796,7 @@ class IosAppContainer(
             stopSessionRequests = {
                 forumSession.cancelRequests()
             },
+            verifyProfile = { profileRepository.verifySignedInProfile() },
         )
     }
 

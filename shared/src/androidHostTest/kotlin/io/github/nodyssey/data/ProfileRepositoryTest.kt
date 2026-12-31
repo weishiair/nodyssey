@@ -280,6 +280,46 @@ class ProfileRepositoryTest {
         }
 
     @Test
+    fun `verifySignedInProfile does not mutate cached rows, selfUid, selfIsAdmin, or account ownership`() =
+        runTest {
+            val identified = mutableListOf<Pair<Int, Long>>()
+            var html = Fixtures.load("page-1.html")
+            val repository =
+                NetworkProfileRepository(
+                    htmlSource = object : HtmlSource {
+                        override suspend fun getHtml(path: String): String = html
+                        override suspend fun resolveRedirect(path: String): String? = null
+                    },
+                    jsonSource = FakeProfileJsonSource(error = SiteException(SiteError.Http(500))),
+                    profileDao = database.profileDao(),
+                    currentSessionFingerprint = { 7 },
+                    isSignedIn = { true },
+                    clock = AppClock { 0L },
+                    onAccountIdentified = { fp, uid -> identified += fp to uid },
+                )
+
+            repository.refreshProfile(sessionFingerprint = 7)
+            assertEquals(31037L, repository.selfUid.value)
+            assertEquals(false, repository.selfIsAdmin)
+            assertEquals(listOf(7 to 31037L), identified)
+
+            // Candidate cookies belong to a different account with admin role.
+            val otherBootstrap =
+                """{"user":{"member_id":99999,"member_name":"其他账号","roles":[{"name":"admin"}]}}"""
+            html =
+                """<html><body><script id="temp-script">${kotlin.io.encoding.Base64.encode(otherBootstrap.encodeToByteArray())}</script></body></html>"""
+
+            val candidate = repository.verifySignedInProfile()
+
+            assertEquals(99999L, candidate.uid)
+            assertEquals("其他账号", candidate.name)
+            assertEquals(listOf(7 to 31037L), identified)
+            assertEquals(31037L, repository.selfUid.value)
+            assertEquals(false, repository.selfIsAdmin)
+            assertEquals(31037L, repository.observeProfile(7).first()?.uid)
+        }
+
+    @Test
     fun `a login refusal from the HTML layer while holding a session reports an unrecognised session`() =
         runTest {
             assertEquals(SiteError.SessionUnrecognised, htmlFailureError(SiteError.LoginRequired, signedIn = true))

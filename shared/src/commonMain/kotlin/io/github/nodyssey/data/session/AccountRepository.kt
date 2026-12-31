@@ -49,6 +49,8 @@ class AccountRepository(
     private val legacyAttendance: suspend () -> AutoAttendanceConfig = { AutoAttendanceConfig() },
     /** Stops only requests that share the forum cookie store; keeps notifications and unrelated clients intact. */
     private val stopSessionRequests: suspend () -> Unit = stopPlatformRequests,
+    /** Read-only profile lookup for verifying candidate cookies without mutating caches or history ownership. */
+    private val verifyProfile: suspend () -> UserProfile = { currentProfile(true) },
 ) {
     private val mutableState = MutableStateFlow(AccountsState())
     val state = mutableState.asStateFlow()
@@ -190,15 +192,28 @@ class AccountRepository(
                     val currentCookies =
                         runCatchingExceptCancellation { cookies.capture() }.getOrElse { return@withLock false }
                     if (currentCookies == active.cookies) return@withLock false
-                    var replaced = false
+                    var replaceStarted = false
                     var verified: StoredAccount? = null
+                    var reconcileSession = false
+                    suspend fun rollbackLiveCookies() = withContext(NonCancellable) {
+                        val rolledBack = runCatching { cookies.replace(currentCookies) }.isSuccess
+                        if (!rolledBack) {
+                            // Fail closed when restoring the original cookies also fails: clear
+                            // any partial or mismatched cookies and re-sync `session` after the
+                            // request gate opens so memory and store cannot diverge.
+                            runCatching { cookies.replace("") }
+                            reconcileSession = true
+                        }
+                    }
                     try {
                         requests.pause(accountChange = false)
                         stopSessionRequests()
+                        // Assume rollback responsibility before touching the cookie store so a
+                        // partial write failure or cancellation inside `replace()` cannot skip it.
+                        replaceStarted = true
                         cookies.replace(active.cookies)
-                        replaced = true
                         if (session.peek().isSignedIn) {
-                            val profile = requests.verify { currentProfile(true) }
+                            val profile = requests.verify { verifyProfile() }
                             if (profile.uid == active.account.uid) {
                                 val refreshedCookies =
                                     runCatchingExceptCancellation { cookies.capture() }.getOrDefault(active.cookies)
@@ -214,21 +229,20 @@ class AccountRepository(
                             }
                         }
                         if (verified == null) {
-                            withContext(NonCancellable) {
-                                runCatching { cookies.replace(currentCookies) }
-                            }
+                            rollbackLiveCookies()
                         }
                     } catch (failure: Exception) {
-                        if (replaced) {
-                            withContext(NonCancellable) {
-                                runCatching { cookies.replace(currentCookies) }
-                            }
+                        if (replaceStarted) {
+                            rollbackLiveCookies()
                         }
                         if (failure is CancellationException && failure !is TimeoutCancellationException) {
                             throw failure
                         }
                     } finally {
-                        withContext(NonCancellable) { requests.resume() }
+                        withContext(NonCancellable) {
+                            requests.resume()
+                            if (reconcileSession) session.sync()
+                        }
                     }
                     // Publish only after the request gate is open so refreshes triggered by the
                     // updated session generation are not cancelled mid-transition.
