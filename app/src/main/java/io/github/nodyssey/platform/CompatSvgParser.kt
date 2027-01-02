@@ -483,10 +483,8 @@ internal fun rewriteForAndroidSvg(svg: String, metrics: SvgTextMetrics): String?
         out = applyTextLengthScaling(out, metrics)
     }
 
-    // AndroidSVG 1.4 uses `XmlPullParser.nextToken()` without handling `ENTITY_REF`, silently
-    // dropping every `&lt;`, `&amp;`, `&#43;`, etc. inside `<text>` / `<tspan>` content.
-    if ('&' in out && hasTextElement) {
-        out = resolveTextEntitiesForAndroidSvg(out)
+    if (hasTextElement && ('&' in out || "<a" in out)) {
+        out = rewriteTextElements(out)
     }
 
     return out.takeIf { it != svg }
@@ -875,28 +873,26 @@ private fun isSerifFamilyName(name: String): Boolean =
         "song" in name ||
         name in SERIF_FAMILY_HINTS
 
-/**
- * Rewrites XML entity and numeric character references inside `<text>...</text>` character data so
- * AndroidSVG 1.4 does not drop them. Existing `<![CDATA[...]]>`, XML comments, and child tags
- * (whose attribute values `XmlPullParser` already decodes) are passed through untouched.
- */
-private fun resolveTextEntitiesForAndroidSvg(svg: String): String =
+/** AndroidSVG 1.4 drops entity references in character data and rejects links inside text. */
+private fun rewriteTextElements(svg: String): String =
     TEXT_ELEMENT.replace(svg) { match ->
         val attrs = match.groupValues[1]
         val body = match.groupValues[2]
-        if ('&' !in body) return@replace match.value
-        val rewrittenBody = rewriteTextBodyEntities(body)
+        if ('&' !in body && "<a" !in body) return@replace match.value
+        val rewrittenBody = rewriteTextBody(body)
         if (rewrittenBody == body) match.value else "<text$attrs>$rewrittenBody</text>"
     }
 
-private fun rewriteTextBodyEntities(body: String): String {
+private fun rewriteTextBody(body: String): String {
     val result = StringBuilder(body.length)
     var cursor = 0
     for (token in TEXT_BODY_NON_TEXT_TOKEN.findAll(body)) {
         if (token.range.first > cursor) {
             appendDecodedXmlText(result, body.substring(cursor, token.range.first))
         }
-        result.append(token.value)
+        // AndroidSVG treats <a> as a group, which <text> forbids. Keep the label and its styling
+        // in a <tspan> until AndroidSVG supports inline links.
+        result.append(TEXT_LINK_PREFIX.replaceFirst(token.value, "<$1tspan"))
         cursor = token.range.last + 1
     }
     if (cursor < body.length) {
@@ -1043,6 +1039,7 @@ private val TEXT_ELEMENT =
     Regex("""<text\b([^>]*?)(?<!/)>(.*?)</text>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val TEXT_BODY_NON_TEXT_TOKEN =
     Regex("""<!\[CDATA\[.*?]]>|<![-]{2}.*?[-]{2}>|<[a-zA-Z/][^>]*>""", RegexOption.DOT_MATCHES_ALL)
+private val TEXT_LINK_PREFIX = Regex("""^<(/?)a(?=[\s/>])""")
 private val X_IN_EM = Regex("""\bx="(-?[0-9.]+)em"""")
 private val HAS_TEXT_ELEMENT = Regex("""<(?:text|tspan)\b""", RegexOption.IGNORE_CASE)
 private val WHITE_SPACE_PRE_CSS = Regex("""white-space\s*:\s*pre(?:-wrap)?\b""", RegexOption.IGNORE_CASE)

@@ -488,6 +488,21 @@ class CompatSvgParserTest {
         assertTrue(rewritten, rewritten.contains("""<text x="14" y="60" textLength="45" lengthAdjust="spacingAndGlyphs">abcde</text>"""))
     }
 
+    @Test
+    fun `a link inside SVG text renders its label without changing links around shapes`() = runTest {
+        val shape = """<a href="#card"><rect width="10" height="10" fill="none"/></a>"""
+        val markup = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="160" height="40">
+                $shape
+                <text x="10" y="25"><a href="https://example.org/" target="_blank">VPS-JSQ</a></text>
+            </svg>
+        """.trimIndent()
+
+        val decoded = decodeVector(markup, Size.ORIGINAL)
+        assertTrue(countNonTransparentPixels(decoded.image) > 0)
+        assertTrue(requireNotNull(rewriteForAndroidSvg(markup, GridMetrics)).contains(shape))
+    }
+
     /**
      * AndroidSVG 1.4 calls `XmlPullParser.nextToken()` without handling `ENTITY_REF`, silently
      * dropping `&lt;`, `&amp;`, `&#43;`, etc. inside `<text>` / `<tspan>` content.
