@@ -18,6 +18,7 @@ import coil3.request.SuccessResult
 import coil3.size.Size
 import coil3.svg.Svg
 import coil3.svg.SvgDecoder
+import com.caverock.androidsvg.SVGParseException
 import io.github.plaza.designsys.image.AnimatedSvgImage
 import io.github.plaza.designsys.image.AnimatedSvgPreview
 import io.github.plaza.designsys.image.inlineSvgPreview
@@ -28,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -498,9 +500,28 @@ class CompatSvgParserTest {
             </svg>
         """.trimIndent()
 
+        assertThrows(SVGParseException::class.java) { Svg.Parser.DEFAULT.parse(Buffer().writeUtf8(markup)) }
         val decoded = decodeVector(markup, Size.ORIGINAL)
         assertTrue(countNonTransparentPixels(decoded.image) > 0)
         assertTrue(requireNotNull(rewriteForAndroidSvg(markup, GridMetrics)).contains(shape))
+    }
+
+    @Test
+    fun `linked text decodes the label while preserving escaped attributes and adjacent markup`() = runTest {
+        val attributes = """href="https://example.org/?x=1&amp;y=2" fill="#58a6ff""""
+        val animation = """<animate attributeName="opacity" from="1" to="0" dur="1s"/>"""
+        val comment = """<!-- <a href="#old">old</a> -->"""
+        val markup = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+                <text x="10" y="25">$comment<a $attributes>&amp;</a>$animation</text>
+            </svg>
+        """.trimIndent()
+
+        val rewritten = requireNotNull(rewriteForAndroidSvg(markup, GridMetrics))
+        assertTrue(rewritten.contains("<tspan $attributes>"))
+        assertTrue(rewritten.contains(animation))
+        assertTrue(rewritten.contains(comment))
+        assertTrue(countNonTransparentPixels(decodeVector(markup, Size.ORIGINAL).image) > 0)
     }
 
     /**
